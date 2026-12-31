@@ -134,6 +134,15 @@
 3. **WebApp Backend & UI (`src/routes/webapp.ts`, `src/routes/media.ts`, `src/pages/WebAppMarketplace.tsx`, `src/components/PaymentExperience.tsx`)**: Yangi `POST /api/v1/webapp/:slug/listings/:listingId/pay-balance` va `POST /api/v1/webapp/:slug/listings/:listingId/submit` endpointlari (`SELECT ... FOR UPDATE`, ownership va to‘lov tekshiruvi bilan). WebApp yaratish formasida, `PaymentExperience` `PAID` ekranida va `Mening e’lonlarim` bo‘limida `Balansdan to‘lash` / `Tasdiqlash (Moderatsiyaga yuborish)` hamda tasdiqlash preview modali qo‘shildi.
 4. **DB & Admin (`src/db/schema.ts`, `drizzle/0004_ready_to_submit.sql`, `src/lib/format.ts`, `src/pages/SuperAdminLayout.tsx`)**: `READY_TO_SUBMIT` kommentari, label/ranglari, idempotent indeks migratsiyasi va Super Admin status filtri qo‘shildi.
 
+## v2.24.0 — WebApp Marketplace Premium UI/UX Transformation (2026-12-31)
+1. **Design Tokenlar (`src/index.css`)**: `--wa-*` Light (`#F4F6FA`/`#FFFFFF`) va Dark (`#070B14`/`#0F172A`/`#111C30`/`#172338`) tokenlar, `.wa-card`, `.wa-card-interactive`, `.wa-input`, `.no-scrollbar`, `.wa-animate-in` va `prefers-reduced-motion` qo‘shildi.
+2. **Yangi modulli komponentlar (`src/components/webapp/`)**:
+   - `MediaLightbox.tsx`: Fullscreen galereya (Escape/ArrowLeft/ArrowRight, touch swipe, prev/next, thumbnail strip, GIF badge, video URL fallback, body scroll lock).
+   - `MarketplaceCards.tsx`: `MarketplaceSearch`, `MarketplaceCategoryFilter`, 16:10 `MarketplaceListingCard` (`tabular-nums`, shisha badge, real rasm soni, `BUY` gradient holati) va glassmorphic `MarketplaceBottomNavigation` (safe-area inset bottom, real `READY_TO_SUBMIT` badge).
+   - `ListingEditorComponents.tsx`: `ListingTypeSelector` (`SELL`/`BUY` interaktiv kartalar), Stripe-uslubidagi `PaymentSummaryCard` (to‘lov, joriy balans, to‘lovdan keyingi qoldiq / yetishmayotgan summa) va `LiveListingPreviewCard`.
+3. **Media Uploader & WebApp (`src/components/ImageUploader.tsx`, `src/pages/WebAppMarketplace.tsx`)**: Drag-and-drop dropzone, progress bar + `0/8` badge, GIF badge, `Asosiy` rasm tanlash, touch-friendly o‘chirish/spinner, max limit va lightbox integratsiyasi. `Bozor`, `Yangi e’lon`, `Mening`, `Balans`, `Adminlar`, `Narxlar` tablari va `confirmListing` modali yagona `--wa-*` dizayn tizimiga o‘tkazildi, `overflow-x-clip` qo‘shildi va ishlatilmagan importlar (`Clock`, `ImageIcon`) tozalandi.
+4. **O‘zgartirilmagan doira**: Backend endpointlar, DB sxema, `initData` auth, `READY_TO_SUBMIT`, balansdan to‘lash/yechish va JPG/PNG/WebP/GIF (max 8 ta, 5 MB) yuklash cheklovlari o‘zgartirilmadi.
+
 
 
 

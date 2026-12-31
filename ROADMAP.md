@@ -20,6 +20,7 @@
   - `SOLD` kanal sinxronizatsiyasi (`v2.19.0` / `v2.20.0`): Client Admin va WebApp (`Sotildi` / `Yakunlandi`) orqali e’lon `SOLD` qilinganda kanal postida `✅ #SOTILDI` chiqishi, `💬 Sotuvchiga yozish` va `🛡 Garant orqali` yo‘qolib **`🛍 Boshqa e'lonlar`** (`https://t.me/<bot>/<shortName>`) va **`➕ E’lon berish`** tugmalari qolishi.
   - Client Admin Dashboard visual QA (`v2.22.0`): `SQL_HOST` ulangan jonli muhitda `/admin/dashboard` sahifasini Light/Dark rejimda va 320px–1920px o‘lchamlarda (tooltip kontrasti, BarChart cursor, DonutChart markaziy `Jami`, `So‘nggi to‘lovlar` status pillari, mobil drawer) vizual tekshirish.
   - `READY_TO_SUBMIT` tasdiqlash oqimi E2E (`v2.23.0`): Hamyon callback va balansdan to‘lashdan so‘ng e’lon avtomatik `PENDING_MODERATION` ga o‘tmasligi, bot va WebApp’da preview + `✅ Tasdiqlash` / `✏️ Tahrirlash` / `❌ Bekor qilish` ishlashi va faqat tasdiqlangach Client Adminga bildirishnoma kelishini jonli DB bilan tekshirish.
+  - WebApp Marketplace visual QA (`v2.24.0`): `SQL_HOST` va real Telegram Mini App ulangan muhitda **Mobile (320–430px) / Desktop (1024–1920px) × Light / Dark** bo‘yicha `Bozor` qidiruv/filtr/kartalar, `Yangi e’lon` (`Tahrirlash`/`Ko‘rinishi`, drag-and-drop progress, `0/8` limit, Asosiy rasm, GIF badge, `PaymentSummaryCard`), `MediaLightbox` (swipe/Escape/Arrow), `confirmListing` modali va glassmorphic bottom nav (safe-area + `Mening` real badge) ni vizual tekshirish.
 - Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasini bosish.
 
 ## 2. Kelajakdagi kengaytirishlar
