@@ -103,5 +103,13 @@
 2. **Ko‘p rasmli albomlar (`sendMediaGroup`)**: `telegramSendMessage` ga ixtiyoriy `replyToMessageId` (`reply_to_message_id` + `allow_sending_without_reply: true`) qo‘shildi. `POST /api/v1/admin/listings/:id/approve` da `BUY` (matn) va 1 rasmli `SELL` (`sendPhotoBinary`/`sendPhoto`) ga `reply_markup` bevosita biriktiriladi; 2–8 rasmli `sendMediaGroupBinary` dan keyin esa `reply_to_message_id` bilan `👇 Kerakli bo‘limni tanlang:` + `reply_markup` yuboriladi (albom muvaffaqiyatli chiqsa, follow-up xatosi albomni qayta yuborishga sabab bo‘lmaydi, xavfsiz log qilinadi).
 3. **`/start` deep-link handler (`src/lib/telegram-bot-engine.ts`, `src/pages/WebAppMarketplace.tsx`)**: `parseStartDeepLink`, `sendDeepLinkListingInfo` va `sendDeepLinkGarantInfo` qo‘shildi. `new_listing` darhol `LISTING_TYPE` FSM ni ochadi; `listing_<code>` faqat o‘z tenantidagi `ACTIVE` e’lon qisqa ma’lumoti va `🌐 WebApp’da ko‘rish` (`/webapp/<slug>?tab=home&listingId=<id>`) hamda sotuvchi/garant `url` tugmalarini chiqaradi; `garant_<code>` garant savdo yo‘riqnomasi va faol garant admin(lar) bog‘lanish tugmalarini chiqaradi. `WebAppMarketplace.tsx` `?tab=home&listingId=<id>` bilan ochilganda mos e’lon modalini bir marta avtomatik ochadi.
 
+## v2.19.0 — E’lon `SOLD` bo‘lganda kanal postini `✅ #SOTILDI` ga avtomatik yangilash (2026-12-31)
+1. **Telegram API yordamchilari (`src/lib/telegram.ts`)**: `telegramEditMessageCaption` (HTML + `<tg-emoji>` fallback + token scrub), `telegramDeleteMessage`, `buildChannelSoldInlineKeyboard` (faqat `➕ E’lon berish` tugmasi qoladi; `💬 Sotuvchiga yozish` va `🛡 Garant orqali` olib tashlanadi) va `convertListingHtmlToSold` (`<b>#SOTILADI</b>` / `AKKAUNT SOTIB OLISH` → `✅ <b>#SOTILDI</b>`) qo‘shildi.
+2. **`markChannelListingAsSold(listing, tenant)` (`src/lib/telegram-bot-engine.ts`)**: Rasmli e’lonlarda `editMessageCaption`, matnli (`BUY` / rasmsiz) e’lonlarda `editMessageText` chaqiradi. Barcha xatoliklar `try/catch` bilan ushlanadi va server/DB yangilanishini yiqitmaydi. Xatolik chiqqanda (masalan `sendMediaGroup` cheklovi) agar `tenant.deleteSoldFromChannel: true` bo‘lsa `deleteMessage` fallback ishlaydi.
+3. **Backend endpointlar & WebApp UI (`src/routes/client-admin.ts`, `src/routes/webapp.ts`, `src/pages/WebAppMarketplace.tsx`)**:
+   - Client Admin `POST /api/v1/admin/listings/:id/status`: status `SOLD` bo‘lganda DB yangilangandan keyin `await markChannelListingAsSold(...)` chaqiriladi va `channelSync` qaytariladi.
+   - WebApp: yangi owner-scoped `POST /api/v1/webapp/:slug/listings/:listingId/sold` endpointi qo‘shildi (`SOLD` + `listingStatusHistory` + `markChannelListingAsSold` + WebSocket `listing:updated`). **«Mening e’lonlarim»** dagi `ACTIVE` e’lonlarga `Sotildi` / `Yakunlandi` tugmasi qo‘shildi.
+
+
 
 

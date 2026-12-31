@@ -29,12 +29,16 @@ import {
   validateImageBuffer,
 } from './image-storage.ts';
 import {
+  buildChannelSoldInlineKeyboard,
   buildTelegramListingHtml,
+  convertListingHtmlToSold,
   escapeHtml,
   isValidBotTokenFormat,
   stripLeadingAt,
   telegramAnswerCallbackQuery,
+  telegramDeleteMessage,
   telegramDownloadFile,
+  telegramEditMessageCaption,
   telegramEditMessageText,
   telegramGetFile,
   telegramSendMediaGroupBinary,
@@ -2941,3 +2945,174 @@ export async function processTelegramWebhookUpdate(params: {
     buildMainReplyKeyboard({ tenantSlug: tenant.slug }),
   );
 }
+
+export interface MarkChannelListingAsSoldResult {
+  ok: boolean;
+  action: 'EDITED_CAPTION' | 'EDITED_TEXT' | 'DELETED' | 'SKIPPED' | 'FAILED';
+  reason?: string;
+}
+
+/**
+ * Syncs a SOLD / COMPLETED / ARCHIVED listing to its published Telegram channel post:
+ * - Edits caption (`editMessageCaption`) for photo posts or text (`editMessageText`) for text-only posts
+ * - Changes header to `✅ <b>#SOTILDI</b>`
+ * - Removes `💬 Sotuvchiga yozish` & `🛡 Garant orqali`, keeping only `➕ E’lon berish`
+ * - Optional fallback: if editing fails (e.g. album limitations) and `tenant.deleteSoldFromChannel` is true,
+ *   deletes the channel message cleanly. Never throws so DB status updates remain intact.
+ */
+export async function markChannelListingAsSold(
+  listing: typeof listings.$inferSelect,
+  tenant: {
+    id: number;
+    deleteSoldFromChannel?: boolean | null;
+  },
+  options?: {
+    fetchImpl?: typeof fetch;
+  },
+): Promise<MarkChannelListingAsSoldResult> {
+  try {
+    const channelId = (listing.telegramChannelId || '').trim();
+    const messageId = (listing.telegramMessageId || '').trim();
+    if (!channelId || !messageId) {
+      return { ok: true, action: 'SKIPPED', reason: 'NO_CHANNEL_POST' };
+    }
+
+    const [bot] = await db
+      .select()
+      .from(telegramBots)
+      .where(eq(telegramBots.tenantId, tenant.id))
+      .orderBy(asc(telegramBots.id))
+      .limit(1);
+    if (!bot?.encryptedToken) {
+      return { ok: false, action: 'SKIPPED', reason: 'BOT_NOT_CONFIGURED' };
+    }
+
+    let token: string;
+    try {
+      token = decryptSecret(bot.encryptedToken);
+    } catch {
+      console.error('[telegram-bot] markChannelListingAsSold token decrypt failed', {
+        tenantId: tenant.id,
+        listingId: listing.id,
+      });
+      return { ok: false, action: 'SKIPPED', reason: 'TOKEN_DECRYPT_FAILED' };
+    }
+    if (!isValidBotTokenFormat(token)) {
+      return { ok: false, action: 'SKIPPED', reason: 'TOKEN_INVALID' };
+    }
+
+    const [ownerRow] = await db
+      .select({ username: tenantUsers.username })
+      .from(tenantUsers)
+      .where(and(eq(tenantUsers.id, listing.userId), eq(tenantUsers.tenantId, tenant.id)))
+      .limit(1);
+    const [settings] = await db
+      .select()
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, tenant.id))
+      .limit(1);
+    const activeGuarantors = await db
+      .select()
+      .from(tenantGuarantorAdmins)
+      .where(
+        and(
+          eq(tenantGuarantorAdmins.tenantId, tenant.id),
+          eq(tenantGuarantorAdmins.isActive, true),
+        ),
+      )
+      .orderBy(asc(tenantGuarantorAdmins.sortOrder), asc(tenantGuarantorAdmins.id));
+
+    const isBuyListing = listing.type === 'BUY';
+    const imageCount = isBuyListing ? 0 : await countListingImages(tenant.id, listing.id);
+    const customEmojiIds = await loadListingCustomEmojiMap(tenant.id);
+
+    const originalHtml = buildTelegramListingHtml({
+      listingCode: listing.listingCode,
+      type: listing.type,
+      title: listing.title,
+      priceUzs: listing.priceUzs,
+      exchangeAllowed: listing.exchangeAllowed,
+      exchangeOnly: isBuyListing ? false : listing.exchangeOnly,
+      googleLinked: listing.googleLinked,
+      gameCenterLinked: listing.gameCenterLinked,
+      teamStrength: listing.teamStrength,
+      description: listing.description,
+      ownerUsername: ownerRow?.username || null,
+      footerText: settings?.listingFooterText || '',
+      botUsername: bot.botUsername,
+      guarantors: activeGuarantors.map((g) => ({
+        name: g.name,
+        telegramUsername: g.telegramUsername,
+        profileUrl: g.profileUrl,
+      })),
+      customEmojiIds,
+      maxVisibleLength: isBuyListing ? 4096 : 1024,
+    });
+
+    const soldHtml = convertListingHtmlToSold(originalHtml);
+    const soldReplyMarkup = buildChannelSoldInlineKeyboard(bot.botUsername);
+    const isMediaPost = !isBuyListing && imageCount > 0;
+
+    const editRes = isMediaPost
+      ? await telegramEditMessageCaption(
+          token,
+          channelId,
+          messageId,
+          soldHtml,
+          soldReplyMarkup,
+          options?.fetchImpl,
+        )
+      : await telegramEditMessageText(
+          token,
+          channelId,
+          messageId,
+          soldHtml,
+          soldReplyMarkup,
+          options?.fetchImpl,
+        );
+
+    if (editRes.ok || editRes.errorCode === 'MESSAGE_NOT_MODIFIED') {
+      return {
+        ok: true,
+        action: isMediaPost ? 'EDITED_CAPTION' : 'EDITED_TEXT',
+      };
+    }
+
+    console.error('[telegram-bot] markChannelListingAsSold edit failed', {
+      tenantId: tenant.id,
+      listingId: listing.id,
+      channelId,
+      messageId,
+      isMediaPost,
+      errorCode: editRes.errorCode,
+    });
+
+    if (tenant.deleteSoldFromChannel) {
+      const delRes = await telegramDeleteMessage(
+        token,
+        channelId,
+        messageId,
+        options?.fetchImpl,
+      );
+      if (delRes.ok) {
+        return { ok: true, action: 'DELETED' };
+      }
+      console.error('[telegram-bot] markChannelListingAsSold fallback delete failed', {
+        tenantId: tenant.id,
+        listingId: listing.id,
+        errorCode: delRes.errorCode,
+      });
+      return { ok: false, action: 'FAILED', reason: delRes.errorCode };
+    }
+
+    return { ok: false, action: 'FAILED', reason: editRes.errorCode };
+  } catch (err) {
+    console.error('[telegram-bot] markChannelListingAsSold unexpected error', {
+      tenantId: tenant.id,
+      listingId: listing.id,
+      error: err instanceof Error ? err.message : 'UNKNOWN',
+    });
+    return { ok: false, action: 'FAILED', reason: 'UNEXPECTED_ERROR' };
+  }
+}
+

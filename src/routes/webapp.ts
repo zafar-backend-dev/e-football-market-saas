@@ -43,6 +43,7 @@ import {
   MAX_LISTING_IMAGES,
   validateImageBuffer,
 } from '../lib/image-storage.ts';
+import { markChannelListingAsSold } from '../lib/telegram-bot-engine.ts';
 import { readMultipartRequest } from '../lib/multipart.ts';
 import {
   DEFAULT_MENU_BUTTON_TEXT,
@@ -1093,6 +1094,50 @@ router.post('/webapp/:slug/listings/:listingId/cancel', async (req, res) => {
     note: 'Foydalanuvchi WebApp orqali bekor qildi.',
   });
   res.json({ ok: true, listing: updated });
+});
+
+// Mark owner listing as SOLD / COMPLETED and sync Telegram channel post
+router.post('/webapp/:slug/listings/:listingId/sold', async (req, res) => {
+  const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
+  if (!lookup.ok) {
+    res.status(lookup.status).json({ error: lookup.error, code: lookup.code });
+    return;
+  }
+  const { tenant, bot } = lookup;
+  const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
+  if (!ctx) {
+    res.status(401).json({ error: 'Telegram autentifikatsiyasi talab qilinadi.' });
+    return;
+  }
+  const listingId = Number(req.params['listingId']);
+  const [existing] = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.id, listingId), eq(listings.tenantId, tenant.id), eq(listings.userId, ctx.user.id)))
+    .limit(1);
+  if (!existing) {
+    res.status(404).json({ error: 'E’lon topilmadi.' });
+    return;
+  }
+  if (['SOLD', 'EXCHANGED', 'DELETED'].includes(existing.status)) {
+    res.status(400).json({ error: 'Bu e’lon allaqachon yakunlangan.' });
+    return;
+  }
+  const [updated] = await db
+    .update(listings)
+    .set({ status: 'SOLD', updatedAt: new Date() })
+    .where(and(eq(listings.id, existing.id), eq(listings.tenantId, tenant.id)))
+    .returning();
+  await db.insert(listingStatusHistory).values({
+    tenantId: tenant.id,
+    listingId: existing.id,
+    fromStatus: existing.status,
+    toStatus: 'SOLD',
+    note: 'Foydalanuvchi WebApp orqali sotilgan/yakunlangan deb belgiladi.',
+  });
+  const channelSync = updated ? await markChannelListingAsSold(updated, { id: tenant.id }) : undefined;
+  broadcastToTenant(tenant.id, 'listing:updated', { listingId: existing.id, status: 'SOLD' }, true);
+  res.json({ ok: true, listing: updated, channelSync });
 });
 
 // Create Balance Top-up order (authenticated + duplicate guard)

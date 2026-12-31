@@ -6,6 +6,7 @@ import {
   BadgeDollarSign,
   Calculator,
   Check,
+  CheckCircle2,
   Clock,
   CreditCard,
   ExternalLink,
@@ -1072,6 +1073,33 @@ export default function WebAppMarketplace() {
         return;
       }
       push(`E’lon (${item.listingCode}) bekor qilindi`, 'success');
+      void loadStore();
+      void loadListings();
+    } finally {
+      setListingActionBusyId(null);
+    }
+  };
+
+  const handleMarkListingSold = async (item: MarketplaceListing) => {
+    if (!activeSlug) return;
+    setListingActionBusyId(item.id);
+    try {
+      const res = await fetch(`/api/v1/webapp/${activeSlug}/listings/${item.id}/sold`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      });
+      const d = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        push(d.error || 'Holatni yangilab bo‘lmadi', 'error');
+        return;
+      }
+      push(
+        item.type === 'BUY'
+          ? `E’lon (${item.listingCode}) yakunlangan deb belgilandi`
+          : `E’lon (${item.listingCode}) sotilgan deb belgilandi`,
+        'success',
+      );
       void loadStore();
       void loadListings();
     } finally {
@@ -2201,8 +2229,19 @@ export default function WebAppMarketplace() {
                               ? 'Faqat obmen'
                               : formatUzs(l.priceUzs)}
                         </p>
-                        {(canEdit || canCancel || l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
+                        {(canEdit || canCancel || l.status === 'ACTIVE' || l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
                           <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                            {l.status === 'ACTIVE' && (
+                              <button
+                                type="button"
+                                disabled={listingActionBusyId === l.id}
+                                onClick={() => void handleMarkListingSold(l)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />{' '}
+                                {l.type === 'BUY' ? 'Yakunlandi' : 'Sotildi'}
+                              </button>
+                            )}
                             {(l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
                               <button
                                 type="button"

@@ -16,6 +16,7 @@
   - Telegram bot balans to‘ldirish White-Label E2E (`v2.16.0`): qo‘lda summa va tayyor tugmalar (`10 000`, `25 000`, `50 000`, `100 000`) bir xil White-Label HTML xabar + aynan 2 ta inline tugma (`💳 To‘lov qilish` `web_app` va `❌ Bekor qilish`) chiqarishi; `pay:cancel:` holatlar bo‘yicha (`PENDING`, `PAID`, `EXPIRED`, processing/noaniq, takroriy bosish, boshqa foydalanuvchi) xavfsiz ishlashi va eski tugmalarni olib tashlashi.
   - Asosiy menyu `📁 Elonlarim` (`v2.17.0`): jonli botda tugma bosilganda to‘g‘ridan-to‘g‘ri `/webapp/<slug>?tab=my_listings` (**«Mening e’lonlarim»**) ochilishi va `Adminlar`/`Narxlari`/`Bekor qilish` xabarlaridan keyin ham `web_app` holatini saqlab qolishini tekshirish.
   - Kanal inline tugmalari va `/start` deep-linklar (`v2.18.0`): 0/1 rasmli postda inline tugmalar bevosita, 2–8 rasmli albomda `reply_to_message_id` follow-up xabari bilan chiqishi; `start=new_listing`, `start=listing_<code>` (`WebApp’da ko‘rish` → e’lon modali) va `start=garant_<code>` jonli botda tekshirilishi.
+  - `SOLD` kanal sinxronizatsiyasi (`v2.19.0`): Client Admin va WebApp (`Sotildi` / `Yakunlandi`) orqali e’lon `SOLD` qilinganda kanal postida `✅ #SOTILDI` chiqishi, `💬 Sotuvchiga yozish` va `🛡 Garant orqali` yo‘qolib faqat `➕ E’lon berish` qolishi.
 - Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasini bosish.
 
 ## 2. Kelajakdagi kengaytirishlar

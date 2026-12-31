@@ -1096,6 +1096,71 @@ export async function telegramEditMessageText(
   return { ok: true, messageId: String(resp.result?.message_id ?? messageId) };
 }
 
+export async function telegramEditMessageCaption(
+  botToken: string,
+  chatId: string | number,
+  messageId: number | string,
+  caption: string,
+  replyMarkup?: Record<string, unknown>,
+  fetchImpl?: TelegramFetchFn,
+): Promise<TelegramPostResult> {
+  const sendOnce = async (cap: string) => {
+    const payload: Record<string, unknown> = {
+      chat_id: chatId,
+      message_id: Number(messageId),
+      caption: ensureSafeTelegramCaptionHtml(cap, 1024),
+      parse_mode: 'HTML',
+    };
+    if (replyMarkup) payload['reply_markup'] = replyMarkup;
+    return telegramRequest<{ message_id: number }>(
+      botToken,
+      'editMessageCaption',
+      payload,
+      fetchImpl,
+    );
+  };
+
+  let resp = await sendOnce(caption);
+  if (!resp.ok && isCustomEmojiOrEntityError(resp.description) && /<tg-emoji/i.test(caption)) {
+    resp = await sendOnce(stripCustomEmojiTags(caption));
+  }
+  if (!resp.ok) {
+    const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    return {
+      ok: false,
+      errorCode: code,
+      error: scrubBotToken(mapPostErrorToUzbek(code, resp.description), botToken),
+    };
+  }
+  return { ok: true, messageId: String(resp.result?.message_id ?? messageId) };
+}
+
+export async function telegramDeleteMessage(
+  botToken: string,
+  chatId: string | number,
+  messageId: number | string,
+  fetchImpl?: TelegramFetchFn,
+): Promise<TelegramPostResult> {
+  const resp = await telegramRequest<boolean>(
+    botToken,
+    'deleteMessage',
+    {
+      chat_id: chatId,
+      message_id: Number(messageId),
+    },
+    fetchImpl,
+  );
+  if (!resp.ok) {
+    const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    return {
+      ok: false,
+      errorCode: code,
+      error: scrubBotToken(mapPostErrorToUzbek(code, resp.description), botToken),
+    };
+  }
+  return { ok: true, messageId: String(messageId) };
+}
+
 export async function telegramGetFile(
   botToken: string,
   fileId: string,
@@ -1397,4 +1462,50 @@ export function buildChannelListingInlineKeyboard(params: {
 
   return inline_keyboard.length > 0 ? { inline_keyboard } : undefined;
 }
+
+/**
+ * Builds the reduced inline keyboard for SOLD channel posts:
+ * removes seller contact & garant buttons, keeping only `➕ E’lon berish`.
+ */
+export function buildChannelSoldInlineKeyboard(
+  botUsername?: string | null,
+): Record<string, unknown> {
+  const safeBot = sanitizeChannelTgUsername(botUsername);
+  if (!safeBot) {
+    return { inline_keyboard: [] };
+  }
+  return {
+    inline_keyboard: [
+      [{ text: '➕ E’lon berish', url: `https://t.me/${safeBot}?start=new_listing` }],
+    ],
+  };
+}
+
+/**
+ * Transforms a published listing HTML post into a SOLD post by replacing the header
+ * with `✅ <b>#SOTILDI</b>` while preserving the rest of the listing body cleanly.
+ */
+export function convertListingHtmlToSold(html: string): string {
+  const raw = (html || '').trim();
+  if (!raw) return '✅ <b>#SOTILDI</b>';
+  if (/✅\s*<b>\s*#SOTILDI\s*<\/b>/i.test(raw)) {
+    return raw;
+  }
+  const sellReplaced = raw.replace(
+    /<b>\s*#SOTILADI\s*<\/b>/i,
+    '✅ <b>#SOTILDI</b>',
+  );
+  if (sellReplaced !== raw) {
+    return sellReplaced;
+  }
+  const buyReplaced = raw.replace(
+    /<b>\s*(?:<tg-emoji[^>]*>[^<]*<\/tg-emoji>|🛒)?\s*AKKAUNT\s+SOTIB\s+OLISH\s*<\/b>/i,
+    '✅ <b>#SOTILDI</b>',
+  );
+  if (buyReplaced !== raw) {
+    return buyReplaced;
+  }
+  return `✅ <b>#SOTILDI</b>\n\n${raw}`;
+}
+
 

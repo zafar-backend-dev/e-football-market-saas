@@ -45,6 +45,7 @@ import {
   telegramVisibleLength,
 } from '../lib/telegram.ts';
 import { loadListingCustomEmojiMap } from '../lib/listing-template-config.ts';
+import { markChannelListingAsSold } from '../lib/telegram-bot-engine.ts';
 import { broadcastToTenant } from '../lib/ws.ts';
 import { type AuthedRequest, requireAdminAuth, requireClientTenant } from '../middleware/auth.ts';
 
@@ -790,8 +791,12 @@ router.post('/listings/:id/status', async (req: AuthedRequest, res) => {
       changedByAdminId: req.auth!.userId,
       note: 'Holat admin tomonidan yangilandi',
     });
+    let channelSync: { ok: boolean; action: string; reason?: string } | undefined;
+    if (parsed.data.status === 'SOLD' && updated) {
+      channelSync = await markChannelListingAsSold(updated, { id: tenantId });
+    }
     broadcastToTenant(tenantId, 'listing:updated', { listingId, status: parsed.data.status }, true);
-    res.json({ listing: updated });
+    res.json({ listing: updated, ...(channelSync ? { channelSync } : {}) });
   } catch (error) {
     console.error('Listing status error:', error);
     res.status(500).json({ error: 'Holatni yangilab bo‘lmadi.' });
