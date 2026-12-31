@@ -5,6 +5,7 @@ import {
   ImagePlus,
   Loader2,
   Trash2,
+  X,
 } from 'lucide-react';
 import { ImageWithFallback } from './ui.tsx';
 
@@ -40,6 +41,10 @@ function isAllowedImageFile(file: File): boolean {
   );
 }
 
+function getFileSignature(file: File): string {
+  return `${file.name}::${file.size}::${file.lastModified}`;
+}
+
 interface LocalImageUploaderProps {
   files: File[];
   onChange: (next: File[]) => void;
@@ -64,6 +69,7 @@ export function LocalImageUploader({
     () =>
       files.map((file) => ({
         file,
+        key: getFileSignature(file),
         url: URL.createObjectURL(file),
       })),
     [files],
@@ -89,9 +95,11 @@ export function LocalImageUploader({
 
     setLocalError('');
     const maxMb = Math.round(maxFileBytes / (1024 * 1024));
+    const existingKeys = new Set(files.map(getFileSignature));
     const accepted: File[] = [];
     let rejectedType = false;
     let rejectedSize = false;
+    let skippedDuplicate = false;
 
     for (const file of selected) {
       if (!isAllowedImageFile(file)) {
@@ -102,6 +110,12 @@ export function LocalImageUploader({
         rejectedSize = true;
         continue;
       }
+      const sig = getFileSignature(file);
+      if (existingKeys.has(sig)) {
+        skippedDuplicate = true;
+        continue;
+      }
+      existingKeys.add(sig);
       accepted.push(file);
     }
 
@@ -114,11 +128,13 @@ export function LocalImageUploader({
     }
 
     if (overflowed) {
-      notifyWarn(`⚠️ Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`);
+      notifyWarn(`Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`);
     } else if (rejectedType) {
-      notifyWarn('Faqat JPEG, PNG, WebP yoki GIF formatdagi haqiqiy rasmlarni yuklash mumkin.');
+      notifyWarn('Faqat JPG, PNG, WebP yoki GIF formatdagi haqiqiy rasmlarni yuklash mumkin.');
     } else if (rejectedSize) {
       notifyWarn(`Har bir rasm hajmi maksimal ${maxMb} MB bo‘lishi kerak.`);
+    } else if (skippedDuplicate) {
+      notifyWarn('Takroriy rasm o‘tkazib yuborildi.');
     }
   };
 
@@ -137,13 +153,15 @@ export function LocalImageUploader({
     onChange(files.filter((_, i) => i !== idx));
   };
 
+  const maxMb = Math.round(maxFileBytes / (1024 * 1024));
+
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-          Akkaunt rasmlari (1–{maxImages} ta haqiqiy rasm)
+        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Kamida 1 ta rasm · Birinchi rasm asosiy bo‘ladi
         </span>
-        <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+        <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
           {files.length}/{maxImages}
         </span>
       </div>
@@ -151,87 +169,100 @@ export function LocalImageUploader({
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif"
         multiple
         disabled={disabled || files.length >= maxImages}
         onChange={handleFiles}
         className="hidden"
       />
 
+      {files.length < maxImages && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => inputRef.current?.click()}
+          className="group relative w-full flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/60 px-4 py-5 text-center transition-colors hover:border-emerald-500/70 hover:bg-emerald-500/5 dark:hover:bg-emerald-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 disabled:opacity-50"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400 transition-transform duration-150 group-hover:scale-105">
+            <ImagePlus className="h-5 w-5" />
+          </span>
+          <div className="space-y-0.5">
+            <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              {files.length === 0 ? 'Rasmlarni tanlash' : 'Yana rasm qo‘shish'}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              JPG, PNG, WebP, GIF · Maks. {maxMb} MB · Bir nechta tanlash mumkin
+            </p>
+          </div>
+        </button>
+      )}
+
       {previews.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-4 gap-2">
           {previews.map((item, idx) => (
             <div
-              key={`${item.file.name}-${idx}-${item.file.size}`}
-              className="relative group rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 aspect-[4/3]"
+              key={`${item.key}-${idx}`}
+              className="relative aspect-square overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-950"
             >
               <img
                 src={item.url}
                 alt={`Rasm ${idx + 1}`}
                 className="h-full w-full object-cover"
               />
+
               {idx === 0 && (
-                <span className="absolute top-1.5 left-1.5 rounded bg-emerald-600/95 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                <span className="absolute top-1 left-1 rounded-md bg-emerald-600/95 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
                   Asosiy
                 </span>
               )}
-              <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-slate-950/75 px-1.5 py-1">
-                <div className="flex items-center gap-0.5">
+
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => remove(idx)}
+                aria-label={`${idx + 1}-rasmni o‘chirish`}
+                title="Rasmni o‘chirish"
+                className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-lg bg-slate-950/80 text-white backdrop-blur-sm transition-colors hover:bg-rose-600 disabled:opacity-40"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+
+              {previews.length > 1 && (
+                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-slate-950/90 via-slate-950/60 to-transparent px-1 pt-3 pb-1">
                   <button
                     type="button"
                     disabled={disabled || idx === 0}
                     onClick={() => move(idx, -1)}
-                    className="rounded p-1 text-white/90 hover:bg-white/20 disabled:opacity-30"
+                    aria-label="Chapga surish"
                     title="Chapga surish"
+                    className="flex h-5 w-5 items-center justify-center rounded bg-slate-950/60 text-white/95 hover:bg-emerald-600 disabled:opacity-25"
                   >
-                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <ChevronLeft className="h-3 w-3" />
                   </button>
+                  <span className="font-mono text-[10px] font-semibold tabular-nums text-white/90">
+                    {idx + 1}
+                  </span>
                   <button
                     type="button"
                     disabled={disabled || idx === previews.length - 1}
                     onClick={() => move(idx, 1)}
-                    className="rounded p-1 text-white/90 hover:bg-white/20 disabled:opacity-30"
+                    aria-label="O‘ngga surish"
                     title="O‘ngga surish"
+                    className="flex h-5 w-5 items-center justify-center rounded bg-slate-950/60 text-white/95 hover:bg-emerald-600 disabled:opacity-25"
                   >
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3 w-3" />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => remove(idx)}
-                  className="rounded p-1 text-rose-300 hover:bg-rose-600/40"
-                  title="Rasmni o‘chirish"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              )}
             </div>
           ))}
         </div>
       )}
 
-      {files.length < maxImages && (
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => inputRef.current?.click()}
-          className="w-full flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 px-4 py-5 text-xs text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 transition-colors disabled:opacity-50"
-        >
-          <ImagePlus className="h-5 w-5 text-emerald-600" />
-          <span className="font-medium">
-            {files.length === 0
-              ? 'Rasmlarni tanlang (bir nechta tanlash mumkin)'
-              : 'Yana rasm qo‘shish'}
-          </span>
-          <span className="text-[11px] text-slate-400">
-            JPEG, PNG, WebP yoki GIF · Maksimal {Math.round(maxFileBytes / (1024 * 1024))} MB
-          </span>
-        </button>
-      )}
-
       {localError && (
-        <p className="text-xs text-amber-700 dark:text-amber-400">{localError}</p>
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          {localError}
+        </p>
       )}
     </div>
   );
@@ -276,13 +307,13 @@ export function ServerImageUploader({
   const handleUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(e.target.files || []);
     e.target.value = '';
-    if (selected.length === 0) return;
+    if (selected.length === 0 || busy) return;
 
     const maxMb = Math.round(maxFileBytes / (1024 * 1024));
     const accepted: File[] = [];
     for (const file of selected) {
       if (!isAllowedImageFile(file)) {
-        onNotify?.('Faqat JPEG, PNG, WebP yoki GIF formatdagi rasmlarni yuklash mumkin.', 'error');
+        onNotify?.('Faqat JPG, PNG, WebP yoki GIF formatdagi rasmlarni yuklash mumkin.', 'error');
         return;
       }
       if (file.size <= 0 || file.size > maxFileBytes) {
@@ -294,7 +325,7 @@ export function ServerImageUploader({
 
     const remaining = Math.max(0, maxImages - items.length);
     if (remaining <= 0) {
-      onNotify?.(`⚠️ Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`, 'error');
+      onNotify?.(`Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`, 'error');
       return;
     }
 
@@ -326,7 +357,7 @@ export function ServerImageUploader({
         onChange(body.images);
       }
       if (overflowed) {
-        onNotify?.(`⚠️ Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`, 'info');
+        onNotify?.(`Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`, 'info');
       } else {
         onNotify?.(`${toUpload.length} ta rasm yuklandi.`, 'success');
       }
@@ -338,6 +369,7 @@ export function ServerImageUploader({
   };
 
   const handleDelete = async (imageId: number) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await doFetch(`/api/v1/listing-images/${imageId}`, {
@@ -364,6 +396,7 @@ export function ServerImageUploader({
   };
 
   const handleReorder = async (idx: number, dir: -1 | 1) => {
+    if (busy) return;
     const target = idx + dir;
     if (target < 0 || target >= items.length) return;
     const copy = [...items];
@@ -402,7 +435,7 @@ export function ServerImageUploader({
         <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
           E’lon rasmlari
         </span>
-        <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+        <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {items.length}/{maxImages}
         </span>
@@ -411,7 +444,7 @@ export function ServerImageUploader({
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif"
         multiple
         disabled={disabled || busy || items.length >= maxImages}
         onChange={(e) => void handleUpload(e)}
@@ -419,11 +452,11 @@ export function ServerImageUploader({
       />
 
       {items.length > 0 ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-4 gap-2">
           {items.map((item, idx) => (
             <div
               key={item.id}
-              className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 aspect-[4/3]"
+              className="relative aspect-square overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-100 dark:bg-slate-900"
             >
               <ImageWithFallback
                 src={item.url}
@@ -431,42 +464,45 @@ export function ServerImageUploader({
                 className="h-full w-full object-cover"
               />
               {idx === 0 && (
-                <span className="absolute top-1.5 left-1.5 rounded bg-emerald-600/95 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                <span className="absolute top-1 left-1 rounded-md bg-emerald-600/95 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
                   Asosiy
                 </span>
               )}
               {!disabled && (
-                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-slate-950/75 px-1.5 py-1">
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      disabled={busy || idx === 0}
-                      onClick={() => void handleReorder(idx, -1)}
-                      className="rounded p-1 text-white/90 hover:bg-white/20 disabled:opacity-30"
-                      title="Chapga surish"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || idx === items.length - 1}
-                      onClick={() => void handleReorder(idx, 1)}
-                      className="rounded p-1 text-white/90 hover:bg-white/20 disabled:opacity-30"
-                      title="O‘ngga surish"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                <>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDelete(item.id)}
-                    className="rounded p-1 text-rose-300 hover:bg-rose-600/40"
+                    aria-label="Rasmni o‘chirish"
                     title="O‘chirish"
+                    className="absolute top-1 right-1 flex h-6 w-6 items-center justify-center rounded-lg bg-slate-950/80 text-white hover:bg-rose-600 disabled:opacity-40"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3 w-3" />
                   </button>
-                </div>
+                  {items.length > 1 && (
+                    <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent px-1 pt-3 pb-1">
+                      <button
+                        type="button"
+                        disabled={busy || idx === 0}
+                        onClick={() => void handleReorder(idx, -1)}
+                        className="flex h-5 w-5 items-center justify-center rounded bg-slate-950/60 text-white/95 hover:bg-emerald-600 disabled:opacity-25"
+                        title="Chapga surish"
+                      >
+                        <ChevronLeft className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || idx === items.length - 1}
+                        onClick={() => void handleReorder(idx, 1)}
+                        className="flex h-5 w-5 items-center justify-center rounded bg-slate-950/60 text-white/95 hover:bg-emerald-600 disabled:opacity-25"
+                        title="O‘ngga surish"
+                      >
+                        <ChevronRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           ))}
@@ -480,9 +516,9 @@ export function ServerImageUploader({
           type="button"
           disabled={busy}
           onClick={() => inputRef.current?.click()}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 px-3 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors disabled:opacity-50"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 px-3 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors disabled:opacity-50"
         >
-          <ImagePlus className="h-4 w-4 text-emerald-600" />
+          <ImagePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           Rasm qo‘shish ({items.length}/{maxImages})
         </button>
       )}
@@ -509,7 +545,7 @@ export function ListingImageGallery({
 
   if (images.length === 0) {
     return (
-      <div className={`w-full rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-400 ${className}`}>
+      <div className={`w-full rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-400 ${className}`}>
         Rasm mavjud emas
       </div>
     );
@@ -519,7 +555,7 @@ export function ListingImageGallery({
 
   return (
     <div className="space-y-2">
-      <div className={`relative w-full overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800 ${className}`}>
+      <div className={`relative w-full overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-800 ${className}`}>
         <ImageWithFallback
           src={images[safeIdx] || ''}
           alt={`${alt} (${safeIdx + 1}/${images.length})`}
@@ -543,7 +579,7 @@ export function ListingImageGallery({
             >
               <ChevronRight className="h-4 w-4" />
             </button>
-            <span className="absolute bottom-2 right-2 rounded bg-slate-950/75 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
+            <span className="absolute bottom-2 right-2 rounded bg-slate-950/75 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-white">
               {safeIdx + 1}/{images.length}
             </span>
           </>
@@ -557,7 +593,7 @@ export function ListingImageGallery({
               key={`${url}-${idx}`}
               type="button"
               onClick={() => setActiveIdx(idx)}
-              className={`relative h-14 w-16 shrink-0 overflow-hidden rounded-md border-2 transition-all ${
+              className={`relative h-14 w-16 shrink-0 overflow-hidden rounded-lg border-2 transition-all ${
                 idx === safeIdx
                   ? 'border-emerald-500 opacity-100'
                   : 'border-transparent opacity-65 hover:opacity-100'

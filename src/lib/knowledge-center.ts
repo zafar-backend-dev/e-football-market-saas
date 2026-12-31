@@ -6,7 +6,7 @@ import { integrationSettings, systemSettings } from '../db/schema.ts';
 import { HELP_REGISTRY } from './help-registry.ts';
 import { scrubSecretsFromText } from './ai-assistant.ts';
 
-export const KNOWLEDGE_VERSION = 'v2.8.0';
+export const KNOWLEDGE_VERSION = 'v2.9.0';
 export const KNOWLEDGE_LAST_UPDATED = '2026-12-31';
 
 export type KnowledgeCategory = 'ARXITEKTURA' | 'TEXNIK' | 'TARIX' | 'NAZORAT';
@@ -119,13 +119,13 @@ const FILE_PURPOSES: Record<string, { group: string; purpose: string }> = {
   'src/components/HamyonSettingsTab.tsx': { group: 'Super Admin UI', purpose: 'Super Admin → Tizim sozlamalari → Hamyon API tabi: DB-driven Shop ID, maskalangan AES-256-GCM Shop Key (Replace Secret), Base URL, prepare/complete callback URL nusxalash va read-only ulanish testi.' },
   'src/components/HamyonMonitoringPanel.tsx': { group: 'Super Admin UI', purpose: 'Super Admin → Hamyon to‘lovlari sahifasi: KPI kartalar, tenant kesimida tushum, filtrlar, callback tarixi drawer va asosli izohli reconciliation.' },
   'src/components/ProjectKnowledgeCenter.tsx': { group: 'Super Admin UI', purpose: 'Loyiha xotirasi (Project Knowledge Center): 16 bo‘lim, qidiruv, filtr, safe Markdown ko‘rish oynasi, bir bosishda/bo‘laklab nusxalash va eksport.' },
-  'src/components/ImageUploader.tsx': { group: 'UI Komponentlar', purpose: 'Haqiqiy rasm fayllarini yuklash (1–8 ta, lokal FormData + server-synced CRUD/reorder) va ko‘p rasmli galereya (ListingImageGallery).' },
+  'src/components/ImageUploader.tsx': { group: 'UI Komponentlar', purpose: 'Premium dashed dropzone, 4-ustunli kvadrat preview, duplicate fayl himoyasi, touch-friendly o‘chirish/tartiblash (1–8 ta, JPEG/PNG/WebP/GIF) va ko‘p rasmli galereya (ListingImageGallery).' },
   'src/pages/LoginPage.tsx': { group: 'Sahifalar', purpose: 'Super Admin va Client Admin uchun yagona Login sahifasi (username/parol, parolni ko‘rsatish/yashirish, avtomatik rol yo‘naltirish).' },
   'src/pages/SetupPage.tsx': { group: 'Sahifalar', purpose: 'Birinchi marta ishga tushirishda Super Admin va platformani DB-driven sozlash ustasi.' },
   'src/pages/ForceChangePasswordPage.tsx': { group: 'Sahifalar', purpose: 'mustChangePassword = true bo‘lganda majburiy yangi parol o‘rnatish sahifasi.' },
   'src/pages/SuperAdminLayout.tsx': { group: 'Sahifalar', purpose: 'Obsidian/Indigo mavzudagi Super Admin paneli: Umumiy ko‘rinish, Bot Constructor, Client Adminlar, Tizim sozlamalari, Global shablonlar, Monitoring, Loyiha xotirasi.' },
   'src/pages/ClientAdminLayout.tsx': { group: 'Sahifalar', purpose: 'Emerald mavzudagi Client Admin paneli: Dashboard, E’lonlar (+ ko‘p rasmli galereya va ImageUploader), Narx tariflari, Foydalanuvchilar, To‘lovlar, Telegram sozlamalari, Broadcast, Sozlamalar va profil.' },
-  'src/pages/WebAppMarketplace.tsx': { group: 'Sahifalar', purpose: 'Telegram User WebApp (/webapp/:slug): ← login tugmasiz, initData avto-auth, 6 bo‘lim (Bozor, E’lon, Mening, Balans, Admin, Narx), multipart rasm yuklash (1–8) va ko‘p rasmli galereya.' },
+  'src/pages/WebAppMarketplace.tsx': { group: 'Sahifalar', purpose: 'Telegram User WebApp (/webapp/:slug): ← login tugmasiz, initData avto-auth, 6 bo‘lim, premium Fintech + eFootball «Yangi e’lon joylash» UI (yagona MainButton submit, server-only narx, toggle chiplar, Tahrirlash/Ko‘rinishi live preview, safe-area) va multipart rasm yuklash (1–8).' },
   'src/db/index.ts': { group: 'Database', purpose: 'Cloud SQL PostgreSQL connection pool (pg) va Drizzle ORM db instansiyasi.' },
   'src/db/drizzle.config.ts': { group: 'Database', purpose: 'Drizzle Kit migratsiya konfiguratsiyasi (PostgreSQL, public sxema).' },
   'src/db/schema.ts': { group: 'Database', purpose: 'Barcha 43 ta PostgreSQL jadvalining to‘liq Drizzle ORM sxemasi (listing_images BYTEA, telegram_processed_updates va telegram_media_group_buffer bilan).' },
@@ -1154,7 +1154,9 @@ ${settingsListMd}`,
 8. **WebApp \`←\` tugmasi \`/login\` ga olib borishi** → *Yechim*: \`WebAppMarketplace.tsx\` headeridagi \`<Link to="/login"><ArrowLeft /></Link>\` olib tashlandi; auth xatolarda faqat Telegram bot ichidan qayta ochish yo‘riqnomasi beriladi.
 9. **\`efm_webapp_sid\` cookie \`/api/v1/listing-images/:id\` ga yuborilmasligi** → *Sabab*: Cookie \`path\` faqat \`/api/v1/webapp\` edi. *Yechim*: Cookie \`path\` \`/api/v1\` ga kengaytirildi.
 10. **Telegram bot matnlari foydalanuvchini WebApp’ga majburlashi** → *Yechim*: Barcha majburiy matnlar olib tashlanib, to‘liq chat-first FSM va inline handlerlar (\`src/lib/telegram-bot-engine.ts\`) ulandi.
-11. **Kanalga faqat 1 ta rasm URL yuborilishi** → *Yechim*: \`client-admin.ts\` da \`loadListingImageBinariesForTelegram\` orqali 1 rasm \`telegramSendPhotoBinary\`, 2–8 rasm \`telegramSendMediaGroupBinary\` multipart yuborishga o‘tkazildi.`,
+11. **Kanalga faqat 1 ta rasm URL yuborilishi** → *Yechim*: \`client-admin.ts\` da \`loadListingImageBinariesForTelegram\` orqali 1 rasm \`telegramSendPhotoBinary\`, 2–8 rasm \`telegramSendMediaGroupBinary\` multipart yuborishga o‘tkazildi.
+12. **WebApp «Yangi e’lon joylash» da dublikat submit tugmalari** → *Sabab*: Forma ichidagi yashil \`<button type="submit">\` va Telegram SDK \`MainButton\` bir vaqtda ko‘rinardi, unmount’da \`MainButton\` yashirilmasdi. *Yechim*: \`hasTelegramMainButton\` aniqlash, \`submitListingRef\` + \`submittingRef\` double-submit himoyasi, unmount’da \`hide()\` va browser-only fallback tugma.
+13. **Frontendda \`calculatedFee\` dastlab \`3000\` deb hardcode qilinganligi** → *Yechim*: \`calculatedFee: number | null\` + \`feeLoading\`/\`feeError\` ga o‘tkazilib, faqat server \`/calculate-fee\` javobi ko‘rsatiladigan bo‘ldi.`,
     },
     {
       id: 'tugallanmagan-ishlar',
@@ -1241,6 +1243,18 @@ ${filesTableMd}`,
       contentMarkdown: `# 16. O‘zgarishlar tarixi (Changelog)
 
 ## ${KNOWLEDGE_VERSION} — ${KNOWLEDGE_LAST_UPDATED}
+- **WebApp «Yangi e’lon joylash» Premium Fintech + eFootball Marketplace UI Redesign**:
+  - **Dizayn o‘zgarishlari**: Uzun bitta forma o‘rniga ixcham \`rounded-2xl\` kartochkali tuzilma (E’lon turi segmented switch, Asosiy ma’lumotlar \`grid-cols-2\` Narx/OVR, Akkaunt xususiyatlari interaktiv toggle chiplar \`Google / Game Center / Obmen mumkin / Faqat obmen\`, Rasmlar, Qo‘shimcha izoh \`rows=3\` va counter, To‘lov usuli radio-kartalar + Fintech receipt). Header \`py-2.5 px-4\` va balans pill bilan ixchamlashtirildi.
+  - **Submit tugmalari dublikati bartaraf etildi**: Telegram WebApp ichida (\`initData\` + SDK \`MainButton\` faol) forma ichidagi ichki submit tugmasi olib tashlandi; faqat \`MainButton\` ishlaydi (\`submittingRef\` double-submit himoyasi, \`submitListingRef\` orqali Tahrirlash va Ko‘rinishi rejimlari ikkalasidan ham yuborish, unmount’da \`hide()\`). Browser fallback uchun alohida bitta submit tugmasi qoldirildi.
+  - **Server-only narx**: Dastlabki hardcoded \`3000\` olib tashlandi; \`calculatedFee: number | null\` + \`feeLoading\`/\`feeError\` faqat \`POST /api/v1/webapp/:slug/calculate-fee\` javobidan olinadi.
+  - **ImageUploader yaxshilanishlari**: \`LocalImageUploader\` va \`ServerImageUploader\` dashed emerald dropzone, \`0/8\` badge, \`grid-cols-4 gap-2\` kvadrat preview, touch-friendly o‘chirish/tartiblash tugmalari, aniq \`accept="image/jpeg,image/png,image/webp,image/gif"\` va duplicate fayl himoyasi bilan yangilandi. Barcha multipart fieldlar va validatsiya saqlandi.
+  - **Live Preview & Tahrirlash/Ko‘rinishi**: Mobil ekranlarda ixcham \`Tahrirlash | Ko‘rinishi\` switch, desktop \`lg:\` da 2-ustunli sticky real vaqt Marketplace/Telegram preview kartasi (rasm yo‘qligida gradient placeholder, rasm bo‘lsa cover + count, OVR, narx \`tabular-nums\`, Google/GC/Obmen va ixtiyoriy izoh).
+  - **Safe-area va responsive**: Telegram \`safeAreaInset\` / \`contentSafeAreaInset\` eventlari CSS o‘zgaruvchilarga bog‘landi (unmount’da \`offEvent\`), asosiy kontentda \`pb-[calc(7rem+safe-area)]\`, bottom navda \`pb-[safe-area]\` va \`overflow-x-hidden\` qo‘llandi.
+  - *Backend/Auth*: Backend API kontraktlari, multipart upload, \`efm_webapp_sid\` va \`initData\` autentifikatsiyasiga tegilmadi.
+  - *Fayllar*: \`src/components/ImageUploader.tsx\`, \`src/pages/WebAppMarketplace.tsx\`, \`AGENTS.md\`, \`src/lib/knowledge-center.ts\`, \`PROGRESS.md\`, \`DECISIONS.md\`.
+  - *Tekshiruvlar*: \`npm run lint\` (\`tsc --noEmit\`) va \`npm run build\` natijalari yakuniy hisobotda qayd etilgan.
+
+## v2.8.0 — 2026-12-31
 - **Telegram Bot Chat-First FSM, Media Group Buffering, BYTEA Image Upload & WebApp Navigation Fix**:
   - WebApp yuqori chap \`←\` (\`/login\`) tugmasi olib tashlandi; ichki navigatsiya faqat 6 bo‘lim orasida ishlaydi; \`efm_webapp_sid\` cookie yo‘li \`/api/v1\` ga o‘zgartirildi.
   - \`src/lib/telegram-bot-engine.ts\`: barcha majburiy WebApp matnlari olib tashlandi; to‘liq 10-bosqichli \`➕ Elon berish\` FSM (\`🔙 Orqaga\`, \`❌ Bekor qilish\`), \`📁 Elonlarim\` inline filter/pagination (\`🤷‍♂️ Sizda aktiv elon topilmadi!\`), \`💰 Balans\` + Hamyon top-up, \`👮 Adminlar\`, \`💰 Elon narxlari\`, persistent \`telegram_processed_updates\` dedup va \`telegram_media_group_buffer\` (~1.25s debounce, atomar claim, \`message_id\` tartiblash, 8-rasm chegarasi).
