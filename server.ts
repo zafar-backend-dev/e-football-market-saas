@@ -45,6 +45,29 @@ async function startServer() {
     res.json({ ok: true, timestamp: new Date().toISOString() });
   });
 
+  // Guard API routes cleanly when PostgreSQL / Cloud SQL is not yet configured
+  app.use('/api/v1', (req, res, next) => {
+    if (process.env['SQL_HOST']) {
+      next();
+      return;
+    }
+    // Allow bootstrap status & silent refresh probes to return their own contract
+    if (
+      req.path === '/setup/status' ||
+      req.path === '/auth/bootstrap-status' ||
+      req.path === '/auth/refresh'
+    ) {
+      next();
+      return;
+    }
+    res.status(503).json({
+      dbAvailable: false,
+      setupRequired: false,
+      setupStatus: 'DB_UNAVAILABLE',
+      error: 'Ma’lumotlar bazasi bilan ulanish mavjud emas. Iltimos, Cloud SQL (PostgreSQL) ulanishini sozlang.',
+    });
+  });
+
   // API v1 routers
   app.use('/api/v1/setup', setupRoutes);
   app.use('/api/v1/auth', authRoutes);
@@ -57,6 +80,20 @@ async function startServer() {
   // Unknown API route returns JSON 404
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint topilmadi.' });
+  });
+
+  // JSON error handler for API routes
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    console.error('Unhandled API error:', req.method, req.originalUrl, err instanceof Error ? err.message : err);
+    if (req.originalUrl.startsWith('/api')) {
+      res.status(500).json({ error: 'Serverda kutilmagan xatolik yuz berdi.' });
+      return;
+    }
+    next(err);
   });
 
   const server = http.createServer(app);
@@ -80,6 +117,10 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`eFootball Market SaaS server running on http://0.0.0.0:${PORT}`);
+    if (!process.env['SQL_HOST']) {
+      console.warn('SQL_HOST is not set — running without database until Cloud SQL is configured.');
+      return;
+    }
     // Hydrate DB-driven runtime configuration without blocking HTTP startup
     void (async () => {
       try {
