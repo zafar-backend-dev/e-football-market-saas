@@ -2965,6 +2965,7 @@ export async function markChannelListingAsSold(
   tenant: {
     id: number;
     deleteSoldFromChannel?: boolean | null;
+    miniAppShortName?: string | null;
   },
   options?: {
     fetchImpl?: typeof fetch;
@@ -3050,7 +3051,10 @@ export async function markChannelListingAsSold(
     });
 
     const soldHtml = convertListingHtmlToSold(originalHtml);
-    const soldReplyMarkup = buildChannelSoldInlineKeyboard(bot.botUsername);
+    const soldReplyMarkup = buildChannelSoldInlineKeyboard(
+      bot.botUsername,
+      tenant.miniAppShortName,
+    );
     const isMediaPost = !isBuyListing && imageCount > 0;
 
     const editRes = isMediaPost

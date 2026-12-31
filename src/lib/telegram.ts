@@ -1463,19 +1463,31 @@ export function buildChannelListingInlineKeyboard(params: {
   return inline_keyboard.length > 0 ? { inline_keyboard } : undefined;
 }
 
+const MINI_APP_SHORT_NAME_RE = /^[a-zA-Z0-9_]{3,64}$/;
+
+function sanitizeMiniAppShortName(raw: string | null | undefined): string {
+  const cleaned = (raw || '').trim().replace(/^\/+/, '');
+  if (!cleaned || !MINI_APP_SHORT_NAME_RE.test(cleaned)) return 'market';
+  return cleaned;
+}
+
 /**
- * Builds the reduced inline keyboard for SOLD channel posts:
- * removes seller contact & garant buttons, keeping only `➕ E’lon berish`.
+ * Builds the 2-row inline keyboard for SOLD channel posts:
+ * - Row 1 (full-width): `🛍 Boshqa e'lonlar` -> Direct Link Mini App `https://t.me/<bot>/<shortName>`
+ * - Row 2 (full-width): `➕ E’lon berish` -> `https://t.me/<bot>?start=new_listing`
  */
 export function buildChannelSoldInlineKeyboard(
   botUsername?: string | null,
+  miniAppShortName?: string | null,
 ): Record<string, unknown> {
-  const safeBot = sanitizeChannelTgUsername(botUsername);
+  const safeBot = sanitizeChannelTgUsername((botUsername || '').replace(/^@/, ''));
   if (!safeBot) {
     return { inline_keyboard: [] };
   }
+  const shortName = sanitizeMiniAppShortName(miniAppShortName);
   return {
     inline_keyboard: [
+      [{ text: "🛍 Boshqa e'lonlar", url: `https://t.me/${safeBot}/${shortName}` }],
       [{ text: '➕ E’lon berish', url: `https://t.me/${safeBot}?start=new_listing` }],
     ],
   };

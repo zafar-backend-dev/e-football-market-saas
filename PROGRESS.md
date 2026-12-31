@@ -110,6 +110,11 @@
    - Client Admin `POST /api/v1/admin/listings/:id/status`: status `SOLD` bo‘lganda DB yangilangandan keyin `await markChannelListingAsSold(...)` chaqiriladi va `channelSync` qaytariladi.
    - WebApp: yangi owner-scoped `POST /api/v1/webapp/:slug/listings/:listingId/sold` endpointi qo‘shildi (`SOLD` + `listingStatusHistory` + `markChannelListingAsSold` + WebSocket `listing:updated`). **«Mening e’lonlarim»** dagi `ACTIVE` e’lonlarga `Sotildi` / `Yakunlandi` tugmasi qo‘shildi.
 
+## v2.20.0 — `✅ #SOTILDI` post ostiga `🛍 Boshqa e'lonlar` Direct Link Mini App tugmasi (2026-12-31)
+1. **2-qatorli inline tugmalar (`src/lib/telegram.ts`)**: `buildChannelSoldInlineKeyboard(botUsername, miniAppShortName?)` yangilandi — 1-qator keng: `🛍 Boshqa e'lonlar` (`https://t.me/<bot>/<shortName>`, `miniAppShortName` bo‘lmasa default `market`), 2-qator keng: `➕ E’lon berish` (`https://t.me/<bot>?start=new_listing`). `botUsername` boshidagi `@` olib tashlanadi va `miniAppShortName` xavfsiz tekshiriladi (`sanitizeMiniAppShortName`).
+2. **Integratsiya (`src/lib/telegram-bot-engine.ts`)**: `markChannelListingAsSold` ixtiyoriy `tenant.miniAppShortName` parametrini qabul qilib `buildChannelSoldInlineKeyboard` ga uzatadi.
+
+
 
 
 
