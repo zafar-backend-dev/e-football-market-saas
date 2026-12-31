@@ -370,7 +370,15 @@ export default function WebAppMarketplace() {
     paymentMethod: 'HAMYON' as 'BALANCE' | 'HAMYON',
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const localMediaController = useLocalMediaPreviewController(selectedFiles);
+  const buildAuthHeadersRef = useRef<(extra?: Record<string, string>) => HeadersInit>(() => ({}));
+  const mediaUploadEndpoint =
+    activeSlug && meData?.authenticated
+      ? `/api/v1/webapp/${activeSlug}/media/upload`
+      : null;
+  const localMediaController = useLocalMediaPreviewController(selectedFiles, {
+    uploadEndpoint: mediaUploadEndpoint,
+    getUploadHeaders: () => buildAuthHeadersRef.current(),
+  });
   const localMedia = localMediaController.items;
   const previewUrl = localMedia[0]?.localPreview || '';
   const [addMode, setAddMode] = useState<'edit' | 'preview'>('edit');
@@ -483,6 +491,9 @@ export default function WebAppMarketplace() {
     },
     [sessionToken],
   );
+  useEffect(() => {
+    buildAuthHeadersRef.current = buildAuthHeaders;
+  }, [buildAuthHeaders]);
 
   // Initialize Telegram WebApp SDK (ready, expand, theme sync, safe-area insets)
   useEffect(() => {
@@ -999,6 +1010,11 @@ export default function WebAppMarketplace() {
       push('Rasmlar tayyorlanmoqda. Iltimos, 1–2 soniya kutib qayta bosing.', 'info');
       return;
     }
+    if (!isBuy && localMedia.some((m) => m.uploadStatus === 'uploading')) {
+      setAddMode('edit');
+      push('Rasmlar serverga yuklanmoqda. Tugashini kuting va qayta bosing.', 'info');
+      return;
+    }
     if (
       !isBuy &&
       localMedia.some(
@@ -1025,6 +1041,11 @@ export default function WebAppMarketplace() {
         ? 'BALANCE'
         : 'HAMYON';
 
+    const preUploadedMediaIds = !isBuy
+      ? localMedia.map((m) => m.serverMediaId).filter((id): id is string => Boolean(id))
+      : [];
+    const allPreUploaded = !isBuy && localMedia.length > 0 && preUploadedMediaIds.length === localMedia.length;
+
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -1044,6 +1065,25 @@ export default function WebAppMarketplace() {
             gameCenterLinked: form.gameCenterLinked,
             teamStrength: rawStrength ? Number(rawStrength) : null,
             description: trimmedDesc,
+            paymentMethod: chosenPaymentMethod,
+          }),
+        });
+      } else if (allPreUploaded) {
+        res = await fetch(`/api/v1/webapp/${activeSlug}/listings`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            type: form.type,
+            title: effectiveTitle,
+            price: form.exchangeOnly ? '0' : form.price,
+            exchangeAllowed: form.exchangeAllowed,
+            exchangeOnly: form.exchangeOnly,
+            googleLinked: form.googleLinked,
+            gameCenterLinked: form.gameCenterLinked,
+            teamStrength: rawStrength ? Number(rawStrength) : undefined,
+            description: form.description,
+            mediaIds: preUploadedMediaIds,
             paymentMethod: chosenPaymentMethod,
           }),
         });
@@ -2175,6 +2215,7 @@ export default function WebAppMarketplace() {
                       files={selectedFiles}
                       previews={localMedia}
                       onRetryPreview={localMediaController.retryPreview}
+                      onRetryUpload={localMediaController.retryUpload}
                       onCanvasFallback={localMediaController.triggerCanvasFallback}
                       onChange={setSelectedFiles}
                       disabled={submitting}

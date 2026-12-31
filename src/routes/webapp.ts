@@ -1,5 +1,6 @@
+import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
-import { and, asc, desc, eq, gte, ilike, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
@@ -8,6 +9,7 @@ import {
   listingImages,
   listings,
   listingStatusHistory,
+  mediaAssets,
   paymentOrders,
   pricingTiers,
   telegramBots,
@@ -49,10 +51,17 @@ import {
   MAX_LISTING_IMAGES,
   validateImageBuffer,
 } from '../lib/image-storage.ts';
+import {
+  buildPublicMediaUrl,
+  isUuid,
+  MediaService,
+  MediaServiceError,
+} from '../lib/media-service.ts';
 import { readMultipartRequest } from '../lib/multipart.ts';
 import {
   DEFAULT_MENU_BUTTON_TEXT,
   isValidBotTokenFormat,
+  scrubBotToken,
 } from '../lib/telegram.ts';
 import {
   markChannelListingAsSold,
@@ -698,7 +707,176 @@ router.get('/webapp/:slug/me', async (req, res) => {
   });
 });
 
-// Submit listing from WebApp (supports multipart/form-data with 1–8 real BYTEA images OR JSON)
+// In-memory sliding-window rate limiter for WebApp media uploads (max 20 req / 60s per tenant+user)
+const MEDIA_UPLOAD_WINDOW_MS = 60_000;
+const MEDIA_UPLOAD_MAX_PER_WINDOW = 20;
+const mediaUploadRateBuckets = new Map<string, number[]>();
+
+function checkMediaUploadRateLimit(key: string): boolean {
+  const now = Date.now();
+  const cutoff = now - MEDIA_UPLOAD_WINDOW_MS;
+  const prev = mediaUploadRateBuckets.get(key) || [];
+  const fresh = prev.filter((ts) => ts > cutoff);
+  if (fresh.length >= MEDIA_UPLOAD_MAX_PER_WINDOW) {
+    mediaUploadRateBuckets.set(key, fresh);
+    return false;
+  }
+  fresh.push(now);
+  mediaUploadRateBuckets.set(key, fresh);
+  if (mediaUploadRateBuckets.size > 5000) {
+    for (const [k, list] of mediaUploadRateBuckets.entries()) {
+      const alive = list.filter((ts) => ts > cutoff);
+      if (alive.length === 0) mediaUploadRateBuckets.delete(k);
+      else mediaUploadRateBuckets.set(k, alive);
+    }
+  }
+  return true;
+}
+
+// Universal WebApp Media Upload (Private Channel Bridge -> Telegram file_id -> PostgreSQL media_assets BYTEA)
+router.post('/webapp/:slug/media/upload', async (req, res) => {
+  const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
+  if (!lookup.ok) {
+    res.status(lookup.status).json({ error: lookup.error, code: lookup.code });
+    return;
+  }
+  const { tenant, bot } = lookup;
+  const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
+  if (!ctx) {
+    res.status(401).json({
+      error: 'Telegram autentifikatsiyasi yaroqsiz yoki eskirgan. WebApp ni Telegram ichidan qayta oching.',
+      code: 'AUTH_REQUIRED',
+    });
+    return;
+  }
+
+  if (!checkMediaUploadRateLimit(`${tenant.id}:${ctx.user.id}`)) {
+    res.status(429).json({
+      error: 'Juda ko‘p fayl yuklanmoqda. Bir daqiqadan so‘ng qayta urinib ko‘ring.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
+  if (!bot?.encryptedToken) {
+    res.status(503).json({
+      error: 'Tenant boti ulanmagan yoki token topilmadi.',
+      code: 'BOT_NOT_CONFIGURED',
+    });
+    return;
+  }
+
+  let botToken = '';
+  try {
+    botToken = decryptSecret(bot.encryptedToken);
+  } catch {
+    res.status(502).json({
+      error: 'Bot tokenini shifrdan chiqarib bo‘lmadi.',
+      code: 'BOT_TOKEN_INVALID',
+    });
+    return;
+  }
+  if (!isValidBotTokenFormat(botToken)) {
+    res.status(502).json({
+      error: 'Bot tokeni noto‘g‘ri yoki bekor qilingan.',
+      code: 'BOT_TOKEN_INVALID',
+    });
+    return;
+  }
+
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+  if (!ct.includes('multipart/form-data')) {
+    res.status(400).json({
+      error: 'Faylni multipart/form-data formatida yuklang.',
+      code: 'INVALID_CONTENT_TYPE',
+    });
+    return;
+  }
+
+  let parsedForm: Awaited<ReturnType<typeof readMultipartRequest>>;
+  try {
+    parsedForm = await readMultipartRequest(req, {
+      maxFiles: 1,
+      maxFileBytes: MAX_LISTING_IMAGE_BYTES,
+      maxTotalBytes: MAX_LISTING_IMAGE_BYTES + 1024 * 1024,
+    });
+  } catch (err) {
+    const code = err instanceof Error ? err.message : 'MULTIPART_PARSE_ERROR';
+    if (code === 'TOO_MANY_FILES') {
+      res.status(400).json({
+        error: 'Har bir so‘rovda faqat 1 ta media fayl yuklash mumkin.',
+        code,
+      });
+      return;
+    }
+    if (code === 'FILE_TOO_LARGE' || code === 'PAYLOAD_TOO_LARGE') {
+      const mb = Math.round(MAX_LISTING_IMAGE_BYTES / (1024 * 1024));
+      res.status(413).json({
+        error: `Rasm hajmi maksimal ${mb} MB bo‘lishi mumkin.`,
+        code,
+      });
+      return;
+    }
+    res.status(400).json({
+      error: 'Yuborilgan fayl ma’lumotlarini o‘qib bo‘lmadi.',
+      code: 'MULTIPART_PARSE_ERROR',
+    });
+    return;
+  }
+
+  const file = parsedForm.files[0];
+  if (!file) {
+    res.status(400).json({
+      error: 'Kamida 1 ta rasm yoki GIF faylini tanlang.',
+      code: 'EMPTY_FILE',
+    });
+    return;
+  }
+
+  try {
+    const stored = await MediaService.uploadViaPrivateChannelBridge({
+      tenantId: tenant.id,
+      botId: bot.id,
+      botToken,
+      uploaderUserId: ctx.user.id,
+      buffer: file.buffer,
+      declaredMime: file.mimeType,
+      fileName: file.fileName,
+    });
+
+    res.status(201).json({
+      id: stored.id,
+      url: stored.url,
+      telegramFileId: stored.telegramFileId,
+      mimeType: stored.mimeType,
+    });
+  } catch (err) {
+    if (err instanceof MediaServiceError) {
+      console.error('[WebApp MediaUpload] failed', {
+        tenantId: tenant.id,
+        userId: ctx.user.id,
+        code: err.code,
+        reason: scrubBotToken(err.internalReason, botToken),
+      });
+      res.status(err.statusCode).json({
+        error: err.userMessage,
+        code: err.code,
+      });
+      return;
+    }
+    console.error('[WebApp MediaUpload] unexpected error', {
+      tenantId: tenant.id,
+      userId: ctx.user.id,
+      error: err instanceof Error ? scrubBotToken(err.message, botToken) : 'unknown',
+    });
+    res.status(500).json({
+      error: 'Media faylni saqlashda kutilmagan xatolik yuz berdi.',
+      code: 'MEDIA_UPLOAD_FAILED',
+    });
+  }
+});
+
+// Submit listing from WebApp (supports pre-uploaded mediaIds JSON OR multipart/form-data fallback)
 router.post('/webapp/:slug/listings', async (req, res) => {
   const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
   if (!lookup.ok) {
@@ -753,7 +931,18 @@ router.post('/webapp/:slug/listings', async (req, res) => {
     const rawType = (parsedForm.fields['type'] || 'SELL').trim().toUpperCase();
     const isBuyMultipart = rawType === 'BUY';
 
-    if (!isBuyMultipart && parsedForm.files.length === 0) {
+    const rawMediaIdsField = parsedForm.fields['mediaIds']?.trim();
+    let parsedMediaIds: string[] | undefined;
+    if (rawMediaIdsField) {
+      try {
+        const arr = JSON.parse(rawMediaIdsField);
+        if (Array.isArray(arr)) parsedMediaIds = arr.map((v) => String(v).trim()).filter(Boolean);
+      } catch {
+        parsedMediaIds = rawMediaIdsField.split(',').map((v) => v.trim()).filter(Boolean);
+      }
+    }
+
+    if (!isBuyMultipart && parsedForm.files.length === 0 && (!parsedMediaIds || parsedMediaIds.length === 0)) {
       res.status(400).json({ error: 'Kamida 1 ta haqiqiy rasm yuklash shart (maksimal 8 ta).' });
       return;
     }
@@ -787,6 +976,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
       gameCenterLinked: parseBooleanField(parsedForm.fields['gameCenterLinked']) ?? false,
       teamStrength: rawStrength ? Number(rawStrength) : undefined,
       description: parsedForm.fields['description'] || '',
+      mediaIds: parsedMediaIds,
       paymentMethod: parsedForm.fields['paymentMethod'] || 'BALANCE',
     };
   } else {
@@ -804,6 +994,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
     teamStrength: z.number().int().min(1000).max(4000).optional(),
     description: z.string().trim().max(1500).default(''),
     imageUrl: z.string().trim().max(400).optional(),
+    mediaIds: z.array(z.string().trim()).max(MAX_LISTING_IMAGES).optional(),
     paymentMethod: z.enum(['BALANCE', 'HAMYON']),
   });
 
@@ -897,36 +1088,128 @@ router.post('/webapp/:slug/listings', async (req, res) => {
       .where(eq(tenantSettings.tenantId, tenant.id))
       .limit(1);
 
+    // Validate pre-uploaded mediaIds BEFORE charging balance or creating listing (strict tenant + uploader check)
+    const uniqueMediaIds = !isBuy && d.mediaIds?.length
+      ? Array.from(new Set(d.mediaIds.map((id) => id.trim()).filter(Boolean)))
+      : [];
+    let resolvedMediaAssets: Array<typeof mediaAssets.$inferSelect> = [];
+    if (uniqueMediaIds.length > 0) {
+      if (uniqueMediaIds.some((id) => !isUuid(id))) {
+        res.status(400).json({ error: 'Media ID formati noto‘g‘ri.' });
+        return;
+      }
+      const ownedRows = await db
+        .select()
+        .from(mediaAssets)
+        .where(
+          and(
+            eq(mediaAssets.tenantId, tenant.id),
+            eq(mediaAssets.uploaderUserId, user.id),
+            inArray(mediaAssets.id, uniqueMediaIds),
+          ),
+        );
+      const ownedMap = new Map(ownedRows.map((row) => [row.id, row]));
+      const missingId = uniqueMediaIds.find((id) => !ownedMap.has(id));
+      if (missingId) {
+        res.status(403).json({
+          error: 'Yuklangan media fayllardan biri topilmadi yoki sizga tegishli emas.',
+          code: 'MEDIA_OWNERSHIP_INVALID',
+        });
+        return;
+      }
+      resolvedMediaAssets = uniqueMediaIds.map((id) => ownedMap.get(id)!);
+    }
+
     const out = await db.transaction(async (tx) => {
       const listingCode = generateCode('EF');
 
       const persistImagesForListing = async (listingId: number) => {
         if (isBuy) return;
-        if (validatedImages.length > 0) {
-          for (let i = 0; i < validatedImages.length; i++) {
-            const img = validatedImages[i]!;
-            const [inserted] = await tx
-              .insert(listingImages)
-              .values({
-                tenantId: tenant.id,
-                botId: bot?.id ?? null,
-                listingId,
-                url: '',
-                mimeType: img.mimeType,
-                fileName: img.fileName,
-                fileSize: img.fileSize,
-                imageData: img.buffer,
-                sortOrder: i,
-              })
-              .returning({ id: listingImages.id });
-            if (inserted) {
-              await tx
-                .update(listingImages)
-                .set({ url: `/api/v1/listing-images/${inserted.id}` })
-                .where(eq(listingImages.id, inserted.id));
-            }
+        let sortCursor = 0;
+
+        // 1. Pre-uploaded universal media_assets (canonical /api/v1/media/<uuid>)
+        if (resolvedMediaAssets.length > 0) {
+          for (const asset of resolvedMediaAssets) {
+            await tx.insert(listingImages).values({
+              tenantId: tenant.id,
+              botId: bot?.id ?? asset.botId ?? null,
+              listingId,
+              mediaAssetId: asset.id,
+              url: buildPublicMediaUrl(asset.id),
+              telegramFileId: asset.telegramFileId,
+              telegramFileUniqueId: asset.telegramFileUniqueId,
+              mimeType: asset.mimeType,
+              fileName: asset.fileName,
+              fileSize: asset.fileSize,
+              width: asset.width,
+              height: asset.height,
+              mediaType: asset.mediaType,
+              imageData: asset.data,
+              sortOrder: sortCursor++,
+            });
           }
-        } else if (d.imageUrl) {
+        }
+
+        // 2. Direct multipart fallback -> save into media_assets + link to listing_images with UUID URL
+        if (validatedImages.length > 0) {
+          for (const img of validatedImages) {
+            if (sortCursor >= MAX_LISTING_IMAGES) break;
+            const sha = crypto.createHash('sha256').update(img.buffer).digest('hex');
+            const [existingAsset] = await tx
+              .select()
+              .from(mediaAssets)
+              .where(and(eq(mediaAssets.tenantId, tenant.id), eq(mediaAssets.sha256Hash, sha)))
+              .limit(1);
+
+            let assetId: string;
+            let telegramFileId: string | null = null;
+            let telegramFileUniqueId: string | null = null;
+            if (existingAsset) {
+              assetId = existingAsset.id;
+              telegramFileId = existingAsset.telegramFileId;
+              telegramFileUniqueId = existingAsset.telegramFileUniqueId;
+              if (!existingAsset.data || existingAsset.data.length === 0) {
+                await tx
+                  .update(mediaAssets)
+                  .set({ data: img.buffer, fileSize: img.fileSize, updatedAt: new Date() })
+                  .where(eq(mediaAssets.id, existingAsset.id));
+              }
+            } else {
+              const [createdAsset] = await tx
+                .insert(mediaAssets)
+                .values({
+                  tenantId: tenant.id,
+                  botId: bot?.id ?? null,
+                  uploaderUserId: user.id,
+                  mimeType: img.mimeType,
+                  fileName: img.fileName,
+                  fileSize: img.fileSize,
+                  mediaType: img.mimeType === 'image/gif' ? 'animation' : 'photo',
+                  sha256Hash: sha,
+                  data: img.buffer,
+                  source: 'webapp',
+                })
+                .returning({ id: mediaAssets.id });
+              assetId = createdAsset!.id;
+            }
+
+            await tx.insert(listingImages).values({
+              tenantId: tenant.id,
+              botId: bot?.id ?? null,
+              listingId,
+              mediaAssetId: assetId,
+              url: buildPublicMediaUrl(assetId),
+              telegramFileId,
+              telegramFileUniqueId,
+              mimeType: img.mimeType,
+              fileName: img.fileName,
+              fileSize: img.fileSize,
+              mediaType: img.mimeType === 'image/gif' ? 'animation' : 'photo',
+              imageData: img.buffer,
+              sortOrder: sortCursor++,
+            });
+          }
+        } else if (resolvedMediaAssets.length === 0 && d.imageUrl) {
           await tx.insert(listingImages).values({
             tenantId: tenant.id,
             botId: bot?.id ?? null,

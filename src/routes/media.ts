@@ -6,6 +6,7 @@ import {
   authSessions,
   listingImages,
   listings,
+  mediaAssets,
   telegramBots,
   tenants,
   tenantUsers,
@@ -25,6 +26,7 @@ import {
   validateImageBuffer,
   verifyImageAccessToken,
 } from '../lib/image-storage.ts';
+import { isUuid, MediaService } from '../lib/media-service.ts';
 import { readMultipartRequest } from '../lib/multipart.ts';
 import { isValidBotTokenFormat } from '../lib/telegram.ts';
 import { parseCookieHeader } from '../middleware/auth.ts';
@@ -387,10 +389,102 @@ router.put('/listings/:listingId/images/reorder', async (req, res) => {
   res.json({ ok: true, images: out.images });
 });
 
-// Serve real binary image from PostgreSQL BYTEA with strict tenant isolation,
-// magic-bytes-first MIME detection, Content-Disposition: inline & cache headers.
-async function handleServeListingImage(req: Request, res: Response) {
-  const imageId = Number(req.params['imageId']);
+function sendBinaryMediaResponse(params: {
+  req: Request;
+  res: Response;
+  buf: Buffer;
+  dbMimeType: string | null | undefined;
+  fileName: string | null | undefined;
+  etag: string;
+  cacheControl: string;
+}): void {
+  const { req, res, buf, dbMimeType, fileName, etag, cacheControl } = params;
+  // Strict MIME resolution order: 1. magic bytes -> 2. DB verified mimeType -> 3. filename extension
+  const detectedMime = detectAnyImageMimeFromMagicBytes(buf);
+  const dbMime =
+    dbMimeType && /^image\/(?:jpeg|png|webp|gif|avif|heic|heif)$/i.test(dbMimeType.trim())
+      ? dbMimeType.trim().toLowerCase()
+      : null;
+  const extMime = inferImageMimeFromFileName(fileName);
+  const resolvedMime = detectedMime || dbMime || extMime || 'image/jpeg';
+
+  if (req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
+
+  res.setHeader('Content-Type', resolvedMime);
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('Content-Length', String(buf.length));
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', cacheControl);
+
+  if (req.method === 'HEAD') {
+    res.status(200).end();
+    return;
+  }
+  res.status(200).end(buf);
+}
+
+// Serve real binary image from PostgreSQL BYTEA (unified UUID media_assets + legacy integer listing_images)
+// with GET/HEAD support, magic-bytes-first MIME detection, immutable caching & deduplicated self-healing.
+async function handleServeMedia(req: Request, res: Response) {
+  const rawId = String(req.params['imageId'] || '').trim();
+
+  // Path 1: Unified UUID media_assets lookup (public, unguessable UUID)
+  if (isUuid(rawId)) {
+    const [asset] = await db
+      .select({
+        id: mediaAssets.id,
+        tenantId: mediaAssets.tenantId,
+        telegramFileId: mediaAssets.telegramFileId,
+        mimeType: mediaAssets.mimeType,
+        fileName: mediaAssets.fileName,
+        fileSize: mediaAssets.fileSize,
+        data: mediaAssets.data,
+      })
+      .from(mediaAssets)
+      .where(eq(mediaAssets.id, rawId))
+      .limit(1);
+
+    if (!asset) {
+      res.status(404).json({ error: 'Media topilmadi.' });
+      return;
+    }
+
+    let buf: Buffer | null =
+      asset.data && asset.data.length > 0
+        ? Buffer.isBuffer(asset.data)
+          ? asset.data
+          : Buffer.from(asset.data)
+        : null;
+
+    // Deduplicated self-healing from Telegram file_id if DB binary is missing/empty
+    if ((!buf || buf.length === 0) && asset.telegramFileId) {
+      buf = await MediaService.healMediaAssetBinary(asset.id);
+    }
+
+    if (!buf || buf.length === 0) {
+      res.status(404).json({ error: 'Media ma’lumoti topilmadi.' });
+      return;
+    }
+
+    sendBinaryMediaResponse({
+      req,
+      res,
+      buf,
+      dbMimeType: asset.mimeType,
+      fileName: asset.fileName,
+      etag: `"media-${asset.id}-${buf.length}"`,
+      cacheControl: 'public, max-age=31536000, immutable',
+    });
+    return;
+  }
+
+  // Path 2: Legacy positive integer listing_images lookup (preserves strict tenant/HMAC privacy checks)
+  const imageId = Number(rawId);
   if (!Number.isInteger(imageId) || imageId <= 0) {
     res.status(400).json({ error: 'Rasm ID noto‘g‘ri.' });
     return;
@@ -401,6 +495,7 @@ async function handleServeListingImage(req: Request, res: Response) {
       id: listingImages.id,
       tenantId: listingImages.tenantId,
       listingId: listingImages.listingId,
+      telegramFileId: listingImages.telegramFileId,
       mimeType: listingImages.mimeType,
       fileName: listingImages.fileName,
       fileSize: listingImages.fileSize,
@@ -447,35 +542,28 @@ async function handleServeListingImage(req: Request, res: Response) {
     }
   }
 
-  if (row.imageData && row.imageData.length > 0) {
-    const buf = Buffer.isBuffer(row.imageData) ? row.imageData : Buffer.from(row.imageData);
-    // Strict MIME resolution order: 1. magic bytes -> 2. DB verified mimeType -> 3. filename extension
-    const detectedMime = detectAnyImageMimeFromMagicBytes(buf);
-    const dbMime =
-      row.mimeType && /^image\/(?:jpeg|png|webp|gif|avif|heic|heif)$/i.test(row.mimeType.trim())
-        ? row.mimeType.trim().toLowerCase()
-        : null;
-    const extMime = inferImageMimeFromFileName(row.fileName);
-    const resolvedMime = detectedMime || dbMime || extMime || 'image/jpeg';
+  let buf: Buffer | null =
+    row.imageData && row.imageData.length > 0
+      ? Buffer.isBuffer(row.imageData)
+        ? row.imageData
+        : Buffer.from(row.imageData)
+      : null;
 
-    const etag = `"img-${row.id}-${buf.length}"`;
-    if (req.headers['if-none-match'] === etag) {
-      res.status(304).end();
-      return;
-    }
+  // Deduplicated self-healing for legacy rows that have telegram_file_id but missing image_data
+  if ((!buf || buf.length === 0) && row.telegramFileId) {
+    buf = await MediaService.healLegacyListingImageBinary(row.id);
+  }
 
-    res.setHeader('Content-Type', resolvedMime);
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Content-Length', String(buf.length));
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.setHeader('ETag', etag);
-    // listing_images rows are append-only/delete-only (binary content never mutates under the same ID)
-    res.setHeader(
-      'Cache-Control',
-      isPublicActive ? 'public, max-age=31536000, immutable' : 'private, max-age=600',
-    );
-    res.status(200).end(buf);
+  if (buf && buf.length > 0) {
+    sendBinaryMediaResponse({
+      req,
+      res,
+      buf,
+      dbMimeType: row.mimeType,
+      fileName: row.fileName,
+      etag: `"img-${row.id}-${buf.length}"`,
+      cacheControl: isPublicActive ? 'public, max-age=31536000, immutable' : 'private, max-age=600',
+    });
     return;
   }
 
@@ -490,8 +578,10 @@ async function handleServeListingImage(req: Request, res: Response) {
   res.status(404).json({ error: 'Rasm ma’lumoti topilmadi.' });
 }
 
-router.get('/listing-images/:imageId', handleServeListingImage);
-router.get('/media/:imageId', handleServeListingImage);
+router.get('/listing-images/:imageId', handleServeMedia);
+router.head('/listing-images/:imageId', handleServeMedia);
+router.get('/media/:imageId', handleServeMedia);
+router.head('/media/:imageId', handleServeMedia);
 
 // Delete a single image
 router.delete('/listing-images/:imageId', async (req, res) => {

@@ -26,22 +26,20 @@ import {
   countListingImages,
   loadListingImageBinariesForTelegram,
   MAX_LISTING_IMAGES,
-  saveListingImageBinary,
-  validateImageBuffer,
 } from './image-storage.ts';
+import { MediaService, MediaServiceError, type MediaTypeKind } from './media-service.ts';
 import {
   buildChannelSoldInlineKeyboard,
   buildTelegramListingHtml,
   convertListingHtmlToSold,
   escapeHtml,
   isValidBotTokenFormat,
+  pickLargestTelegramPhoto,
   stripLeadingAt,
   telegramAnswerCallbackQuery,
   telegramDeleteMessage,
-  telegramDownloadFile,
   telegramEditMessageCaption,
   telegramEditMessageText,
-  telegramGetFile,
   telegramSendMediaGroupBinary,
   telegramSendMessage,
   telegramSendPhotoBinary,
@@ -140,6 +138,23 @@ export interface TelegramUpdatePayload {
       height?: number;
       file_size?: number;
     }>;
+    animation?: {
+      file_id: string;
+      file_unique_id?: string;
+      width?: number;
+      height?: number;
+      duration?: number;
+      file_name?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
+    document?: {
+      file_id: string;
+      file_unique_id?: string;
+      file_name?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
   };
   callback_query?: {
     id: string;
@@ -1209,44 +1224,54 @@ function buildAutoListingTitle(data: BotFsmData): string {
 }
 
 /**
- * Downloads a single Telegram file_id, validates real image magic bytes, and persists BYTEA to DB.
+ * Ingests a Telegram photo or GIF animation via unified MediaService into PostgreSQL media_assets + listing_images.
  */
 async function downloadAndSaveTelegramPhoto(params: {
   token: string;
   tenantId: number;
   botId: number;
+  uploaderUserId?: number | null;
   listingId: number;
   fileId: string;
+  fileUniqueId?: string | null;
+  width?: number | null;
+  height?: number | null;
+  mediaType?: MediaTypeKind;
+  fileName?: string | null;
   sortOrder: number;
-}): Promise<{ ok: boolean; error?: string }> {
-  const info = await telegramGetFile(params.token, params.fileId);
-  if (!info.ok || !info.filePath) {
-    return { ok: false, error: info.error || 'Telegramdan rasm ma’lumotini olib bo‘lmadi.' };
+}): Promise<{ ok: boolean; error?: string; mediaAssetId?: string; url?: string }> {
+  try {
+    const asset = await MediaService.ingestFromTelegramFileId({
+      tenantId: params.tenantId,
+      botId: params.botId,
+      token: params.token,
+      uploaderUserId: params.uploaderUserId ?? null,
+      fileId: params.fileId,
+      fileUniqueId: params.fileUniqueId ?? null,
+      width: params.width ?? null,
+      height: params.height ?? null,
+      mediaType: params.mediaType ?? 'photo',
+      fileName: params.fileName ?? null,
+    });
+
+    const linked = await MediaService.linkMediaAssetToListing({
+      tenantId: params.tenantId,
+      botId: params.botId,
+      listingId: params.listingId,
+      mediaAssetId: asset.id,
+      sortOrder: params.sortOrder,
+    });
+
+    if (!linked.ok) {
+      return { ok: false, error: linked.error || 'Media e’longa bog‘lab bo‘lmadi.' };
+    }
+    return { ok: true, mediaAssetId: asset.id, url: linked.url };
+  } catch (err) {
+    if (err instanceof MediaServiceError) {
+      return { ok: false, error: err.userMessage };
+    }
+    return { ok: false, error: 'Rasm faylini yuklab bo‘lmadi.' };
   }
-
-  const dl = await telegramDownloadFile(params.token, info.filePath);
-  if (!dl.ok || !dl.buffer) {
-    return { ok: false, error: dl.error || 'Rasm faylini yuklab bo‘lmadi.' };
-  }
-
-  const extName = info.filePath.split('/').pop() || 'tg_photo.jpg';
-  const check = validateImageBuffer(dl.buffer, undefined, extName);
-  if (!check.ok) {
-    return { ok: false, error: check.error };
-  }
-
-  await saveListingImageBinary({
-    tenantId: params.tenantId,
-    botId: params.botId,
-    listingId: params.listingId,
-    buffer: check.buffer,
-    mimeType: check.mimeType,
-    fileName: check.fileName,
-    telegramFileId: params.fileId,
-    sortOrder: params.sortOrder,
-  });
-
-  return { ok: true };
 }
 
 /**
@@ -1342,6 +1367,7 @@ async function flushMediaGroup(params: {
           token: params.token,
           tenantId: params.tenantId,
           botId: params.botId,
+          uploaderUserId: user.id,
           listingId: ensured.listing.id,
           fileId: item.telegramFileId,
           sortOrder: existingCount + savedCount,
@@ -1445,7 +1471,7 @@ function scheduleMediaGroupFlush(params: {
   mediaGroupTimers.set(key, timer);
 }
 
-async function handleIncomingPhoto(params: {
+async function handleIncomingMedia(params: {
   tenantId: number;
   bot: typeof telegramBots.$inferSelect;
   token: string;
@@ -1453,14 +1479,30 @@ async function handleIncomingPhoto(params: {
   user: typeof tenantUsers.$inferSelect;
   messageId: number;
   mediaGroupId?: string;
-  photos: NonNullable<NonNullable<TelegramUpdatePayload['message']>['photo']>;
+  fileId: string;
+  fileUniqueId?: string;
+  width?: number;
+  height?: number;
+  fileSize?: number;
+  fileName?: string;
+  mediaType: MediaTypeKind;
 }) {
-  const { tenantId, bot, token, chatId, user, messageId, mediaGroupId, photos } = params;
-  if (photos.length === 0) return;
-
-  // Always pick the highest-resolution variant (last item in Telegram photo array)
-  const highest = photos[photos.length - 1]!;
-  const fileId = highest.file_id;
+  const {
+    tenantId,
+    bot,
+    token,
+    chatId,
+    user,
+    messageId,
+    mediaGroupId,
+    fileId,
+    fileUniqueId,
+    width,
+    height,
+    fileSize,
+    fileName,
+    mediaType,
+  } = params;
   if (!fileId) return;
 
   const fsmData = readFsmData(user);
@@ -1495,8 +1537,8 @@ async function handleIncomingPhoto(params: {
           mediaGroupId,
           telegramMessageId: messageId,
           telegramFileId: fileId,
-          fileUniqueId: highest.file_unique_id || '',
-          fileSizeHint: highest.file_size || 0,
+          fileUniqueId: fileUniqueId || '',
+          fileSizeHint: fileSize || 0,
           status: 'BUFFERED',
         })
         .onConflictDoNothing({
@@ -1507,8 +1549,20 @@ async function handleIncomingPhoto(params: {
           ],
         });
     } catch {
-      // Fallback: if migration isn't applied yet, process single photo directly
-      await handleSinglePhotoUpload({ tenantId, bot, token, chatId, user, fileId });
+      // Fallback: if migration isn't applied yet, process single media directly
+      await handleSinglePhotoUpload({
+        tenantId,
+        bot,
+        token,
+        chatId,
+        user,
+        fileId,
+        fileUniqueId,
+        width,
+        height,
+        fileName,
+        mediaType,
+      });
       return;
     }
 
@@ -1523,10 +1577,51 @@ async function handleIncomingPhoto(params: {
     return;
   }
 
-  // Case 2: Single photo -> serialize per user so concurrent single photos respect 8-limit
+  // Case 2: Single photo or GIF -> serialize per user so concurrent updates respect 8-limit
   await withUserPhotoQueue(`${tenantId}:${user.telegramId}`, () =>
-    handleSinglePhotoUpload({ tenantId, bot, token, chatId, user, fileId }),
+    handleSinglePhotoUpload({
+      tenantId,
+      bot,
+      token,
+      chatId,
+      user,
+      fileId,
+      fileUniqueId,
+      width,
+      height,
+      fileName,
+      mediaType,
+    }),
   );
+}
+
+async function handleIncomingPhoto(params: {
+  tenantId: number;
+  bot: typeof telegramBots.$inferSelect;
+  token: string;
+  chatId: string;
+  user: typeof tenantUsers.$inferSelect;
+  messageId: number;
+  mediaGroupId?: string;
+  photos: NonNullable<NonNullable<TelegramUpdatePayload['message']>['photo']>;
+}) {
+  const highest = pickLargestTelegramPhoto(params.photos);
+  if (!highest?.file_id) return;
+  await handleIncomingMedia({
+    tenantId: params.tenantId,
+    bot: params.bot,
+    token: params.token,
+    chatId: params.chatId,
+    user: params.user,
+    messageId: params.messageId,
+    mediaGroupId: params.mediaGroupId,
+    fileId: highest.file_id,
+    fileUniqueId: highest.file_unique_id,
+    width: highest.width,
+    height: highest.height,
+    fileSize: highest.file_size,
+    mediaType: 'photo',
+  });
 }
 
 async function handleSinglePhotoUpload(params: {
@@ -1536,6 +1631,11 @@ async function handleSinglePhotoUpload(params: {
   chatId: string;
   user: typeof tenantUsers.$inferSelect;
   fileId: string;
+  fileUniqueId?: string;
+  width?: number;
+  height?: number;
+  fileName?: string;
+  mediaType?: MediaTypeKind;
 }) {
   const { tenantId, bot, token, chatId } = params;
   // Re-read fresh FSM state inside queue lock
@@ -1567,8 +1667,14 @@ async function handleSinglePhotoUpload(params: {
     token,
     tenantId,
     botId: bot.id,
+    uploaderUserId: freshUser.id,
     listingId: ensured.listing.id,
     fileId: params.fileId,
+    fileUniqueId: params.fileUniqueId ?? null,
+    width: params.width ?? null,
+    height: params.height ?? null,
+    fileName: params.fileName ?? null,
+    mediaType: params.mediaType ?? 'photo',
     sortOrder: existingCount,
   });
 
@@ -1576,17 +1682,18 @@ async function handleSinglePhotoUpload(params: {
     await telegramSendMessage(
       token,
       chatId,
-      `⚠️ Rasm qabul qilinmadi: ${escapeHtml(dl.error || 'Format noto‘g‘ri.')}\n\n📸 Hozircha ${existingCount}/${MAX_LISTING_IMAGES} rasm mavjud.`,
+      `⚠️ ${params.mediaType === 'animation' ? 'GIF' : 'Rasm'} qabul qilinmadi: ${escapeHtml(dl.error || 'Format noto‘g‘ri.')}\n\n📸 Hozircha ${existingCount}/${MAX_LISTING_IMAGES} rasm mavjud.`,
       photoCountReplyMarkup(existingCount > 0),
     );
     return;
   }
 
   const totalCount = existingCount + 1;
+  const label = params.mediaType === 'animation' ? 'GIF' : 'rasm';
   const text =
     totalCount >= MAX_LISTING_IMAGES
-      ? `📸 ${MAX_LISTING_IMAGES}/${MAX_LISTING_IMAGES} rasm qabul qilindi. Keyingi bosqichga o‘tishingiz mumkin.`
-      : `📸 ${totalCount}/${MAX_LISTING_IMAGES} rasm qabul qilindi. Yana rasm yuborishingiz yoki davom etishingiz mumkin`;
+      ? `📸 ${MAX_LISTING_IMAGES}/${MAX_LISTING_IMAGES} ${label} qabul qilindi. Keyingi bosqichga o‘tishingiz mumkin.`
+      : `📸 ${totalCount}/${MAX_LISTING_IMAGES} ${label} qabul qilindi. Yana rasm yoki GIF yuborishingiz yoki davom etishingiz mumkin`;
 
   await telegramSendMessage(token, chatId, text, photoCountReplyMarkup(true));
 }
@@ -3126,9 +3233,11 @@ export async function processTelegramWebhookUpdate(params: {
       ? 'media_group_photo'
       : msg?.photo
         ? 'photo'
-        : msg?.text
-          ? 'message'
-          : 'update';
+        : msg?.animation
+          ? 'animation'
+          : msg?.text
+            ? 'message'
+            : 'update';
 
   const accepted = await registerProcessedUpdate(tenantId, bot.id, update.update_id, eventType);
   if (!accepted) {
@@ -3210,6 +3319,27 @@ export async function processTelegramWebhookUpdate(params: {
       messageId: msg.message_id || Date.now(),
       mediaGroupId: msg.media_group_id,
       photos: msg.photo,
+    });
+    return;
+  }
+
+  // Handle incoming GIF / animation via unified MediaService
+  if (msg.animation?.file_id) {
+    await handleIncomingMedia({
+      tenantId,
+      bot,
+      token,
+      chatId,
+      user,
+      messageId: msg.message_id || Date.now(),
+      mediaGroupId: msg.media_group_id,
+      fileId: msg.animation.file_id,
+      fileUniqueId: msg.animation.file_unique_id,
+      width: msg.animation.width,
+      height: msg.animation.height,
+      fileSize: msg.animation.file_size,
+      fileName: msg.animation.file_name || 'tg_animation.gif',
+      mediaType: 'animation',
     });
     return;
   }

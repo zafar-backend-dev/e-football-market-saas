@@ -239,9 +239,13 @@ export interface ListingImageMeta {
   listingId: number;
   tenantId: number;
   botId: number | null;
+  mediaAssetId?: string | null;
   mimeType: string;
   fileName: string;
   fileSize: number;
+  width?: number | null;
+  height?: number | null;
+  mediaType?: string;
   sortOrder: number;
   hasBinary: boolean;
   hasTelegramFileId: boolean;
@@ -250,14 +254,18 @@ export interface ListingImageMeta {
 }
 
 export function buildImageServeUrl(
-  row: { id: number; tenantId: number; url: string; hasBinary?: boolean },
+  row: { id: number; tenantId: number; url: string; mediaAssetId?: string | null; hasBinary?: boolean },
   signedForPrivate = false,
 ): string {
+  // Unified UUID media asset URL works directly in <img> tags and supports self-healing
+  if (row.mediaAssetId) {
+    return `/api/v1/media/${row.mediaAssetId}`;
+  }
   if (row.hasBinary) {
-    const base = `/api/v1/listing-images/${row.id}`;
+    const base = `/api/v1/media/${row.id}`;
     return signedForPrivate ? `${base}?${signImageAccessToken(row.id, row.tenantId)}` : base;
   }
-  return row.url || `/api/v1/listing-images/${row.id}`;
+  return row.url || `/api/v1/media/${row.id}`;
 }
 
 /**
@@ -274,10 +282,14 @@ export async function getListingImagesMeta(
       listingId: listingImages.listingId,
       tenantId: listingImages.tenantId,
       botId: listingImages.botId,
+      mediaAssetId: listingImages.mediaAssetId,
       url: listingImages.url,
       mimeType: listingImages.mimeType,
       fileName: listingImages.fileName,
       fileSize: listingImages.fileSize,
+      width: listingImages.width,
+      height: listingImages.height,
+      mediaType: listingImages.mediaType,
       sortOrder: listingImages.sortOrder,
       telegramFileId: listingImages.telegramFileId,
       hasBinary: sql<boolean>`(${listingImages.imageData} IS NOT NULL AND octet_length(${listingImages.imageData}) > 0)`,
@@ -292,14 +304,24 @@ export async function getListingImagesMeta(
     listingId: r.listingId,
     tenantId: r.tenantId,
     botId: r.botId,
+    mediaAssetId: r.mediaAssetId,
     mimeType: r.mimeType || 'image/jpeg',
     fileName: r.fileName || 'image.jpg',
     fileSize: r.fileSize || 0,
+    width: r.width,
+    height: r.height,
+    mediaType: r.mediaType || 'photo',
     sortOrder: r.sortOrder,
     hasBinary: Boolean(r.hasBinary),
     hasTelegramFileId: Boolean(r.telegramFileId),
     url: buildImageServeUrl(
-      { id: r.id, tenantId: r.tenantId, url: r.url, hasBinary: Boolean(r.hasBinary) },
+      {
+        id: r.id,
+        tenantId: r.tenantId,
+        url: r.url,
+        mediaAssetId: r.mediaAssetId,
+        hasBinary: Boolean(r.hasBinary),
+      },
       signedForPrivate,
     ),
     createdAt: r.createdAt,
@@ -319,10 +341,14 @@ export async function getTenantListingImagesMetaMap(
       listingId: listingImages.listingId,
       tenantId: listingImages.tenantId,
       botId: listingImages.botId,
+      mediaAssetId: listingImages.mediaAssetId,
       url: listingImages.url,
       mimeType: listingImages.mimeType,
       fileName: listingImages.fileName,
       fileSize: listingImages.fileSize,
+      width: listingImages.width,
+      height: listingImages.height,
+      mediaType: listingImages.mediaType,
       sortOrder: listingImages.sortOrder,
       telegramFileId: listingImages.telegramFileId,
       hasBinary: sql<boolean>`(${listingImages.imageData} IS NOT NULL AND octet_length(${listingImages.imageData}) > 0)`,
@@ -339,14 +365,24 @@ export async function getTenantListingImagesMetaMap(
       listingId: r.listingId,
       tenantId: r.tenantId,
       botId: r.botId,
+      mediaAssetId: r.mediaAssetId,
       mimeType: r.mimeType || 'image/jpeg',
       fileName: r.fileName || 'image.jpg',
       fileSize: r.fileSize || 0,
+      width: r.width,
+      height: r.height,
+      mediaType: r.mediaType || 'photo',
       sortOrder: r.sortOrder,
       hasBinary: Boolean(r.hasBinary),
       hasTelegramFileId: Boolean(r.telegramFileId),
       url: buildImageServeUrl(
-        { id: r.id, tenantId: r.tenantId, url: r.url, hasBinary: Boolean(r.hasBinary) },
+        {
+          id: r.id,
+          tenantId: r.tenantId,
+          url: r.url,
+          mediaAssetId: r.mediaAssetId,
+          hasBinary: Boolean(r.hasBinary),
+        },
         signedForPrivate,
       ),
       createdAt: r.createdAt,
@@ -362,10 +398,15 @@ export async function saveListingImageBinary(params: {
   tenantId: number;
   botId?: number | null;
   listingId: number;
+  mediaAssetId?: string | null;
   buffer: Buffer;
   mimeType: AllowedImageMime;
   fileName: string;
   telegramFileId?: string | null;
+  telegramFileUniqueId?: string | null;
+  width?: number | null;
+  height?: number | null;
+  mediaType?: string;
   sortOrder: number;
 }): Promise<ListingImageMeta> {
   const [inserted] = await db
@@ -374,11 +415,16 @@ export async function saveListingImageBinary(params: {
       tenantId: params.tenantId,
       botId: params.botId ?? null,
       listingId: params.listingId,
+      mediaAssetId: params.mediaAssetId ?? null,
       url: '',
       telegramFileId: params.telegramFileId ?? null,
+      telegramFileUniqueId: params.telegramFileUniqueId ?? null,
       mimeType: params.mimeType,
       fileName: params.fileName,
       fileSize: params.buffer.length,
+      width: params.width ?? null,
+      height: params.height ?? null,
+      mediaType: params.mediaType || (params.mimeType === 'image/gif' ? 'animation' : 'photo'),
       imageData: params.buffer,
       sortOrder: params.sortOrder,
     })
@@ -387,15 +433,21 @@ export async function saveListingImageBinary(params: {
       listingId: listingImages.listingId,
       tenantId: listingImages.tenantId,
       botId: listingImages.botId,
+      mediaAssetId: listingImages.mediaAssetId,
       mimeType: listingImages.mimeType,
       fileName: listingImages.fileName,
       fileSize: listingImages.fileSize,
+      width: listingImages.width,
+      height: listingImages.height,
+      mediaType: listingImages.mediaType,
       sortOrder: listingImages.sortOrder,
       telegramFileId: listingImages.telegramFileId,
       createdAt: listingImages.createdAt,
     });
 
-  const serveUrl = `/api/v1/listing-images/${inserted!.id}`;
+  const serveUrl = inserted!.mediaAssetId
+    ? `/api/v1/media/${inserted!.mediaAssetId}`
+    : `/api/v1/media/${inserted!.id}`;
   await db
     .update(listingImages)
     .set({ url: serveUrl })
@@ -406,9 +458,13 @@ export async function saveListingImageBinary(params: {
     listingId: inserted!.listingId,
     tenantId: inserted!.tenantId,
     botId: inserted!.botId,
+    mediaAssetId: inserted!.mediaAssetId,
     mimeType: inserted!.mimeType,
     fileName: inserted!.fileName,
     fileSize: inserted!.fileSize,
+    width: inserted!.width,
+    height: inserted!.height,
+    mediaType: inserted!.mediaType,
     sortOrder: inserted!.sortOrder,
     hasBinary: true,
     hasTelegramFileId: Boolean(inserted!.telegramFileId),

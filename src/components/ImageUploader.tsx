@@ -55,8 +55,12 @@ export interface LocalMediaPreview {
   localPreview: string;
   /** Backward-compatible alias synced with localPreview. */
   localPreviewUrl: string;
-  /** Optional server URL once uploaded. */
+  /** Optional server URL once uploaded (/api/v1/media/<uuid>). */
   url?: string;
+  /** Backend media_assets UUID returned by /api/v1/webapp/:slug/media/upload. */
+  serverMediaId?: string | null;
+  /** Permanent backend media URL (/api/v1/media/<uuid>). */
+  serverMediaUrl?: string | null;
   mimeType: string;
   filename: string;
   isGif: boolean;
@@ -103,6 +107,10 @@ interface InternalPreviewRecord {
   isGif: boolean;
   previewStatus: MediaPreviewStatus;
   previewError: string | null;
+  uploadStatus: MediaUploadStatus;
+  uploadError: string | null;
+  serverMediaId: string | null;
+  serverMediaUrl: string | null;
   retryCount: number;
   convertedToJpeg: boolean;
   serverUploadSupported: boolean;
@@ -483,9 +491,17 @@ async function prepareLocalPreviewData(
   };
 }
 
+export interface LocalMediaPreviewOptions {
+  /** Optional Private Channel Bridge endpoint (e.g. /api/v1/webapp/:slug/media/upload). */
+  uploadEndpoint?: string | null;
+  /** Returns auth headers (X-WebApp-Session / X-Telegram-Init-Data) for background uploads. */
+  getUploadHeaders?: () => HeadersInit;
+}
+
 export interface LocalMediaPreviewController {
   items: LocalMediaPreview[];
   retryPreview: (id: string) => void;
+  retryUpload: (id: string) => void;
   triggerCanvasFallback: (id: string) => void;
 }
 
@@ -499,11 +515,22 @@ export function useStableLocalMediaPreviews(files: File[]): LocalMediaPreview[] 
   return controller.items;
 }
 
-export function useLocalMediaPreviewController(files: File[]): LocalMediaPreviewController {
+export function useLocalMediaPreviewController(
+  files: File[],
+  options?: LocalMediaPreviewOptions,
+): LocalMediaPreviewController {
   const recordsRef = useRef<Map<string, InternalPreviewRecord>>(new Map());
   const abortRef = useRef<Map<string, AbortController>>(new Map());
+  const uploadAbortRef = useRef<Map<string, AbortController>>(new Map());
+  const uploadEndpointRef = useRef<string | null>(options?.uploadEndpoint ?? null);
+  const getUploadHeadersRef = useRef<(() => HeadersInit) | undefined>(options?.getUploadHeaders);
   const mountedRef = useRef(true);
   const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    uploadEndpointRef.current = options?.uploadEndpoint ?? null;
+    getUploadHeadersRef.current = options?.getUploadHeaders;
+  }, [options?.uploadEndpoint, options?.getUploadHeaders]);
 
   const bump = useCallback(() => {
     if (mountedRef.current) setVersion((v) => v + 1);
@@ -512,19 +539,114 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
   useEffect(() => {
     mountedRef.current = true;
     const aborts = abortRef.current;
+    const uploadAborts = uploadAbortRef.current;
     const records = recordsRef.current;
     return () => {
       mountedRef.current = false;
       for (const ctrl of aborts.values()) ctrl.abort();
       aborts.clear();
+      for (const ctrl of uploadAborts.values()) ctrl.abort();
+      uploadAborts.clear();
       records.clear();
     };
   }, []);
+
+  const startBackgroundUpload = useCallback(
+    (sig: string) => {
+      const endpoint = uploadEndpointRef.current;
+      if (!endpoint) return;
+      const rec = recordsRef.current.get(sig);
+      if (!rec || !rec.serverUploadSupported || rec.previewStatus !== 'ready') return;
+      if (rec.uploadStatus === 'uploading' || rec.serverMediaId) return;
+
+      const prevUpload = uploadAbortRef.current.get(sig);
+      if (prevUpload) prevUpload.abort();
+
+      const ctrl = new AbortController();
+      uploadAbortRef.current.set(sig, ctrl);
+
+      recordsRef.current.set(sig, {
+        ...rec,
+        uploadStatus: 'uploading',
+        uploadError: null,
+      });
+      bump();
+
+      const formData = new FormData();
+      formData.append('images', rec.file);
+      const headers = getUploadHeadersRef.current ? getUploadHeadersRef.current() : undefined;
+
+      void fetch(endpoint, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: formData,
+        signal: ctrl.signal,
+      })
+        .then(async (res) => {
+          const payload = (await res.json().catch(() => ({}))) as {
+            id?: string;
+            url?: string;
+            telegramFileId?: string | null;
+            mimeType?: string;
+            error?: string;
+          };
+          if (!mountedRef.current || ctrl.signal.aborted) return;
+          const latest = recordsRef.current.get(sig);
+          if (!latest) return;
+
+          if (!res.ok || !payload.id || !payload.url) {
+            recordsRef.current.set(sig, {
+              ...latest,
+              uploadStatus: 'failed',
+              uploadError: payload.error || 'Serverga yuklab bo‘lmadi.',
+              retryCount: latest.retryCount + 1,
+            });
+            bump();
+            return;
+          }
+
+          // Keep localPreview intact; store canonical /api/v1/media/<uuid> URL & UUID
+          recordsRef.current.set(sig, {
+            ...latest,
+            uploadStatus: 'uploaded',
+            uploadError: null,
+            serverMediaId: payload.id,
+            serverMediaUrl: payload.url,
+          });
+          bump();
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === 'AbortError') return;
+          if (!mountedRef.current) return;
+          const latest = recordsRef.current.get(sig);
+          if (!latest) return;
+          recordsRef.current.set(sig, {
+            ...latest,
+            uploadStatus: 'failed',
+            uploadError: 'Internet aloqasi uzildi. Qayta urinib ko‘ring.',
+            retryCount: latest.retryCount + 1,
+          });
+          bump();
+        })
+        .finally(() => {
+          if (uploadAbortRef.current.get(sig) === ctrl) {
+            uploadAbortRef.current.delete(sig);
+          }
+        });
+    },
+    [bump],
+  );
 
   const loadRecord = useCallback(
     (sig: string, originalFile: File, isRetry = false) => {
       const prevAbort = abortRef.current.get(sig);
       if (prevAbort) prevAbort.abort();
+      const prevUploadAbort = uploadAbortRef.current.get(sig);
+      if (prevUploadAbort) {
+        prevUploadAbort.abort();
+        uploadAbortRef.current.delete(sig);
+      }
 
       const ctrl = new AbortController();
       abortRef.current.set(sig, ctrl);
@@ -544,6 +666,10 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
         isGif: isGifFile(originalFile),
         previewStatus: 'loading',
         previewError: null,
+        uploadStatus: 'local-preview',
+        uploadError: null,
+        serverMediaId: isRetry ? null : existing?.serverMediaId ?? null,
+        serverMediaUrl: isRetry ? null : existing?.serverMediaUrl ?? null,
         retryCount: isRetry ? (existing?.retryCount || 0) + 1 : existing?.retryCount || 0,
         convertedToJpeg: false,
         serverUploadSupported: isServerAcceptedImageMime(detectedMime),
@@ -564,10 +690,14 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
             isGif: result.isGif,
             previewStatus: result.previewStatus,
             previewError: result.previewError,
+            uploadStatus: result.previewStatus === 'failed' ? 'failed' : current.uploadStatus,
             convertedToJpeg: result.convertedToJpeg,
             serverUploadSupported: result.serverUploadSupported,
           });
           bump();
+          if (result.previewStatus === 'ready' && result.serverUploadSupported && uploadEndpointRef.current) {
+            startBackgroundUpload(sig);
+          }
         })
         .catch((err) => {
           if ((err as { name?: string })?.name === 'AbortError') return;
@@ -583,6 +713,7 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
             ...current,
             previewStatus: 'failed',
             previewError: err instanceof Error ? err.message : 'Rasmni o‘qib bo‘lmadi.',
+            uploadStatus: 'failed',
           });
           bump();
         })
@@ -592,7 +723,7 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
           }
         });
     },
-    [bump],
+    [bump, startBackgroundUpload],
   );
 
   // Sync newly added files and clean up removed files
@@ -613,6 +744,11 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
           ctrl.abort();
           abortRef.current.delete(sig);
         }
+        const upCtrl = uploadAbortRef.current.get(sig);
+        if (upCtrl) {
+          upCtrl.abort();
+          uploadAbortRef.current.delete(sig);
+        }
         recordsRef.current.delete(sig);
         removed = true;
       }
@@ -630,6 +766,26 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
       }
     },
     [loadRecord],
+  );
+
+  const retryUpload = useCallback(
+    (id: string) => {
+      for (const rec of recordsRef.current.values()) {
+        if (rec.id === id) {
+          recordsRef.current.set(rec.sig, {
+            ...rec,
+            uploadStatus: 'local-preview',
+            uploadError: null,
+            serverMediaId: null,
+            serverMediaUrl: null,
+          });
+          bump();
+          startBackgroundUpload(rec.sig);
+          return;
+        }
+      }
+    },
+    [bump, startBackgroundUpload],
   );
 
   const triggerCanvasFallback = useCallback(
@@ -690,6 +846,8 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
           originalFile: file,
           localPreview: '',
           localPreviewUrl: '',
+          serverMediaId: null,
+          serverMediaUrl: null,
           mimeType: detectedMime || file.type || 'image/jpeg',
           filename: file.name || 'rasm',
           isGif: isGifFile(file),
@@ -702,20 +860,25 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
           serverUploadSupported: isServerAcceptedImageMime(detectedMime),
         };
       }
+      const effectiveStatus: MediaUploadStatus =
+        rec.previewStatus === 'failed' ? 'failed' : rec.uploadStatus;
       return {
         id: rec.id,
         file: rec.file,
         originalFile: rec.originalFile,
         localPreview: rec.localPreview,
         localPreviewUrl: rec.localPreview,
+        url: rec.serverMediaUrl || undefined,
+        serverMediaId: rec.serverMediaId,
+        serverMediaUrl: rec.serverMediaUrl,
         mimeType: rec.mimeType,
         filename: rec.filename,
         isGif: rec.isGif,
-        status: rec.previewStatus === 'failed' ? 'failed' : 'local-preview',
+        status: effectiveStatus,
         previewStatus: rec.previewStatus,
         previewError: rec.previewError,
-        uploadStatus: rec.previewStatus === 'failed' ? 'failed' : 'local-preview',
-        uploadError: null,
+        uploadStatus: effectiveStatus,
+        uploadError: rec.uploadError,
         retryCount: rec.retryCount,
         convertedToJpeg: rec.convertedToJpeg,
         serverUploadSupported: rec.serverUploadSupported,
@@ -724,7 +887,7 @@ export function useLocalMediaPreviewController(files: File[]): LocalMediaPreview
     });
   }, [files, version]);
 
-  return { items, retryPreview, triggerCanvasFallback };
+  return { items, retryPreview, retryUpload, triggerCanvasFallback };
 }
 
 interface LocalImageUploaderProps {
@@ -733,6 +896,7 @@ interface LocalImageUploaderProps {
   /** Optional externally managed previews (avoids duplicating FileReader work in parent). */
   previews?: LocalMediaPreview[];
   onRetryPreview?: (id: string) => void;
+  onRetryUpload?: (id: string) => void;
   onCanvasFallback?: (id: string) => void;
   maxImages?: number;
   maxFileBytes?: number;
@@ -745,6 +909,7 @@ export function LocalImageUploader({
   onChange,
   previews: externalPreviews,
   onRetryPreview,
+  onRetryUpload,
   onCanvasFallback,
   maxImages = MAX_IMAGES_DEFAULT,
   maxFileBytes = MAX_BYTES_DEFAULT,
@@ -760,6 +925,7 @@ export function LocalImageUploader({
   const internalController = useLocalMediaPreviewController(externalPreviews ? [] : files);
   const previews = externalPreviews ?? internalController.items;
   const handleRetryPreview = onRetryPreview ?? internalController.retryPreview;
+  const handleRetryUpload = onRetryUpload ?? internalController.retryUpload;
   const handleCanvasFallback = onCanvasFallback ?? internalController.triggerCanvasFallback;
 
   const notifyWarn = (msg: string) => {
@@ -1088,6 +1254,36 @@ export function LocalImageUploader({
                   </span>
                 )}
 
+                {item.previewStatus === 'ready' && item.uploadStatus === 'uploading' && (
+                  <span
+                    className="pointer-events-none absolute bottom-8 right-1.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-white backdrop-blur-sm"
+                    title="Serverga yuklanmoqda"
+                  >
+                    <Loader2 className="h-2.5 w-2.5 animate-spin text-emerald-400" aria-hidden="true" />
+                    ...
+                  </span>
+                )}
+
+                {item.previewStatus === 'ready' && item.uploadStatus === 'uploaded' && item.serverMediaId && (
+                  <span
+                    className="pointer-events-none absolute bottom-8 right-1.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-black/60"
+                    title="Serverda saqlandi"
+                    aria-label="Serverda saqlandi"
+                  />
+                )}
+
+                {item.previewStatus === 'ready' && item.uploadStatus === 'failed' && item.uploadError && (
+                  <button
+                    type="button"
+                    onClick={() => handleRetryUpload(item.id)}
+                    title={item.uploadError}
+                    className="absolute bottom-8 right-1.5 inline-flex items-center gap-0.5 rounded-md bg-rose-600/90 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-white shadow-sm hover:bg-rose-500"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
+                    Qayta
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={disabled}
@@ -1129,6 +1325,18 @@ export function LocalImageUploader({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {previews.some((p) => p.previewStatus === 'ready' && p.uploadStatus === 'failed' && p.uploadError) && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-500" aria-hidden="true" />
+          <span className="leading-snug">
+            {previews.find((p) => p.previewStatus === 'ready' && p.uploadStatus === 'failed' && p.uploadError)?.uploadError}
+          </span>
         </div>
       )}
 

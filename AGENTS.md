@@ -55,3 +55,9 @@ Ushbu fayl ushbu loyihada ishlaydigan barcha AI agentlar va dasturchilar uchun *
     - Client Admin yuzalari `src/index.css` dagi `--ca-*` tokenlaridan (`#F8FAFC`/`#FFFFFF` Light, `#0B1120`/`#0F172A`/`#111827`/`#172033` Dark) va Emerald accent identifikatsiyasidan foydalanadi.
     - Barcha Recharts grafiklarida default oq tooltip ishlatilmaydi — faqat Light/Dark mos `DashboardChartTooltip` (`backdrop-blur-md`) ishlatiladi; BarChart hover cursor `rgba(148,163,184,0.08)` bilan beriladi.
     - To‘lov holat pillari hech qachon noma’lum status kodlarini `PAID` deb ko‘rsatmaydi; `HelpButton` (`?`) barcha KPI/grafik/filtr/navigatsiya elementlarida saqlanadi.
+13. **Universal Telegram Media Storage standarti (`v2.27.0` / `ADR-033`)**:
+    - Bot va WebApp orqali yuklangan barcha rasm/GIF fayllar **yagona** `MediaService` (`src/lib/media-service.ts`) orqali qayta ishlanadi; parallel/dublikat media servis yaratilmasin.
+    - Private Channel ID faqat PostgreSQL `system_settings` da (`platform.media_storage_channel_id`, Super Admin → Tizim sozlamalari) saqlansin — **hech qachon `.env` ga yozilmasin**. Bot kanalda admin bo‘lishi va post yuborish huquqiga ega bo‘lishi shart; aks holda `Media saqlash kanali sozlanmagan yoki bot kanalda admin emas` xatosi (`503`) qaytariladi.
+    - Permanent binary ombor: PostgreSQL `media_assets.data BYTEA` (UUID PK) + `listing_images.media_asset_id`. Brauzer har doim `/api/v1/media/<id>` orqali yuklaydi (Telegram URL yoki bot token frontend/loglarga hech qachon chiqmaydi).
+    - `GET` va `HEAD /api/v1/media/:id` UUID (`media_assets`) va eski butun son (`listing_images`, HMAC/session bilan) ID larini qo‘llab-quvvatlaydi hamda DB `data` bo‘sh bo‘lsa `telegram_file_id` dan deduplikatsiyalangan self-healing bajaradi.
+

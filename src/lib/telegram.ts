@@ -1023,7 +1023,7 @@ export interface TelegramDownloadFileResult {
   error?: string;
 }
 
-function scrubBotToken(text: string, botToken: string): string {
+export function scrubBotToken(text: string, botToken: string): string {
   if (!text) return '';
   let out = text;
   if (botToken) out = out.split(botToken).join('[REDACTED]');
@@ -1525,5 +1525,322 @@ export function convertListingHtmlToSold(html: string): string {
   }
   return `✅ <b>#SOTILDI</b>\n\n${raw}`;
 }
+
+export interface TelegramPhotoSizeItem {
+  file_id: string;
+  file_unique_id?: string;
+  width?: number;
+  height?: number;
+  file_size?: number;
+}
+
+/**
+ * Selects the highest-quality Telegram photo variant by comparing pixel area (width * height),
+ * file_size, and array position (Telegram usually orders largest last).
+ */
+export function pickLargestTelegramPhoto(photos: TelegramPhotoSizeItem[]): TelegramPhotoSizeItem | null {
+  if (!Array.isArray(photos) || photos.length === 0) return null;
+  let best = photos[photos.length - 1]!;
+  let bestArea = (best.width || 0) * (best.height || 0);
+  let bestSize = best.file_size || 0;
+
+  for (const item of photos) {
+    if (!item?.file_id) continue;
+    const area = (item.width || 0) * (item.height || 0);
+    const size = item.file_size || 0;
+    if (area > bestArea || (area === bestArea && size > bestSize)) {
+      best = item;
+      bestArea = area;
+      bestSize = size;
+    }
+  }
+  return best.file_id ? best : null;
+}
+
+export type TelegramStorageErrorCode =
+  | 'INVALID_CHANNEL_ID'
+  | 'BOT_NOT_IN_CHANNEL'
+  | 'NO_POST_PERMISSION'
+  | 'INVALID_TOKEN'
+  | 'MISSING_FILE_ID'
+  | 'TELEGRAM_API_ERROR';
+
+export interface TelegramStorageUploadResult {
+  ok: boolean;
+  messageId?: string;
+  fileId?: string;
+  fileUniqueId?: string;
+  width?: number | null;
+  height?: number | null;
+  fileSize?: number;
+  mimeType?: string;
+  mediaType?: 'photo' | 'animation' | 'document';
+  errorCode?: TelegramStorageErrorCode;
+  internalError?: string;
+}
+
+function classifyStorageUploadError(description?: string, httpStatus?: number): TelegramStorageErrorCode {
+  if (httpStatus === 401) return 'INVALID_TOKEN';
+  const lower = (description || '').toLowerCase();
+  if (lower.includes('unauthorized') || lower.includes('invalid token') || lower.includes('not found') && lower.includes('token')) {
+    return 'INVALID_TOKEN';
+  }
+  if (lower.includes('not enough rights') || lower.includes('need administrator rights') || lower.includes('have no rights')) {
+    return 'NO_POST_PERMISSION';
+  }
+  if (lower.includes('bot is not a member') || lower.includes('kicked') || lower.includes('forbidden') || lower.includes('bot was blocked')) {
+    return 'BOT_NOT_IN_CHANNEL';
+  }
+  if (lower.includes('chat not found') || lower.includes('invalid chat_id') || lower.includes('peer_id_invalid')) {
+    return 'INVALID_CHANNEL_ID';
+  }
+  return 'TELEGRAM_API_ERROR';
+}
+
+async function telegramMultipartRequestDetailed<T>(
+  botToken: string,
+  method: string,
+  formData: FormData,
+  fetchImpl?: typeof fetch,
+  timeoutMs = 20_000,
+): Promise<{ ok: boolean; status?: number; result?: T; description?: string; networkError?: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const doFetch = fetchImpl || fetch;
+  const apiBase = getTelegramApiBase();
+  try {
+    const res = await doFetch(`${apiBase}/bot${botToken}/${method}`, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }))) as {
+      ok: boolean;
+      result?: T;
+      description?: string;
+    };
+    return { ...data, status: res.status };
+  } catch (error) {
+    return {
+      ok: false,
+      networkError: true,
+      description: scrubBotToken(
+        error instanceof Error ? error.message : 'Telegram API vaqtincha ishlamayapti.',
+        botToken,
+      ),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Uploads a photo to the private media storage channel via sendPhoto and extracts
+ * the highest-resolution file_id / file_unique_id from message.photo.
+ */
+export async function telegramSendPhotoForStorage(
+  botToken: string,
+  channelId: string,
+  file: TelegramBinaryImageInput,
+  options: { caption?: string; disableNotification?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<TelegramStorageUploadResult> {
+  const fd = new FormData();
+  fd.append('chat_id', channelId);
+  if (options.disableNotification !== false) {
+    fd.append('disable_notification', 'true');
+  }
+  if (options.caption) {
+    fd.append('caption', options.caption.slice(0, 1024));
+  }
+  const bytes = new Uint8Array(file.buffer);
+  const blob = new Blob([bytes], { type: file.mimeType || 'image/jpeg' });
+  fd.append('photo', blob, file.fileName || 'photo.jpg');
+
+  const resp = await telegramMultipartRequestDetailed<{
+    message_id?: number;
+    photo?: TelegramPhotoSizeItem[];
+    document?: { file_id?: string; file_unique_id?: string; file_size?: number; mime_type?: string };
+  }>(botToken, 'sendPhoto', fd, options.fetchImpl);
+
+  if (!resp.ok || !resp.result) {
+    const code = resp.networkError
+      ? 'TELEGRAM_API_ERROR'
+      : classifyStorageUploadError(resp.description, resp.status);
+    return {
+      ok: false,
+      errorCode: code,
+      internalError: scrubBotToken(resp.description || 'sendPhoto xatosi', botToken),
+    };
+  }
+
+  const best = pickLargestTelegramPhoto(resp.result.photo || []);
+  if (best?.file_id) {
+    return {
+      ok: true,
+      messageId: resp.result.message_id !== undefined ? String(resp.result.message_id) : undefined,
+      fileId: best.file_id,
+      fileUniqueId: best.file_unique_id || '',
+      width: best.width ?? null,
+      height: best.height ?? null,
+      fileSize: best.file_size ?? file.buffer.length,
+      mimeType: file.mimeType || 'image/jpeg',
+      mediaType: 'photo',
+    };
+  }
+  // Defensive fallback if Telegram returned a document field
+  if (resp.result.document?.file_id) {
+    return {
+      ok: true,
+      messageId: resp.result.message_id !== undefined ? String(resp.result.message_id) : undefined,
+      fileId: resp.result.document.file_id,
+      fileUniqueId: resp.result.document.file_unique_id || '',
+      fileSize: resp.result.document.file_size ?? file.buffer.length,
+      mimeType: resp.result.document.mime_type || file.mimeType || 'image/jpeg',
+      mediaType: 'document',
+    };
+  }
+  return {
+    ok: false,
+    errorCode: 'MISSING_FILE_ID',
+    internalError: 'Telegram sendPhoto javobida file_id topilmadi.',
+  };
+}
+
+/**
+ * Uploads a GIF/animation to the private media storage channel via sendAnimation and extracts
+ * file_id / file_unique_id strictly from message.animation.
+ */
+export async function telegramSendAnimationForStorage(
+  botToken: string,
+  channelId: string,
+  file: TelegramBinaryImageInput,
+  options: { caption?: string; disableNotification?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<TelegramStorageUploadResult> {
+  const fd = new FormData();
+  fd.append('chat_id', channelId);
+  if (options.disableNotification !== false) {
+    fd.append('disable_notification', 'true');
+  }
+  if (options.caption) {
+    fd.append('caption', options.caption.slice(0, 1024));
+  }
+  const bytes = new Uint8Array(file.buffer);
+  const blob = new Blob([bytes], { type: file.mimeType || 'image/gif' });
+  fd.append('animation', blob, file.fileName || 'animation.gif');
+
+  const resp = await telegramMultipartRequestDetailed<{
+    message_id?: number;
+    animation?: {
+      file_id?: string;
+      file_unique_id?: string;
+      width?: number;
+      height?: number;
+      file_size?: number;
+      mime_type?: string;
+    };
+    document?: { file_id?: string; file_unique_id?: string; file_size?: number; mime_type?: string };
+  }>(botToken, 'sendAnimation', fd, options.fetchImpl);
+
+  if (!resp.ok || !resp.result) {
+    const code = resp.networkError
+      ? 'TELEGRAM_API_ERROR'
+      : classifyStorageUploadError(resp.description, resp.status);
+    return {
+      ok: false,
+      errorCode: code,
+      internalError: scrubBotToken(resp.description || 'sendAnimation xatosi', botToken),
+    };
+  }
+
+  const anim = resp.result.animation;
+  if (anim?.file_id) {
+    return {
+      ok: true,
+      messageId: resp.result.message_id !== undefined ? String(resp.result.message_id) : undefined,
+      fileId: anim.file_id,
+      fileUniqueId: anim.file_unique_id || '',
+      width: anim.width ?? null,
+      height: anim.height ?? null,
+      fileSize: anim.file_size ?? file.buffer.length,
+      mimeType: anim.mime_type || file.mimeType || 'image/gif',
+      mediaType: 'animation',
+    };
+  }
+  // Telegram occasionally classifies small/static GIFs under document
+  if (resp.result.document?.file_id) {
+    return {
+      ok: true,
+      messageId: resp.result.message_id !== undefined ? String(resp.result.message_id) : undefined,
+      fileId: resp.result.document.file_id,
+      fileUniqueId: resp.result.document.file_unique_id || '',
+      fileSize: resp.result.document.file_size ?? file.buffer.length,
+      mimeType: resp.result.document.mime_type || file.mimeType || 'image/gif',
+      mediaType: 'animation',
+    };
+  }
+  return {
+    ok: false,
+    errorCode: 'MISSING_FILE_ID',
+    internalError: 'Telegram sendAnimation javobida file_id topilmadi.',
+  };
+}
+
+/**
+ * Uploads an allowed binary media file (e.g. WebP fallback or document) via sendDocument and
+ * extracts file_id / file_unique_id strictly from message.document.
+ */
+export async function telegramSendDocumentForStorage(
+  botToken: string,
+  channelId: string,
+  file: TelegramBinaryImageInput,
+  options: { caption?: string; disableNotification?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<TelegramStorageUploadResult> {
+  const fd = new FormData();
+  fd.append('chat_id', channelId);
+  if (options.disableNotification !== false) {
+    fd.append('disable_notification', 'true');
+  }
+  if (options.caption) {
+    fd.append('caption', options.caption.slice(0, 1024));
+  }
+  const bytes = new Uint8Array(file.buffer);
+  const blob = new Blob([bytes], { type: file.mimeType || 'application/octet-stream' });
+  fd.append('document', blob, file.fileName || 'file.bin');
+
+  const resp = await telegramMultipartRequestDetailed<{
+    message_id?: number;
+    document?: { file_id?: string; file_unique_id?: string; file_size?: number; mime_type?: string };
+  }>(botToken, 'sendDocument', fd, options.fetchImpl);
+
+  if (!resp.ok || !resp.result) {
+    const code = resp.networkError
+      ? 'TELEGRAM_API_ERROR'
+      : classifyStorageUploadError(resp.description, resp.status);
+    return {
+      ok: false,
+      errorCode: code,
+      internalError: scrubBotToken(resp.description || 'sendDocument xatosi', botToken),
+    };
+  }
+
+  const doc = resp.result.document;
+  if (doc?.file_id) {
+    return {
+      ok: true,
+      messageId: resp.result.message_id !== undefined ? String(resp.result.message_id) : undefined,
+      fileId: doc.file_id,
+      fileUniqueId: doc.file_unique_id || '',
+      fileSize: doc.file_size ?? file.buffer.length,
+      mimeType: doc.mime_type || file.mimeType || 'image/webp',
+      mediaType: 'document',
+    };
+  }
+  return {
+    ok: false,
+    errorCode: 'MISSING_FILE_ID',
+    internalError: 'Telegram sendDocument javobida file_id topilmadi.',
+  };
+}
+
 
 

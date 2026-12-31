@@ -39,6 +39,7 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
   { key: 'platform.timezone', category: 'PLATFORM', valueType: 'string', isSensitive: false, defaultValue: 'Asia/Tashkent', description: 'Platformaning vaqt zonasi' },
   { key: 'platform.default_language', category: 'PLATFORM', valueType: 'string', isSensitive: false, defaultValue: 'uz', description: 'Standart til', allowedValues: ['uz', 'ru', 'en'] },
   { key: 'platform.status', category: 'PLATFORM', valueType: 'string', isSensitive: false, defaultValue: 'ACTIVE', description: 'Platforma holati', allowedValues: ['ACTIVE', 'MAINTENANCE'] },
+  { key: 'platform.media_storage_channel_id', category: 'PLATFORM', valueType: 'string', isSensitive: false, defaultValue: '', description: 'Media saqlash kanali ID (Private Channel)' },
 
   // B. Telegram global endpoint
   { key: 'telegram.api_base_url', category: 'TELEGRAM', valueType: 'url', isSensitive: false, defaultValue: 'https://api.telegram.org', description: 'Telegram Bot API bazaviy URL' },
@@ -188,6 +189,16 @@ export function validateSettingValue(
     };
   }
 
+  if (def?.key === 'platform.media_storage_channel_id' && value) {
+    if (!/^-100\d{6,16}$/.test(value)) {
+      return {
+        ok: false,
+        normalized: '',
+        error: 'Kanal ID -100 bilan boshlanuvchi raqamli Private Channel ID bo‘lishi kerak (masalan: -1001234567890).',
+      };
+    }
+  }
+
   return { ok: true, normalized: value };
 }
 
@@ -293,6 +304,26 @@ export function getRequestBaseUrl(req: {
 export function getTelegramApiBase(): string {
   const fromDb = getRuntimeSetting('telegram.api_base_url', 'https://api.telegram.org').trim();
   return (fromDb || 'https://api.telegram.org').replace(/\/+$/, '');
+}
+
+/**
+ * Returns the always-fresh platform.media_storage_channel_id strictly from PostgreSQL
+ * (with snapshot fallback on transient failure). Never reads from .env.
+ */
+export async function getFreshMediaStorageChannelId(): Promise<string> {
+  try {
+    const [row] = await db
+      .select({ settingValue: systemSettings.settingValue })
+      .from(systemSettings)
+      .where(eq(systemSettings.settingKey, 'platform.media_storage_channel_id'))
+      .limit(1);
+    if (row) {
+      return (row.settingValue || '').trim();
+    }
+  } catch {
+    // Fallback to latest in-memory DB snapshot if transient query issue occurs
+  }
+  return getRuntimeSetting('platform.media_storage_channel_id', '').trim();
 }
 
 export function parseDecryptedCredentials(encrypted: string): {

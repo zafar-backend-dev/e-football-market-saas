@@ -6,7 +6,9 @@
   - `drizzle/0002_per_tenant_hamyon_api.sql`
   - `drizzle/0003_buy_sell_indexes.sql`
   - `drizzle/0004_ready_to_submit.sql`
+  - `drizzle/0005_universal_media_storage.sql` (bekor qilish uchun: `drizzle/0005_universal_media_storage.down.sql`)
 - Haqiqiy Telegram bot tokeni va HTTPS domen bilan end-to-end test:
+  - **Private Channel Bridge (`v2.27.0`)**: Telegramda yopiq kanal yaratib, tenant botini admin (post yuborish huquqi bilan) qilib qo‘shish, Super Admin → **Tizim sozlamalari** → `Media saqlash kanali ID (Private Channel)` (`-100...`) ga kiritish; WebApp dan JPEG/PNG/WebP/GIF yuklab `POST /api/v1/webapp/:slug/media/upload`, `GET`/`HEAD /api/v1/media/<uuid>`, Bot `photo` / `animation` (GIF) qabul qilish va self-healing (`data = ''` holatdan tiklash) testlarini jonli muhitda bajarish.
   - `SELL` oqimi (`🔺 Akkaunt sotish`, 1/7–7/7): bitta rasm va 2–8 rasmli albom, kanalga `sendPhoto`/`sendMediaGroup` bilan `#SOTILADI` Premium HTML nashr.
   - `BUY` oqimi (`🔻 Akkaunt sotib olish`, 1/4–4/4): rasm so‘ralmasligi, rasm yuborilganda rad etilishi, budjet parse (`.`, `,`, bo‘sh joy), talab va ixtiyoriy qo‘shimcha parametrlar, kanalga matnli `🛒 AKKAUNT SOTIB OLISH` nashr.
   - `SELL ↔ BUY` almashtirishda eski qoralama tozalanishi va dublikat qoralama yaratilmasligi.
@@ -21,7 +23,7 @@
   - Client Admin Dashboard visual QA (`v2.22.0`): `SQL_HOST` ulangan jonli muhitda `/admin/dashboard` sahifasini Light/Dark rejimda va 320px–1920px o‘lchamlarda (tooltip kontrasti, BarChart cursor, DonutChart markaziy `Jami`, `So‘nggi to‘lovlar` status pillari, mobil drawer) vizual tekshirish.
   - `READY_TO_SUBMIT` tasdiqlash oqimi E2E (`v2.23.0`): Hamyon callback va balansdan to‘lashdan so‘ng e’lon avtomatik `PENDING_MODERATION` ga o‘tmasligi, bot va WebApp’da preview + `✅ Tasdiqlash` / `✏️ Tahrirlash` / `❌ Bekor qilish` ishlashi va faqat tasdiqlangach Client Adminga bildirishnoma kelishini jonli DB bilan tekshirish.
   - WebApp Marketplace visual QA (`v2.24.0`): `SQL_HOST` va real Telegram Mini App ulangan muhitda **Mobile (320–430px) / Desktop (1024–1920px) × Light / Dark** bo‘yicha `Bozor` qidiruv/filtr/kartalar, `Yangi e’lon` (`Tahrirlash`/`Ko‘rinishi`, drag-and-drop progress, `0/8` limit, Asosiy rasm, GIF badge, `PaymentSummaryCard`), `MediaLightbox` (swipe/Escape/Arrow), `confirmListing` modali va glassmorphic bottom nav (safe-area + `Mening` real badge) ni vizual tekshirish.
-  - Media Preview & Exchange E2E (`v2.25.0`–`v2.26.0`): `SQL_HOST` ulangan muhitda va real Android/iOS Telegram WebView qurilmalarida `FileReader.readAsDataURL` preview (`3/8`, GIF animatsiya, HEIC/HEIF/AVIF fallback), `GET /api/v1/media/:imageId` va `GET /api/v1/listing-images/:imageId` (`Content-Disposition: inline`, magic-bytes MIME, cache headerlar), 1–8 ta rasm yuklash/reorder/retry, Lightbox swipe/Escape/scroll-lock, signed URL orqali `READY_TO_SUBMIT` preview hamda `Obmen mumkin` / `Faqat obmen` / `Obmen bor` SQL filtr + paginatsiya testlarini bajarish.
+  - Media Preview & Exchange E2E (`v2.25.0`–`v2.27.0`): `SQL_HOST` ulangan muhitda va real Android/iOS Telegram WebView qurilmalarida `FileReader.readAsDataURL` preview (`3/8`, GIF animatsiya, HEIC/HEIF/AVIF fallback), `GET`/`HEAD /api/v1/media/:imageId` va `GET`/`HEAD /api/v1/listing-images/:imageId` (`Content-Disposition: inline`, magic-bytes MIME, cache headerlar, self-healing), 1–8 ta rasm yuklash/reorder/retry, Lightbox swipe/Escape/scroll-lock, signed URL orqali `READY_TO_SUBMIT` preview hamda `Obmen mumkin` / `Faqat obmen` / `Obmen bor` SQL filtr + paginatsiya testlarini bajarish.
 - Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasini bosish.
 
 ## 2. Kelajakdagi kengaytirishlar

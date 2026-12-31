@@ -420,11 +420,24 @@ export default function SystemSettingsPanel({
                     max={def.maxNumber}
                     value={val}
                     onChange={(e) => setDraft((prev) => ({ ...prev, [def.key]: e.target.value }))}
-                    placeholder={def.defaultValue || def.key}
+                    placeholder={
+                      def.key === 'platform.media_storage_channel_id'
+                        ? '-1001234567890'
+                        : def.defaultValue || def.key
+                    }
                     className={`w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 ${
-                      def.valueType === 'url' || def.valueType === 'number' ? 'font-mono tabular-nums' : ''
+                      def.valueType === 'url' ||
+                      def.valueType === 'number' ||
+                      def.key === 'platform.media_storage_channel_id'
+                        ? 'font-mono tabular-nums'
+                        : ''
                     }`}
                   />
+                )}
+                {def.key === 'platform.media_storage_channel_id' && (
+                  <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    WebApp&apos;dan yuklangan rasmlar avval shu private kanalga yuboriladi, file_id olinadi va Telegram API orqali yuklab olinib bazaga saqlanadi. Bot shu kanalga admin qilingan bo&apos;lishi kerak.
+                  </p>
                 )}
                 <p className="font-mono text-[11px] text-slate-400">{def.key}</p>
               </div>

@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  uuid,
 } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -443,6 +444,46 @@ export const listings = pgTable(
   ],
 );
 
+export const mediaAssets = pgTable(
+  'media_assets',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: integer('tenant_id')
+      .references(() => tenants.id, { onDelete: 'cascade' })
+      .notNull(),
+    botId: integer('bot_id').references(() => telegramBots.id, { onDelete: 'set null' }),
+    uploaderUserId: integer('uploader_user_id').references(() => tenantUsers.id, { onDelete: 'set null' }),
+    telegramFileId: text('telegram_file_id'),
+    telegramFileUniqueId: text('telegram_file_unique_id'),
+    telegramStorageChannelId: text('telegram_storage_channel_id'),
+    telegramMessageId: text('telegram_message_id'),
+    mimeType: text('mime_type').notNull().default('image/jpeg'),
+    fileName: text('file_name').notNull().default('media.jpg'),
+    fileSize: integer('file_size').notNull().default(0),
+    width: integer('width'),
+    height: integer('height'),
+    mediaType: text('media_type').notNull().default('photo'), // photo | animation | document
+    sha256Hash: text('sha256_hash'),
+    data: bytea('data'),
+    source: text('source').notNull().default('webapp'), // bot | webapp | legacy_migration
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('media_assets_tenant_idx').on(table.tenantId),
+    index('media_assets_bot_idx').on(table.botId),
+    uniqueIndex('media_assets_tenant_unique_file_uq')
+      .on(table.tenantId, table.telegramFileUniqueId)
+      .where(sql`${table.telegramFileUniqueId} IS NOT NULL AND ${table.telegramFileUniqueId} <> ''`),
+    uniqueIndex('media_assets_tenant_sha256_uq')
+      .on(table.tenantId, table.sha256Hash)
+      .where(sql`${table.sha256Hash} IS NOT NULL AND ${table.sha256Hash} <> ''`),
+    index('media_assets_tg_file_id_idx')
+      .on(table.telegramFileId)
+      .where(sql`${table.telegramFileId} IS NOT NULL`),
+  ],
+);
+
 export const listingImages = pgTable(
   'listing_images',
   {
@@ -454,11 +495,16 @@ export const listingImages = pgTable(
     listingId: integer('listing_id')
       .references(() => listings.id, { onDelete: 'cascade' })
       .notNull(),
+    mediaAssetId: uuid('media_asset_id').references(() => mediaAssets.id, { onDelete: 'set null' }),
     url: text('url').notNull().default(''),
     telegramFileId: text('telegram_file_id'),
+    telegramFileUniqueId: text('telegram_file_unique_id'),
     mimeType: text('mime_type').notNull().default('image/jpeg'),
     fileName: text('file_name').notNull().default('image.jpg'),
     fileSize: integer('file_size').notNull().default(0),
+    width: integer('width'),
+    height: integer('height'),
+    mediaType: text('media_type').notNull().default('photo'),
     imageData: bytea('image_data'),
     sortOrder: integer('sort_order').notNull().default(0),
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -466,6 +512,7 @@ export const listingImages = pgTable(
   (table) => [
     index('listing_images_listing_idx').on(table.listingId),
     index('listing_images_tenant_listing_sort_idx').on(table.tenantId, table.listingId, table.sortOrder),
+    index('listing_images_media_asset_idx').on(table.mediaAssetId),
   ],
 );
 
