@@ -1103,6 +1103,79 @@ export const PaymentOrchestrator = {
     return byCode || null;
   },
 
+  /**
+   * Returns an open, unexpired LISTING_PAYMENT order belonging strictly to (tenantId, userId, listingId).
+   * Used to prevent duplicate open orders when reopening payment from bot or WebApp.
+   */
+  async findActiveListingOrder(params: {
+    tenantId: number;
+    userId: number;
+    listingId: number;
+  }) {
+    const [active] = await db
+      .select()
+      .from(paymentOrders)
+      .where(
+        and(
+          eq(paymentOrders.tenantId, params.tenantId),
+          eq(paymentOrders.userId, params.userId),
+          eq(paymentOrders.listingId, params.listingId),
+          eq(paymentOrders.paymentType, 'LISTING_PAYMENT'),
+          inArray(paymentOrders.status, [...HAMYON_OPEN_STATUSES]),
+          gt(paymentOrders.expiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(paymentOrders.createdAt))
+      .limit(1);
+    return active || null;
+  },
+
+  /**
+   * Returns any order that MUST block creating a new payment attempt for the same listing:
+   * - PAID (already fulfilled)
+   * - RECONCILIATION_REQUIRED (ambiguous / late paid / amount mismatch)
+   * - CANCEL_REQUESTED (cancel not yet confirmed by Hamyon)
+   * - Active unexpired open order (CREATED/PENDING/WAITING/PREPARE/VERIFYING)
+   */
+  async findBlockingListingOrder(params: {
+    tenantId: number;
+    userId: number;
+    listingId: number;
+  }) {
+    const rows = await db
+      .select()
+      .from(paymentOrders)
+      .where(
+        and(
+          eq(paymentOrders.tenantId, params.tenantId),
+          eq(paymentOrders.userId, params.userId),
+          eq(paymentOrders.listingId, params.listingId),
+          eq(paymentOrders.paymentType, 'LISTING_PAYMENT'),
+        ),
+      )
+      .orderBy(desc(paymentOrders.createdAt))
+      .limit(10);
+
+    const nowMs = Date.now();
+    const paid = rows.find((r) => r.status === 'PAID');
+    if (paid) return { order: paid, reason: 'ALREADY_PAID' as const };
+
+    const recon = rows.find((r) => r.status === 'RECONCILIATION_REQUIRED');
+    if (recon) return { order: recon, reason: 'RECONCILIATION_REQUIRED' as const };
+
+    const cancelReq = rows.find((r) => r.status === 'CANCEL_REQUESTED');
+    if (cancelReq) return { order: cancelReq, reason: 'CANCEL_REQUESTED' as const };
+
+    const active = rows.find(
+      (r) =>
+        (HAMYON_OPEN_STATUSES as readonly string[]).includes(r.status) &&
+        r.expiresAt.getTime() > nowMs,
+    );
+    if (active) return { order: active, reason: 'ACTIVE_ORDER' as const };
+
+    return null;
+  },
+
   async checkOrderStatus(
     order: typeof paymentOrders.$inferSelect,
     fetchImpl?: HamyonFetchFn,

@@ -43,6 +43,11 @@ import {
   type ListingImageItem,
 } from '../components/ImageUploader.tsx';
 import {
+  PaymentExperience,
+  type PaymentListingSummary,
+  type PaymentOrderView,
+} from '../components/PaymentExperience.tsx';
+import {
   formatDateTime,
   formatShortDate,
   formatUzs,
@@ -78,23 +83,7 @@ interface MarketplaceListing {
   createdAt: string;
 }
 
-interface WebAppOrder {
-  id: number;
-  orderCode: string;
-  paymentType: string;
-  providerTxId?: string | null;
-  paymentId?: string | null;
-  baseAmountUzs?: number;
-  paymentAdjustmentUzs?: number;
-  uniqueAmountUzs: number;
-  cardNumber: string;
-  cardHolder: string;
-  status: string;
-  cancelReason?: string | null;
-  lastError?: string | null;
-  expiresAt: string;
-  createdAt?: string;
-}
+type WebAppOrder = PaymentOrderView;
 
 interface TelegramWebAppInstance {
   ready?: () => void;
@@ -154,12 +143,19 @@ declare global {
   }
 }
 
-type WebTab = 'home' | 'add' | 'mine' | 'balance' | 'admins' | 'prices';
+type WebTab = 'home' | 'add' | 'mine' | 'balance' | 'admins' | 'prices' | 'payment';
 type MineFilter = 'ALL' | 'PENDING' | 'ACTIVE' | 'WAITING_PAY' | 'CLOSED';
 
 const EDITABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'REJECTED']);
 const CANCELLABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'ACTIVE', 'REJECTED']);
-const OPEN_PAYMENT_STATUSES = new Set(['PENDING', 'WAITING', 'PREPARE', 'CREATED', 'CANCEL_REQUESTED']);
+const OPEN_PAYMENT_STATUSES = new Set([
+  'PENDING',
+  'WAITING',
+  'PREPARE',
+  'CREATED',
+  'VERIFYING',
+  'CANCEL_REQUESTED',
+]);
 const TOPUP_PRESETS = [10000, 25000, 50000, 100000];
 
 function resolveTabFromQuery(raw: string | null): WebTab | null {
@@ -178,6 +174,9 @@ function resolveTabFromQuery(raw: string | null): WebTab | null {
       return 'admins';
     case 'prices':
       return 'prices';
+    case 'payment':
+    case 'pay':
+      return 'payment';
     default:
       return null;
   }
@@ -197,6 +196,7 @@ export default function WebAppMarketplace() {
   const { toasts, push, dismiss } = useToasts();
 
   const initialQueryTab = resolveTabFromQuery(searchParams.get('tab'));
+  const queryOrderId = parsePositiveInt(searchParams.get('orderId'));
   const highlightListingId = parsePositiveInt(searchParams.get('listingId'));
 
   const [tenants, setTenants] = useState<PublicTenant[]>([]);
@@ -320,9 +320,13 @@ export default function WebAppMarketplace() {
   const [calcInputPrice, setCalcInputPrice] = useState('250000');
   const [calcResultFee, setCalcResultFee] = useState<number | null>(null);
 
-  // Payments modal state
+  // Dedicated payment experience state
   const [activeOrder, setActiveOrder] = useState<WebAppOrder | null>(null);
-  const [remainingSec, setRemainingSec] = useState<number>(0);
+  const [paymentListing, setPaymentListing] = useState<PaymentListingSummary | null>(null);
+  const [paymentServerNow, setPaymentServerNow] = useState<string | null>(null);
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const paymentLoadedKeyRef = useRef<string>('');
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [topupAmount, setTopupAmount] = useState('25000');
 
@@ -374,16 +378,17 @@ export default function WebAppMarketplace() {
     };
   }, []);
 
-  // Telegram BackButton synchronization
+  // Telegram BackButton synchronization (non-destructive on payment view)
   useEffect(() => {
     const bb = window.Telegram?.WebApp?.BackButton;
     if (!bb?.show || !bb?.hide || !bb?.onClick || !bb?.offClick) return;
-    const shouldShow = Boolean(selectedListing || editingListing || activeOrder || tab !== 'home');
+    const shouldShow = Boolean(selectedListing || editingListing || tab !== 'home');
     const handler = () => {
-      if (activeOrder) setActiveOrder(null);
-      else if (editingListing) setEditingListing(null);
+      if (editingListing) setEditingListing(null);
       else if (selectedListing) setSelectedListing(null);
-      else setTab('home');
+      else if (tab === 'payment') {
+        setTab(activeOrder?.paymentType === 'BALANCE_TOPUP' ? 'balance' : 'mine');
+      } else setTab('home');
     };
     if (shouldShow) bb.show();
     else bb.hide();
@@ -391,7 +396,7 @@ export default function WebAppMarketplace() {
     return () => {
       bb.offClick?.(handler);
     };
-  }, [tab, selectedListing, editingListing, activeOrder]);
+  }, [tab, selectedListing, editingListing, activeOrder?.paymentType]);
 
   // Telegram MainButton on "add" tab when authenticated (sole primary submit CTA inside Telegram)
   useEffect(() => {
@@ -757,6 +762,10 @@ export default function WebAppMarketplace() {
         push('E’loningiz allaqachon qabul qilingan (dublikat oldi olindi).', 'info');
       } else if (d.paymentOrder) {
         setActiveOrder(d.paymentOrder);
+        setPaymentListing(null);
+        setPaymentError(null);
+        setPaymentLoading(false);
+        setTab('payment');
         push('5 daqiqalik to‘lov buyurtmasi yaratildi', 'info');
       } else {
         push('E’lon moderatsiyaga yuborildi', 'success');
@@ -857,9 +866,121 @@ export default function WebAppMarketplace() {
     }
   };
 
-  const handleCheckPayment = useCallback(
-    async (orderId: number) => {
+  const openPaymentView = useCallback(
+    (order: WebAppOrder, listingSummary: PaymentListingSummary | null = null, serverNow?: string | null) => {
+      setActiveOrder(order);
+      setPaymentListing(listingSummary);
+      if (serverNow) setPaymentServerNow(serverNow);
+      setPaymentError(null);
+      setPaymentLoading(false);
+      setTab('payment');
+    },
+    [],
+  );
+
+  const ensureListingPaymentOrder = useCallback(
+    async (listingId: number) => {
       if (!activeSlug) return;
+      setPaymentLoading(true);
+      setPaymentError(null);
+      try {
+        const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/ensure-listing-order`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ listingId }),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          order?: WebAppOrder;
+          listing?: PaymentListingSummary | null;
+          error?: string;
+          message?: string;
+          serverNow?: string;
+        };
+        if (d.order) {
+          openPaymentView(d.order, d.listing ?? null, d.serverNow ?? null);
+          void loadStore();
+          return;
+        }
+        if (d.listing) setPaymentListing(d.listing);
+        if (d.serverNow) setPaymentServerNow(d.serverNow);
+        setPaymentError(d.error || d.message || 'To‘lov buyurtmasini yaratib bo‘lmadi.');
+      } catch {
+        setPaymentError('Server bilan bog‘lanishda xatolik. Internetni tekshirib qayta urining.');
+      } finally {
+        setPaymentLoading(false);
+      }
+    },
+    [activeSlug, buildAuthHeaders, loadStore, openPaymentView],
+  );
+
+  const loadPaymentOrderById = useCallback(
+    async (orderId: number, fallbackListingId: number | null) => {
+      if (!activeSlug) return;
+      setPaymentLoading(true);
+      setPaymentError(null);
+      try {
+        const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/${orderId}`, {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          order?: WebAppOrder;
+          listing?: PaymentListingSummary | null;
+          error?: string;
+          serverNow?: string;
+        };
+        if (res.ok && d.order) {
+          openPaymentView(d.order, d.listing ?? null, d.serverNow ?? null);
+          return;
+        }
+        if (res.status === 404 && fallbackListingId) {
+          await ensureListingPaymentOrder(fallbackListingId);
+          return;
+        }
+        setPaymentError(d.error || 'To‘lov buyurtmasi topilmadi yoki sizga tegishli emas.');
+      } catch {
+        setPaymentError('Server bilan bog‘lanishda xatolik. Qayta urinib ko‘ring.');
+      } finally {
+        setPaymentLoading(false);
+      }
+    },
+    [activeSlug, buildAuthHeaders, ensureListingPaymentOrder, openPaymentView],
+  );
+
+  // Auto-resolve payment order on direct bot entry (?tab=payment&orderId=...&listingId=...)
+  useEffect(() => {
+    if (tab !== 'payment' || !activeSlug || authStatus !== 'authenticated') return;
+    if (!queryOrderId && !highlightListingId) {
+      if (!activeOrder && !paymentLoading) {
+        setPaymentError('To‘lov buyurtmasi topilmadi.');
+      }
+      return;
+    }
+    const key = `${activeSlug}:${queryOrderId ?? ''}:${highlightListingId ?? ''}`;
+    if (paymentLoadedKeyRef.current === key) return;
+    paymentLoadedKeyRef.current = key;
+    if (queryOrderId) {
+      void loadPaymentOrderById(queryOrderId, highlightListingId);
+    } else if (highlightListingId) {
+      void ensureListingPaymentOrder(highlightListingId);
+    }
+  }, [
+    tab,
+    activeSlug,
+    authStatus,
+    queryOrderId,
+    highlightListingId,
+    activeOrder,
+    paymentLoading,
+    loadPaymentOrderById,
+    ensureListingPaymentOrder,
+  ]);
+
+  const handleCheckPaymentDetailed = useCallback(
+    async (orderId: number, options?: { silent?: boolean }) => {
+      if (!activeSlug) return null;
       setPaymentBusy(true);
       try {
         const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/${orderId}/check`, {
@@ -867,10 +988,23 @@ export default function WebAppMarketplace() {
           credentials: 'include',
           headers: buildAuthHeaders(),
         });
-        const d = (await res.json()) as { message?: string; verified?: boolean; error?: string; order?: WebAppOrder };
-        if (d.order) setActiveOrder(d.order);
-        push(d.message || d.error || 'To‘lov tekshirildi', d.verified ? 'success' : 'info');
-        void loadStore();
+        const d = (await res.json().catch(() => ({}))) as {
+          message?: string;
+          verified?: boolean;
+          error?: string;
+          order?: WebAppOrder;
+          listing?: PaymentListingSummary | null;
+          serverNow?: string;
+        };
+        if (!options?.silent && d.message) {
+          push(d.message, d.verified ? 'success' : 'info');
+        }
+        if (d.order && (d.verified || d.order.status === 'CANCELLED' || d.order.status === 'EXPIRED')) {
+          void loadStore();
+        }
+        return d;
+      } catch {
+        return null;
       } finally {
         setPaymentBusy(false);
       }
@@ -878,9 +1012,34 @@ export default function WebAppMarketplace() {
     [activeSlug, buildAuthHeaders, loadStore, push],
   );
 
-  const handleCancelPayment = useCallback(
+  const handlePollPaymentStatus = useCallback(
     async (orderId: number) => {
-      if (!activeSlug) return;
+      if (!activeSlug) return null;
+      try {
+        const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/${orderId}`, {
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        });
+        if (!res.ok) return null;
+        const d = (await res.json().catch(() => ({}))) as {
+          order?: WebAppOrder;
+          listing?: PaymentListingSummary | null;
+          serverNow?: string;
+        };
+        if (d.order?.status === 'PAID') {
+          void loadStore();
+        }
+        return d;
+      } catch {
+        return null;
+      }
+    },
+    [activeSlug, buildAuthHeaders, loadStore],
+  );
+
+  const handleCancelPaymentDetailed = useCallback(
+    async (orderId: number) => {
+      if (!activeSlug) return null;
       setPaymentBusy(true);
       try {
         const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/${orderId}/cancel`, {
@@ -888,43 +1047,42 @@ export default function WebAppMarketplace() {
           credentials: 'include',
           headers: buildAuthHeaders(),
         });
-        const d = (await res.json()) as { ok?: boolean; message?: string; error?: string; order?: WebAppOrder };
-        if (d.order) setActiveOrder(d.order);
-        push(d.message || d.error || 'So‘rov yuborildi', d.ok ? 'success' : 'info');
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          status?: string;
+          message?: string;
+          error?: string;
+          order?: WebAppOrder;
+          listing?: PaymentListingSummary | null;
+          serverNow?: string;
+        };
         void loadStore();
+        return d;
+      } catch {
+        return null;
       } finally {
         setPaymentBusy(false);
       }
     },
-    [activeSlug, buildAuthHeaders, loadStore, push],
+    [activeSlug, buildAuthHeaders, loadStore],
   );
 
-  useEffect(() => {
-    if (!activeOrder) {
-      setRemainingSec(0);
-      return;
-    }
-    if (!OPEN_PAYMENT_STATUSES.has(activeOrder.status)) {
-      setRemainingSec(0);
-      return;
-    }
-    const calc = () => Math.max(0, Math.floor((new Date(activeOrder.expiresAt).getTime() - Date.now()) / 1000));
-    const initial = calc();
-    setRemainingSec(initial);
-    if (initial <= 0) return;
-
-    let triggeredExpiryCheck = false;
-    const timer = window.setInterval(() => {
-      const left = calc();
-      setRemainingSec(left);
-      if (left <= 0 && !triggeredExpiryCheck) {
-        triggeredExpiryCheck = true;
-        window.clearInterval(timer);
-        void handleCheckPayment(activeOrder.id);
+  const handleCancelPayment = useCallback(
+    async (orderId: number) => {
+      const d = await handleCancelPaymentDetailed(orderId);
+      if (!d) {
+        push('Bekor qilish so‘rovini yuborib bo‘lmadi.', 'error');
+        return;
       }
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [activeOrder?.id, activeOrder?.status, activeOrder?.expiresAt, handleCheckPayment]);
+      if (d.order && activeOrder?.id === d.order.id) {
+        setActiveOrder(d.order);
+        if (d.listing !== undefined) setPaymentListing(d.listing);
+        if (d.serverNow) setPaymentServerNow(d.serverNow);
+      }
+      push(d.message || d.error || 'So‘rov yuborildi', d.ok ? 'success' : 'info');
+    },
+    [activeOrder?.id, handleCancelPaymentDetailed, push],
+  );
 
   const handleCreateTopup = async (e: FormEvent) => {
     e.preventDefault();
@@ -941,7 +1099,7 @@ export default function WebAppMarketplace() {
     });
     const d = (await res.json()) as { error?: string; order?: WebAppOrder };
     if (res.ok && d.order) {
-      setActiveOrder(d.order);
+      openPaymentView(d.order, null, null);
       void loadStore();
     } else {
       push(d.error || 'Buyurtma yaratilmadi', 'error');
@@ -949,7 +1107,7 @@ export default function WebAppMarketplace() {
   };
 
   const botLink = bootstrap?.bot?.botUsername ? `https://t.me/${bootstrap.bot.botUsername}` : '';
-  const isPrivateTab = tab === 'add' || tab === 'mine' || tab === 'balance';
+  const isPrivateTab = tab === 'add' || tab === 'mine' || tab === 'balance' || tab === 'payment';
   const showBrowserNotice = authStatus !== 'authenticated' && authStatus !== 'checking';
 
   const renderTelegramRequiredCard = () => (
@@ -1807,8 +1965,21 @@ export default function WebAppMarketplace() {
                         <p className="font-mono text-sm font-bold tabular-nums">
                           {l.exchangeOnly ? 'Faqat obmen' : formatUzs(l.priceUzs)}
                         </p>
-                        {(canEdit || canCancel) && (
-                          <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+                        {(canEdit || canCancel || l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
+                          <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                            {(l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
+                              <button
+                                type="button"
+                                disabled={paymentLoading}
+                                onClick={() => {
+                                  setTab('payment');
+                                  void ensureListingPaymentOrder(l.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                              >
+                                <CreditCard className="h-3 w-3" /> To‘lash
+                              </button>
+                            )}
                             {canEdit && (
                               <button
                                 type="button"
@@ -1901,7 +2072,7 @@ export default function WebAppMarketplace() {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setActiveOrder(ord)}
+                              onClick={() => openPaymentView(ord, null, null)}
                               className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
                             >
                               {isOpen ? 'To‘lash' : 'Ko‘rish'}
@@ -2063,6 +2234,47 @@ export default function WebAppMarketplace() {
               </div>
             )}
           </div>
+        )}
+
+        {/* DEDICATED PREMIUM PAYMENT VIEW (direct entry via ?tab=payment or order triggers) */}
+        {tab === 'payment' && authStatus === 'authenticated' && (
+          <PaymentExperience
+            order={activeOrder}
+            listing={paymentListing}
+            serverNowIso={paymentServerNow}
+            loading={paymentLoading || (!activeOrder && !paymentError)}
+            errorMessage={paymentError}
+            onOrderUpdated={(nextOrder, nextListing, nextServerNow) => {
+              setActiveOrder(nextOrder);
+              if (nextListing !== undefined) setPaymentListing(nextListing);
+              if (nextServerNow) setPaymentServerNow(nextServerNow);
+            }}
+            onCheckStatus={handleCheckPaymentDetailed}
+            onPollStatus={handlePollPaymentStatus}
+            onCancelOrder={handleCancelPaymentDetailed}
+            onRetryPayment={
+              activeOrder?.paymentType === 'LISTING_PAYMENT' &&
+              (activeOrder.listingId || highlightListingId)
+                ? async () => {
+                    const targetListingId = activeOrder.listingId || highlightListingId;
+                    if (targetListingId) await ensureListingPaymentOrder(targetListingId);
+                  }
+                : null
+            }
+            onReload={
+              queryOrderId || highlightListingId
+                ? () => {
+                    paymentLoadedKeyRef.current = '';
+                    if (queryOrderId) void loadPaymentOrderById(queryOrderId, highlightListingId);
+                    else if (highlightListingId) void ensureListingPaymentOrder(highlightListingId);
+                  }
+                : null
+            }
+            onDoneNavigate={() => {
+              setTab(activeOrder?.paymentType === 'BALANCE_TOPUP' ? 'balance' : 'mine');
+            }}
+            onNotify={(msg, type) => push(msg, type || 'info')}
+          />
         )}
       </main>
 
@@ -2251,102 +2463,6 @@ export default function WebAppMarketplace() {
             </div>
           </form>
         )}
-      </Modal>
-
-      {/* Active 5-Minute Payment Order Modal */}
-      <Modal
-        open={Boolean(activeOrder)}
-        title={`To‘lov buyurtmasi · ${activeOrder?.orderCode || ''}`}
-        onClose={() => setActiveOrder(null)}
-      >
-        {activeOrder &&
-          (() => {
-            const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
-            const ss = String(remainingSec % 60).padStart(2, '0');
-            const isOpen = OPEN_PAYMENT_STATUSES.has(activeOrder.status);
-            const adjustment = Number(activeOrder.paymentAdjustmentUzs || 0);
-            const displayPaymentId = activeOrder.paymentId || activeOrder.providerTxId || null;
-            return (
-              <div className="space-y-4">
-                {isOpen && (
-                  <div className="flex items-center justify-between rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Clock className="h-3.5 w-3.5" /> Qolgan vaqt
-                    </span>
-                    <span className="font-mono text-sm font-bold tabular-nums">
-                      {mm}:{ss}
-                    </span>
-                  </div>
-                )}
-
-                <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2 text-sm">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Karta raqami</span>
-                    <span className="font-mono font-semibold select-all">{activeOrder.cardNumber || '—'}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Karta egasi</span>
-                    <span className="font-medium">{activeOrder.cardHolder || '—'}</span>
-                  </div>
-                  {displayPaymentId && (
-                    <div className="flex justify-between gap-2 text-xs">
-                      <span className="text-slate-500">Payment ID</span>
-                      <span className="font-mono text-slate-700 dark:text-slate-300 select-all">{displayPaymentId}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-2 border-t border-slate-200 dark:border-slate-700 pt-2">
-                    <span className="text-slate-500">Aniq to‘lov summasi</span>
-                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatUzs(activeOrder.uniqueAmountUzs)}
-                    </span>
-                  </div>
-                  {adjustment > 0 && (
-                    <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-snug">
-                      Asosiy summa: {formatUzs(activeOrder.baseAmountUzs || activeOrder.uniqueAmountUzs - adjustment)}. To‘lov to‘qnashuvini oldini olish uchun <strong>+{adjustment} so‘m</strong> qo‘shilgan. Iltimos, aynan <strong>{formatUzs(activeOrder.uniqueAmountUzs)}</strong> o‘tkazing.
-                    </p>
-                  )}
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Holat</span>
-                    <span className={`font-medium ${statusTextColor(activeOrder.status)}`}>
-                      {PAYMENT_STATUS_LABEL[activeOrder.status] || activeOrder.status}
-                    </span>
-                  </div>
-                </div>
-
-                {activeOrder.lastError && (
-                  <div className="rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 p-2.5 text-xs text-rose-700 dark:text-rose-300">
-                    {activeOrder.lastError}
-                  </div>
-                )}
-
-                <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5 shrink-0" /> Buyurtma amal qilish muddati: {formatDateTime(activeOrder.expiresAt)}
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={paymentBusy}
-                    onClick={() => void handleCheckPayment(activeOrder.id)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                  >
-                    {paymentBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-                    ✅ To‘lov qildim
-                  </button>
-                  {isOpen && (
-                    <button
-                      type="button"
-                      disabled={paymentBusy}
-                      onClick={() => void handleCancelPayment(activeOrder.id)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 px-4 py-2.5 text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-60"
-                    >
-                      🚫 Bekor qilish
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
       </Modal>
 
       <ToastHost toasts={toasts} onDismiss={dismiss} />

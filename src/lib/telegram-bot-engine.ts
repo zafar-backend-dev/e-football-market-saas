@@ -472,6 +472,7 @@ export function buildListingPaymentWebAppUrl(params: {
   webappDomain?: string | null;
   tenantSlug?: string | null;
   listingId?: number | null;
+  orderId?: number | null;
 }): ListingPaymentWebAppUrlResult | ListingPaymentWebAppUrlError {
   const slug = (params.tenantSlug ?? '').trim();
   if (!slug || !TENANT_SLUG_REGEX.test(slug)) {
@@ -513,13 +514,23 @@ export function buildListingPaymentWebAppUrl(params: {
   const cleanBasePath = parsed.pathname.replace(/\/+$/, '');
   const fullPath = `${cleanBasePath}/webapp/${encodeURIComponent(slug)}`;
   const search = new URLSearchParams();
-  if (
+  const validListingId =
     typeof params.listingId === 'number' &&
     Number.isInteger(params.listingId) &&
     params.listingId > 0
-  ) {
-    search.set('tab', 'my');
-    search.set('listingId', String(params.listingId));
+      ? params.listingId
+      : null;
+  const validOrderId =
+    typeof params.orderId === 'number' &&
+    Number.isInteger(params.orderId) &&
+    params.orderId > 0
+      ? params.orderId
+      : null;
+
+  if (validListingId || validOrderId) {
+    search.set('tab', 'payment');
+    if (validOrderId) search.set('orderId', String(validOrderId));
+    if (validListingId) search.set('listingId', String(validListingId));
   } else {
     search.set('tab', 'balance');
   }
@@ -630,11 +641,18 @@ async function sendListingPreview(
     .where(eq(tenants.id, tenantId))
     .limit(1);
 
+  const activeOrder = await PaymentOrchestrator.findActiveListingOrder({
+    tenantId,
+    userId: user.id,
+    listingId: listing.id,
+  }).catch(() => null);
+
   const urlResult = buildListingPaymentWebAppUrl({
     frontendPublicUrl: getRuntimeSetting('platform.frontend_public_url'),
     webappDomain: getRuntimeSetting('platform.webapp_domain'),
     tenantSlug: tenantRow?.slug,
     listingId: listing.id,
+    orderId: activeOrder?.id ?? null,
   });
 
   if (!urlResult.ok) {

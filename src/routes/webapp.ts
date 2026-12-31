@@ -1137,7 +1137,273 @@ router.post('/webapp/:slug/topup', async (req, res) => {
   }
 });
 
-// "To‘lov qildim" — authenticated & owner-scoped
+function serializeWebAppOrder(order: typeof paymentOrders.$inferSelect) {
+  return {
+    id: order.id,
+    listingId: order.listingId ?? null,
+    orderCode: order.orderCode,
+    paymentType: order.paymentType,
+    paymentId: order.providerTxId || null,
+    providerTxId: order.providerTxId || null,
+    providerName: order.providerName || 'HAMYON',
+    baseAmountUzs: order.baseAmountUzs,
+    paymentAdjustmentUzs: order.paymentAdjustmentUzs || 0,
+    uniqueAmountUzs: order.uniqueAmountUzs,
+    currency: order.currency || 'UZS',
+    cardNumber: order.cardNumber || '',
+    cardHolder: order.cardHolder || '',
+    status: order.status,
+    providerStatus: order.providerStatus || null,
+    cancelReason: order.cancelReason || null,
+    lastError: order.lastError || null,
+    expiresAt: order.expiresAt,
+    paidAt: order.paidAt ?? null,
+    cancelledAt: order.cancelledAt ?? null,
+    createdAt: order.createdAt,
+  };
+}
+
+async function loadListingSummaryForOrder(
+  tenantId: number,
+  userId: number,
+  listingId: number | null | undefined,
+) {
+  if (!listingId || !Number.isInteger(listingId) || listingId <= 0) return null;
+  const [row] = await db
+    .select({
+      id: listings.id,
+      listingCode: listings.listingCode,
+      title: listings.title,
+      status: listings.status,
+      priceUzs: listings.priceUzs,
+      exchangeOnly: listings.exchangeOnly,
+      feeUzs: listings.feeUzs,
+    })
+    .from(listings)
+    .where(and(eq(listings.id, listingId), eq(listings.tenantId, tenantId), eq(listings.userId, userId)))
+    .limit(1);
+  return row || null;
+}
+
+// Single-flight guard to prevent concurrent double-taps from issuing duplicate /payment/create calls
+const inFlightListingOrders = new Map<string, Promise<{
+  status: number;
+  body: Record<string, unknown>;
+}>>();
+
+// Ensure (reuse active/blocking OR create new) listing payment order — strictly owner & tenant scoped
+router.post('/webapp/:slug/payments/ensure-listing-order', async (req, res) => {
+  const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
+  if (!lookup.ok) {
+    res.status(lookup.status).json({ error: lookup.error, code: lookup.code });
+    return;
+  }
+  const { tenant, bot } = lookup;
+  const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
+  if (!ctx) {
+    res.status(401).json({
+      error: 'Telegram autentifikatsiyasi talab qilinadi.',
+      code: 'AUTH_REQUIRED',
+    });
+    return;
+  }
+
+  const parsed = z
+    .object({
+      listingId: z.coerce.number().int().positive(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'E’lon identifikatori noto‘g‘ri.' });
+    return;
+  }
+
+  const listingId = parsed.data.listingId;
+  const flightKey = `${tenant.id}:${ctx.user.id}:${listingId}`;
+  const existingFlight = inFlightListingOrders.get(flightKey);
+  if (existingFlight) {
+    const out = await existingFlight;
+    res.status(out.status).json(out.body);
+    return;
+  }
+
+  const work = (async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const [listing] = await db
+      .select()
+      .from(listings)
+      .where(
+        and(
+          eq(listings.id, listingId),
+          eq(listings.tenantId, tenant.id),
+          eq(listings.userId, ctx.user.id),
+        ),
+      )
+      .limit(1);
+    if (!listing) {
+      return { status: 404, body: { error: 'E’lon topilmadi.' } };
+    }
+
+    const listingSummary = {
+      id: listing.id,
+      listingCode: listing.listingCode,
+      title: listing.title,
+      status: listing.status,
+      priceUzs: listing.priceUzs,
+      exchangeOnly: listing.exchangeOnly,
+      feeUzs: listing.feeUzs,
+    };
+
+    // 1. Reuse existing PAID, RECONCILIATION_REQUIRED, CANCEL_REQUESTED, or active unexpired order
+    const blocking = await PaymentOrchestrator.findBlockingListingOrder({
+      tenantId: tenant.id,
+      userId: ctx.user.id,
+      listingId: listing.id,
+    });
+    if (blocking) {
+      const msgMap: Record<typeof blocking.reason, string> = {
+        ALREADY_PAID: 'Ushbu e’lon uchun to‘lov allaqachon tasdiqlangan.',
+        RECONCILIATION_REQUIRED:
+          'To‘lov holati qo‘shimcha tekshiruvga yuborilgan. Iltimos, qayta to‘lov qilmang.',
+        CANCEL_REQUESTED:
+          'Oldingi to‘lovni bekor qilish so‘rovi hali tasdiqlanmagan. Holatni tekshiring.',
+        ACTIVE_ORDER: 'Faol to‘lov buyurtmasi ochildi.',
+      };
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          reused: true,
+          reuseReason: blocking.reason,
+          order: serializeWebAppOrder(blocking.order),
+          listing: listingSummary,
+          message: msgMap[blocking.reason],
+          serverNow: new Date().toISOString(),
+        },
+      };
+    }
+
+    // 2. Only allow creating a payment order while listing is DRAFT or PENDING_PAYMENT
+    if (listing.status !== 'DRAFT' && listing.status !== 'PENDING_PAYMENT') {
+      return {
+        status: 409,
+        body: {
+          error:
+            listing.status === 'PENDING_MODERATION' || listing.status === 'ACTIVE'
+              ? 'Bu e’lon uchun to‘lov talab qilinmaydi — u allaqachon moderatsiyada yoki faol.'
+              : 'Bu holatdagi e’lon uchun to‘lov yaratib bo‘lmaydi.',
+          listing: listingSummary,
+          serverNow: new Date().toISOString(),
+        },
+      };
+    }
+
+    // 3. Recompute authoritative fee strictly on server (NEVER trust frontend amount!)
+    const serverFeeUzs = await calculateTenantListingFee(
+      tenant.id,
+      listing.exchangeOnly ? 0 : listing.priceUzs,
+    );
+    if (listing.status === 'DRAFT' || listing.feeUzs !== serverFeeUzs) {
+      await db
+        .update(listings)
+        .set({
+          status: 'PENDING_PAYMENT',
+          feeUzs: serverFeeUzs,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(listings.id, listing.id), eq(listings.tenantId, tenant.id)));
+      listingSummary.status = 'PENDING_PAYMENT';
+      listingSummary.feeUzs = serverFeeUzs;
+    }
+
+    const [settings] = await db
+      .select({
+        cardNumber: tenantSettings.cardNumber,
+        cardHolder: tenantSettings.cardHolder,
+      })
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, tenant.id))
+      .limit(1);
+
+    try {
+      const created = await PaymentOrchestrator.createOrder({
+        tenantId: tenant.id,
+        userId: ctx.user.id,
+        paymentType: 'LISTING_PAYMENT',
+        baseAmountUzs: serverFeeUzs,
+        listingId: listing.id,
+        fallbackCardNumber: settings?.cardNumber || '',
+        fallbackCardHolder: settings?.cardHolder || '',
+        orderPrefix: 'ORD',
+      });
+      return {
+        status: created.ok ? 201 : 502,
+        body: {
+          ok: created.ok,
+          reused: false,
+          order: serializeWebAppOrder(created.order),
+          listing: listingSummary,
+          providerMode: created.providerMode,
+          message: created.message,
+          serverNow: new Date().toISOString(),
+        },
+      };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'AMOUNT_COLLISION_EXHAUSTED') {
+        return {
+          status: 409,
+          body: {
+            error:
+              'Hozirda bir xil summadagi ochiq to‘lovlar juda ko‘p. Bir necha daqiqadan so‘ng qayta urining.',
+          },
+        };
+      }
+      console.error('WebApp ensure-listing-order error:', error);
+      return {
+        status: 500,
+        body: { error: 'To‘lov buyurtmasini yaratishda xatolik yuz berdi.' },
+      };
+    }
+  })();
+
+  inFlightListingOrders.set(flightKey, work);
+  try {
+    const out = await work;
+    res.status(out.status).json(out.body);
+  } finally {
+    inFlightListingOrders.delete(flightKey);
+  }
+});
+
+// Get single payment order — authenticated, tenant & owner scoped
+router.get('/webapp/:slug/payments/:orderId', async (req, res) => {
+  const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
+  if (!lookup.ok) {
+    res.status(lookup.status).json({ error: lookup.error, code: lookup.code });
+    return;
+  }
+  const { tenant, bot } = lookup;
+  const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
+  if (!ctx) {
+    res.status(401).json({ error: 'Telegram autentifikatsiyasi talab qilinadi.' });
+    return;
+  }
+  const order = await PaymentOrchestrator.findOrderByIdentifier(
+    String(req.params['orderId'] || ''),
+    tenant.id,
+  );
+  if (!order || order.userId !== ctx.user.id) {
+    res.status(404).json({ error: 'Buyurtma topilmadi.' });
+    return;
+  }
+  const listing = await loadListingSummaryForOrder(tenant.id, ctx.user.id, order.listingId);
+  res.json({
+    order: serializeWebAppOrder(order),
+    listing,
+    serverNow: new Date().toISOString(),
+  });
+});
+
+// "To‘lovni tekshirish" — authenticated & owner-scoped
 router.post('/webapp/:slug/payments/:orderId/check', async (req, res) => {
   const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
   if (!lookup.ok) {
@@ -1160,10 +1426,13 @@ router.post('/webapp/:slug/payments/:orderId/check', async (req, res) => {
   }
 
   const out = await PaymentOrchestrator.checkOrderStatus(order);
+  const listing = await loadListingSummaryForOrder(tenant.id, ctx.user.id, out.order.listingId);
   res.json({
-    order: out.order,
+    order: serializeWebAppOrder(out.order),
+    listing,
     verified: out.verified,
     message: out.message,
+    serverNow: new Date().toISOString(),
   });
 });
 
@@ -1190,11 +1459,14 @@ router.post('/webapp/:slug/payments/:orderId/cancel', async (req, res) => {
   }
 
   const out = await PaymentOrchestrator.cancelOrder(order, 'merchant');
+  const listing = await loadListingSummaryForOrder(tenant.id, ctx.user.id, out.order.listingId);
   res.json({
     ok: out.ok,
     status: out.status,
-    order: out.order,
+    order: serializeWebAppOrder(out.order),
+    listing,
     message: out.message,
+    serverNow: new Date().toISOString(),
   });
 });
 

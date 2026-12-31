@@ -28,4 +28,12 @@
 4. **Mavjud to‘lov mantiqlari**: Balansdan to‘lash, Hamyon API, top-up va callback handlerlar o‘zgartirilmadi.
 5. **Hujjatlar**: `AGENTS.md` (6-qoidaga tor istisno), `src/lib/knowledge-center.ts` (`v2.9.1`, `ADR-016`, `v2.7.0` eslatma), `PROGRESS.md`, `DECISIONS.md` yangilandi.
 
+## v2.10.0 — Telegram WebApp Premium Payment Experience (2026-12-31)
+1. **Direct bot→payment oqimi**: `buildListingPaymentWebAppUrl` endi `/webapp/<slug>?tab=payment&listingId=<id>[&orderId=<activeId>]` ga yo‘naltiradi; `sendListingPreview` faol orderni qidirib URL ga qo‘shadi.
+2. **Backend xavfsiz reuse va lookup**: `PaymentOrchestrator.findActiveListingOrder` / `findBlockingListingOrder`, `GET /api/v1/webapp/:slug/payments/:orderId`, `POST /api/v1/webapp/:slug/payments/ensure-listing-order` (single-flight guard, `DRAFT` → `PENDING_PAYMENT`, server-side fee, duplicate/PAID/RECONCILIATION/CANCEL_REQUESTED bloklash). `check` va `cancel` javoblariga `listing` va `serverNow` qo‘shildi.
+3. **Fintech PaymentExperience UI (`src/components/PaymentExperience.tsx`)**: Bank kartasi (soxta rekvizitsiz), aniq summa + anti-collision izohi + plain-integer copy, amber ogohlantirish banneri, server `expiresAt`/`serverNow` taymer va progress bar, `orderCode`/`paymentId` copy, 6s owner-scoped polling, `✅ To‘lovni tekshirish`, `Bekor qilish`, xavfsiz retry, `RECONCILIATION_REQUIRED` va backend-tasdiqlangan `PAID` muvaffaqiyat ekrani.
+4. **WebApp integratsiyasi**: Eski modal olib tashlandi; `tab=payment` qo‘shildi; `Mening e’lonlarim` da `To‘lash` tugmasi; Hamyon e’loni, top-up va buyurtmalar to‘g‘ridan-to‘g‘ri `tab=payment` ga ochiladi; `BackButton` `PENDING` orderni saqlaydi.
+5. **Saqlangan mexanizmlar**: Hamyon API, MD5 + `timingSafeEqual`, `pg_advisory_xact_lock`, anti-collision, callback dedup, reconciliation, `efm_webapp_sid` va `initData` o‘zgartirilmadi.
+
+
 

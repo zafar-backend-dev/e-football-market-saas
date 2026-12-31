@@ -7,5 +7,7 @@
 - **ADR-014 — Nol inline `web_app` tugma**: Faqat chap pastdagi Telegram Menu Button (`Ilovani ochish`) `web_app` turidan foydalanadi; chat xabarlari va inline tugmalar oddiy `callback_data` / `url` bilan ishlaydi.
 - **ADR-015 — WebApp yagona submit CTA va server-only narx (v2.9.0)**: Telegram WebApp ichida (`initData` + `MainButton`) forma ichidagi dublikat submit tugmasi o‘chiriladi va `MainButton` yagona primary CTA sifatida ishlaydi (`submittingRef` double-submit himoyasi va unmount cleanup). E’lon narxi hech qachon frontendda boshlang‘ich `3000` kabi hardcode qilinmaydi — faqat server `/calculate-fee` javobiga tayaniladi.
 - **ADR-016 — «E’lon tayyor!» uchun yagona `web_app` to‘lov tugmasi (ADR-014 ga tor istisno, v2.9.1)**: Umumiy inline `web_app` taqiqi saqlanadi; faqat e’lon yaratish FSM yakuniy «E’lon tayyor!» xabaridagi bitta `💳 To'lov qilish` tugmasi dinamik platform URL (`platform.frontend_public_url` → `platform.webapp_domain`) orqali o‘z tenantining User WebApp sahifasini ochadi (`/webapp/<slug>?tab=my&listingId=<id>` yoki `?tab=balance`).
+- **ADR-017 — Direct WebApp to‘lov oqimi va dublikat buyurtma himoyasi (v2.10.0)**: Bot «E’lon tayyor!» bosqichida oldindan `/payment/create` chaqirmaydi; faqat mavjud faol `orderId` ni biriktirib `?tab=payment` ga yo‘naltiradi. WebApp autentifikatsiyadan so‘ng `ensure-listing-order` orqali mavjud faol, `PAID`, `CANCEL_REQUESTED` yoki `RECONCILIATION_REQUIRED` orderlarni qayta ishlatadi va `DRAFT` e’lonni `PENDING_PAYMENT` ga o‘tkazadi.
+
 
 
