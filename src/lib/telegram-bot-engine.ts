@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   balanceLedger,
@@ -6,6 +6,7 @@ import {
   listingImages,
   listings,
   listingStatusHistory,
+  notifications,
   paymentOrders,
   pricingTiers,
   telegramBots,
@@ -302,7 +303,7 @@ async function ensureDraftListing(
           eq(listings.id, data.draftListingId),
           eq(listings.tenantId, tenantId),
           eq(listings.userId, userId),
-          eq(listings.status, 'DRAFT'),
+          inArray(listings.status, ['DRAFT', 'PENDING_PAYMENT', 'READY_TO_SUBMIT']),
         ),
       )
       .limit(1);
@@ -734,47 +735,272 @@ export function buildListingPaymentWebAppUrl(params: {
 
 export function buildListingPreviewReplyMarkup(
   paymentWebAppUrl: string | null,
+  opts?: {
+    listingCode?: string;
+    canPayFromBalance?: boolean;
+    feeUzs?: number;
+    isReadyToSubmit?: boolean;
+  },
 ): Record<string, unknown> {
+  if (opts?.isReadyToSubmit && opts.listingCode) {
+    return buildReadyToSubmitReplyMarkup(opts.listingCode);
+  }
   const navRow = [
     { text: '🔙 Orqaga', callback_data: 'fsm:back' },
     { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
   ];
-  if (!paymentWebAppUrl) {
-    return { inline_keyboard: [navRow] };
+  const rows: Array<Array<Record<string, unknown>>> = [];
+  if (opts?.canPayFromBalance && opts.listingCode) {
+    rows.push([
+      {
+        text: `💳 Balansdan to‘lash (${formatUzs(opts.feeUzs ?? 0)})`,
+        callback_data: `pay_listing_balance:${opts.listingCode}`,
+      },
+    ]);
+    if (paymentWebAppUrl) {
+      rows.push([{ text: '💳 Karta orqali to‘lash', web_app: { url: paymentWebAppUrl } }]);
+    }
+  } else if (paymentWebAppUrl) {
+    rows.push([{ text: "💳 To'lov qilish", web_app: { url: paymentWebAppUrl } }]);
   }
-  return {
-    inline_keyboard: [
-      [{ text: "💳 To'lov qilish", web_app: { url: paymentWebAppUrl } }],
-      navRow,
-    ],
-  };
+  rows.push(navRow);
+  return { inline_keyboard: rows };
 }
 
 export function buildBuyPreviewReplyMarkup(
   paymentWebAppUrl: string | null,
+  opts?: {
+    listingCode?: string;
+    canPayFromBalance?: boolean;
+    feeUzs?: number;
+    isReadyToSubmit?: boolean;
+  },
 ): Record<string, unknown> {
+  if (opts?.isReadyToSubmit && opts.listingCode) {
+    return buildReadyToSubmitReplyMarkup(opts.listingCode);
+  }
   const actionRow = [
     { text: '✏️ Tahrirlash', callback_data: 'buy:edit' },
     { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
   ];
-  if (!paymentWebAppUrl) {
-    return {
-      inline_keyboard: [actionRow, [{ text: '🔙 Orqaga', callback_data: 'fsm:back' }]],
-    };
+  const rows: Array<Array<Record<string, unknown>>> = [];
+  if (opts?.canPayFromBalance && opts.listingCode) {
+    rows.push([
+      {
+        text: `💳 Balansdan to‘lash (${formatUzs(opts.feeUzs ?? 0)})`,
+        callback_data: `pay_listing_balance:${opts.listingCode}`,
+      },
+    ]);
+    if (paymentWebAppUrl) {
+      rows.push([{ text: '💳 Karta orqali to‘lash', web_app: { url: paymentWebAppUrl } }]);
+    }
+  } else if (paymentWebAppUrl) {
+    rows.push([{ text: '✅ E’lonni joylashtirish', web_app: { url: paymentWebAppUrl } }]);
   }
+  rows.push(actionRow);
+  if (!paymentWebAppUrl && !opts?.canPayFromBalance) {
+    rows.push([{ text: '🔙 Orqaga', callback_data: 'fsm:back' }]);
+  }
+  return { inline_keyboard: rows };
+}
+
+export function buildReadyToSubmitReplyMarkup(listingCode: string): Record<string, unknown> {
   return {
     inline_keyboard: [
-      [{ text: '✅ E’lonni joylashtirish', web_app: { url: paymentWebAppUrl } }],
-      actionRow,
+      [
+        {
+          text: '✅ Tasdiqlash (Moderatsiyaga yuborish)',
+          callback_data: `confirm_submit_listing:${listingCode}`,
+        },
+      ],
+      [
+        { text: '✏️ Tahrirlash', callback_data: `edit_ready_listing:${listingCode}` },
+        { text: '❌ Bekor qilish', callback_data: `cancel_ready_listing:${listingCode}` },
+      ],
     ],
   };
 }
 
 export const LISTING_READY_PAYMENT_PROMPT =
-  "To'lovni amalga oshirish uchun quyidagi «To'lov qilish» tugmasini bosing. To'lov tasdiqlangach e'loningiz moderatsiyaga yuboriladi.";
+  "To'lovni amalga oshirish uchun quyidagi «To'lov qilish» tugmasini bosing. To'lov tasdiqlangach e'loningiz ma'lumotlari va «Tasdiqlash» tugmasi yuboriladi.";
 
 export const BUY_READY_PAYMENT_PROMPT =
-  "To'lovni amalga oshirish uchun quyidagi «✅ E’lonni joylashtirish» tugmasini bosing. To'lov tasdiqlangach sotib olish e'loningiz moderatsiyaga yuboriladi.";
+  "To'lovni amalga oshirish uchun quyidagi «✅ E’lonni joylashtirish» tugmasini bosing. To'lov tasdiqlangach sotib olish e'loningiz ma'lumotlari va «Tasdiqlash» tugmasi yuboriladi.";
+
+export const PAID_LISTING_CONFIRM_PROMPT =
+  "✅ To‘lov tasdiqlandi! E’loningizni moderatsiyaga yuborish uchun ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.";
+
+export async function notifyTenantAdminPendingModeration(params: {
+  tenantId: number;
+  listing: typeof listings.$inferSelect;
+  user: { username?: string | null; firstName?: string | null; telegramId?: string | null };
+}): Promise<void> {
+  const { tenantId, listing, user } = params;
+  try {
+    const typeLabel = listing.type === 'BUY' ? 'Akkaunt sotib olish' : 'Akkaunt sotish';
+    const priceText =
+      listing.type === 'BUY'
+        ? `Budjet: ${formatPriceText(listing.priceUzs)}`
+        : formatPriceText(listing.priceUzs, listing.exchangeOnly);
+    const author = user.username ? `@${stripLeadingAt(user.username)}` : user.firstName || 'Foydalanuvchi';
+
+    // 1. In-app notification for Client Admin dashboard
+    await db
+      .insert(notifications)
+      .values({
+        tenantId,
+        title: `Yangi e’lon moderatsiyada (#${listing.listingCode})`,
+        body: `${typeLabel} · ${priceText} · ${author}`,
+        isRead: false,
+      })
+      .catch(() => {});
+
+    // 2. Telegram notification to tenant's clientTelegramId if numeric
+    const [tenant] = await db
+      .select({ clientTelegramId: tenants.clientTelegramId })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId))
+      .limit(1);
+    const adminChatId = (tenant?.clientTelegramId || '').trim();
+    if (!/^-?\d{5,20}$/.test(adminChatId)) return;
+
+    const [bot] = await db
+      .select()
+      .from(telegramBots)
+      .where(eq(telegramBots.tenantId, tenantId))
+      .limit(1);
+    if (!bot || bot.status !== 'ACTIVE' || !bot.isVerifiedLive) return;
+    const token = decryptSecret(bot.encryptedToken);
+    if (!isValidBotTokenFormat(token)) return;
+
+    const msgHtml =
+      `🔔 <b>Yangi e’lon moderatsiyaga keldi!</b>\n\n` +
+      `🆔 <b>Kod:</b> <code>#${escapeHtml(listing.listingCode)}</code>\n` +
+      `📂 <b>Tur:</b> ${escapeHtml(typeLabel)}\n` +
+      `📝 <b>Sarlavha:</b> ${escapeHtml(listing.title)}\n` +
+      `💵 <b>Narx:</b> ${escapeHtml(priceText)}\n` +
+      `👤 <b>Muallif:</b> ${escapeHtml(author)}\n\n` +
+      `<i>Client Admin paneli → E’lonlar → Moderatsiya bo‘limida tekshirishingiz mumkin.</i>`;
+    await telegramSendMessage(token, adminChatId, msgHtml);
+  } catch {
+    // Non-fatal: never block user confirmation flow if admin notification fails
+  }
+}
+
+export async function sendPaidListingConfirmPreview(params: {
+  tenantId: number;
+  userId: number;
+  listingId: number;
+  orderCode?: string | null;
+  paidAmountUzs?: number | null;
+  remainingBalanceUzs?: number | null;
+  fromBalance?: boolean;
+}): Promise<boolean> {
+  const { tenantId, userId, listingId, orderCode, paidAmountUzs, remainingBalanceUzs, fromBalance } = params;
+  try {
+    const [bot] = await db
+      .select()
+      .from(telegramBots)
+      .where(eq(telegramBots.tenantId, tenantId))
+      .limit(1);
+    if (!bot || bot.status !== 'ACTIVE' || !bot.isVerifiedLive) return false;
+    const token = decryptSecret(bot.encryptedToken);
+    if (!isValidBotTokenFormat(token)) return false;
+
+    const [user] = await db
+      .select()
+      .from(tenantUsers)
+      .where(and(eq(tenantUsers.id, userId), eq(tenantUsers.tenantId, tenantId)))
+      .limit(1);
+    if (!user?.telegramId) return false;
+
+    const [listing] = await db
+      .select()
+      .from(listings)
+      .where(and(eq(listings.id, listingId), eq(listings.tenantId, tenantId), eq(listings.userId, userId)))
+      .limit(1);
+    if (!listing) return false;
+
+    const [settings] = await db
+      .select()
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, tenantId))
+      .limit(1);
+    const guarantors = await db
+      .select()
+      .from(tenantGuarantorAdmins)
+      .where(and(eq(tenantGuarantorAdmins.tenantId, tenantId), eq(tenantGuarantorAdmins.isActive, true)))
+      .orderBy(asc(tenantGuarantorAdmins.sortOrder), asc(tenantGuarantorAdmins.id));
+
+    const isBuy = listing.type === 'BUY';
+    const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
+    const postHtml = buildTelegramListingHtml({
+      listingCode: listing.listingCode,
+      type: isBuy ? 'BUY' : 'SELL',
+      title: listing.title,
+      priceUzs: listing.priceUzs,
+      exchangeAllowed: listing.exchangeAllowed,
+      exchangeOnly: listing.exchangeOnly,
+      googleLinked: listing.googleLinked,
+      gameCenterLinked: listing.gameCenterLinked,
+      teamStrength: listing.teamStrength ?? null,
+      description: listing.description || '',
+      footerText: settings?.listingFooterText || '',
+      botUsername: bot.botUsername,
+      ownerUsername: user.username,
+      guarantors: guarantors.map((g) => ({
+        name: g.name,
+        telegramUsername: g.telegramUsername,
+        profileUrl: g.profileUrl,
+      })),
+      customEmojiIds,
+      maxVisibleLength: isBuy ? 4096 : 1024,
+    });
+
+    if (isBuy) {
+      await telegramSendMessage(token, user.telegramId, postHtml);
+    } else {
+      const images = await loadListingImageBinariesForTelegram(tenantId, listing.id);
+      const binaryImages = images.filter((i) => i.buffer.length > 0);
+      if (binaryImages.length === 1) {
+        await telegramSendPhotoBinary(token, user.telegramId, binaryImages[0]!, postHtml);
+      } else if (binaryImages.length >= 2) {
+        await telegramSendMediaGroupBinary(token, user.telegramId, binaryImages, postHtml);
+      } else {
+        await telegramSendMessage(token, user.telegramId, postHtml);
+      }
+    }
+
+    const lines: string[] = [
+      `<b>${PAID_LISTING_CONFIRM_PROMPT}</b>`,
+      '',
+      `🆔 <b>E’lon:</b> <code>#${escapeHtml(listing.listingCode)}</code>`,
+    ];
+    if (orderCode) lines.push(`🧾 <b>Buyurtma:</b> <code>${escapeHtml(orderCode)}</code>`);
+    if (typeof paidAmountUzs === 'number' && paidAmountUzs >= 0) {
+      lines.push(
+        fromBalance
+          ? `💳 <b>Balansdan yechilgan summa:</b> <b>${escapeHtml(formatUzs(paidAmountUzs))}</b>`
+          : `💵 <b>To‘langan summa:</b> <b>${escapeHtml(formatUzs(paidAmountUzs))}</b>`,
+      );
+    }
+    if (typeof remainingBalanceUzs === 'number') {
+      lines.push(`💰 <b>Qolgan balans:</b> <b>${escapeHtml(formatUzs(remainingBalanceUzs))}</b>`);
+    }
+    lines.push('', '<i>Quyidagi tugmalardan birini tanlang:</i>');
+
+    await telegramSendMessage(
+      token,
+      user.telegramId,
+      lines.join('\n'),
+      buildReadyToSubmitReplyMarkup(listing.listingCode),
+    );
+    return true;
+  } catch (err) {
+    console.error('[telegram-bot] sendPaidListingConfirmPreview error:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
 
 async function sendListingPreview(
   token: string,
@@ -888,7 +1114,24 @@ async function sendListingPreview(
   const readyHeader = isBuy ? '<b>4/4 · 📋 Tasdiqlash — E’lon tayyor!</b>' : '<b>📋 E’lon tayyor!</b>';
   const replyMarkupBuilder = isBuy ? buildBuyPreviewReplyMarkup : buildListingPreviewReplyMarkup;
 
-  if (!urlResult.ok) {
+  // If user is editing an already-paid READY_TO_SUBMIT listing, show confirm button immediately (no re-payment!)
+  if (listing.status === 'READY_TO_SUBMIT') {
+    await telegramSendMessage(
+      token,
+      chatId,
+      `<b>✏️ O‘zgarishlar saqlandi!</b>\n\n` +
+        `🆔 <b>E’lon:</b> <code>#${escapeHtml(listing.listingCode)}</code>\n` +
+        `E’loningiz to‘lovi allaqachon tasdiqlangan. Moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosing.`,
+      buildReadyToSubmitReplyMarkup(listing.listingCode),
+    );
+    return;
+  }
+
+  const canPayFromBalance = balanceUzs >= feeUzs;
+  const missingUzs = Math.max(0, feeUzs - balanceUzs);
+  const webAppUrl = urlResult.ok ? urlResult.url : null;
+
+  if (!urlResult.ok && !canPayFromBalance) {
     const safeReason = urlResult.reason;
     console.error('[telegram-bot] listing payment WebApp URL unavailable', {
       tenantId,
@@ -914,10 +1157,28 @@ async function sendListingPreview(
       chatId,
       `${readyHeader}\n\n` +
         `E’lon joylash to‘lovi: <b>${formatPriceText(feeUzs)}</b>\n` +
-        `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n\n` +
+        `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n` +
+        `Yetishmayotgan summa: <b>${formatPriceText(missingUzs)}</b>\n\n` +
         `⚠️ Hozircha to'lov sahifasi havolasi sozlanmaganligi sababli WebApp tugmasini ochib bo'lmadi. ` +
         `E'loningiz qoralama sifatida saqlandi — birozdan so'ng qayta urinib ko'ring yoki administratorga murojaat qiling.`,
       replyMarkupBuilder(null),
+    );
+    return;
+  }
+
+  if (canPayFromBalance) {
+    await telegramSendMessage(
+      token,
+      chatId,
+      `${readyHeader}\n\n` +
+        `E’lon joylash to‘lovi: <b>${formatPriceText(feeUzs)}</b>\n` +
+        `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b> ✅\n\n` +
+        `Balansingiz yetarli! «Balansdan to‘lash» tugmasini bosing. To‘lovdan so‘ng ma’lumotlarni yana bir bor tekshirib, moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosasiz.`,
+      replyMarkupBuilder(webAppUrl, {
+        listingCode: listing.listingCode,
+        canPayFromBalance: true,
+        feeUzs,
+      }),
     );
     return;
   }
@@ -927,9 +1188,14 @@ async function sendListingPreview(
     chatId,
     `${readyHeader}\n\n` +
       `E’lon joylash to‘lovi: <b>${formatPriceText(feeUzs)}</b>\n` +
-      `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n\n` +
+      `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n` +
+      `Yetishmayotgan summa: <b>${formatPriceText(missingUzs)}</b>\n\n` +
       (isBuy ? BUY_READY_PAYMENT_PROMPT : LISTING_READY_PAYMENT_PROMPT),
-    replyMarkupBuilder(urlResult.url),
+    replyMarkupBuilder(webAppUrl, {
+      listingCode: listing.listingCode,
+      canPayFromBalance: false,
+      feeUzs,
+    }),
   );
 }
 
@@ -1343,14 +1609,16 @@ async function sendMyListingsMessage(params: {
 
   const counts = {
     ACTIVE: all.filter((l) => l.status === 'ACTIVE').length,
-    PENDING: all.filter((l) => l.status === 'PENDING_MODERATION' || l.status === 'PENDING_PAYMENT').length,
+    PENDING: all.filter((l) => l.status === 'PENDING_MODERATION' || l.status === 'PENDING_PAYMENT' || l.status === 'READY_TO_SUBMIT').length,
     DONE: all.filter((l) => l.status === 'SOLD' || l.status === 'EXCHANGED').length,
     REJECTED: all.filter((l) => l.status === 'REJECTED').length,
   };
 
   const filtered = all.filter((l) => {
     if (filter === 'ACTIVE') return l.status === 'ACTIVE';
-    if (filter === 'PENDING') return l.status === 'PENDING_MODERATION' || l.status === 'PENDING_PAYMENT';
+    if (filter === 'PENDING') {
+      return l.status === 'PENDING_MODERATION' || l.status === 'PENDING_PAYMENT' || l.status === 'READY_TO_SUBMIT';
+    }
     if (filter === 'DONE') return l.status === 'SOLD' || l.status === 'EXCHANGED';
     return l.status === 'REJECTED';
   });
@@ -1361,7 +1629,7 @@ async function sendMyListingsMessage(params: {
 
   const labelMap: Record<typeof filter, string> = {
     ACTIVE: 'Aktiv e’lonlar',
-    PENDING: 'Moderatsiyada',
+    PENDING: 'Kutilayotgan / Moderatsiyada',
     DONE: 'Yakunlangan e’lonlar',
     REJECTED: 'Rad etilgan e’lonlar',
   };
@@ -1383,17 +1651,19 @@ async function sendMyListingsMessage(params: {
         const statusLabel =
           l.status === 'ACTIVE'
             ? 'Aktiv'
-            : l.status === 'PENDING_MODERATION'
-              ? 'Moderatsiyada'
-              : l.status === 'PENDING_PAYMENT'
-                ? 'To‘lov kutilmoqda'
-                : l.status === 'SOLD'
-                  ? (isBuy ? 'Yakunlangan' : 'Sotilgan')
-                  : l.status === 'EXCHANGED'
-                    ? 'Obmen qilingan'
-                    : l.status === 'REJECTED'
-                      ? `Rad etilgan${l.rejectReason ? ` (${escapeHtml(l.rejectReason.slice(0, 50))})` : ''}`
-                      : l.status;
+            : l.status === 'READY_TO_SUBMIT'
+              ? 'Tasdiqlash kutilmoqda ✅'
+              : l.status === 'PENDING_MODERATION'
+                ? 'Moderatsiyada'
+                : l.status === 'PENDING_PAYMENT'
+                  ? 'To‘lov kutilmoqda'
+                  : l.status === 'SOLD'
+                    ? (isBuy ? 'Yakunlangan' : 'Sotilgan')
+                    : l.status === 'EXCHANGED'
+                      ? 'Obmen qilingan'
+                      : l.status === 'REJECTED'
+                        ? `Rad etilgan${l.rejectReason ? ` (${escapeHtml(l.rejectReason.slice(0, 50))})` : ''}`
+                        : l.status;
         return `• <b>#${escapeHtml(l.listingCode)}</b> [${typeTag}] — ${escapeHtml(l.title)}\n  💵 ${escapeHtml(price)} · <i>${statusLabel}</i>`;
       })
       .join('\n\n');
@@ -1419,6 +1689,16 @@ async function sendMyListingsMessage(params: {
     if (safePage > 0) pager.push({ text: '⬅️ Oldingi', callback_data: `my:${filter}:${safePage - 1}` });
     if (safePage < totalPages - 1) pager.push({ text: '➡️ Keyingi', callback_data: `my:${filter}:${safePage + 1}` });
     if (pager.length > 0) inlineRows.push(pager);
+  }
+
+  const readyItems = filter === 'PENDING' ? slice.filter((l) => l.status === 'READY_TO_SUBMIT') : [];
+  for (const r of readyItems) {
+    inlineRows.push([
+      {
+        text: `✅ Tasdiqlash (#${r.listingCode})`,
+        callback_data: `confirm_submit_listing:${r.listingCode}`,
+      },
+    ]);
   }
 
   const replyMarkup = { inline_keyboard: inlineRows };
@@ -1927,6 +2207,9 @@ async function payListingWithBalance(params: {
 
   try {
     const result = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT id FROM listings WHERE id = ${listingId} AND tenant_id = ${tenantId} AND user_id = ${user.id} FOR UPDATE`,
+      );
       const [listing] = await tx
         .select()
         .from(listings)
@@ -1939,11 +2222,41 @@ async function payListingWithBalance(params: {
         )
         .limit(1);
       if (!listing) throw new Error('LISTING_NOT_FOUND');
+      if (listing.status === 'READY_TO_SUBMIT') {
+        throw new Error('ALREADY_PAID_READY');
+      }
       if (listing.status !== 'DRAFT' && listing.status !== 'PENDING_PAYMENT') {
         throw new Error('ALREADY_SUBMITTED');
       }
 
+      const [existingPaidOrder] = await tx
+        .select({ id: paymentOrders.id })
+        .from(paymentOrders)
+        .where(
+          and(
+            eq(paymentOrders.tenantId, tenantId),
+            eq(paymentOrders.listingId, listing.id),
+            eq(paymentOrders.paymentType, 'LISTING_PAYMENT'),
+            eq(paymentOrders.status, 'PAID'),
+          ),
+        )
+        .limit(1);
+      if (existingPaidOrder) {
+        await tx
+          .update(listings)
+          .set({ status: 'READY_TO_SUBMIT', updatedAt: new Date() })
+          .where(eq(listings.id, listing.id));
+        throw new Error('ALREADY_PAID_READY');
+      }
+
       const feeUzs = await calcTenantFee(tenantId, listing.exchangeOnly ? 0 : listing.priceUzs);
+      await tx
+        .insert(balances)
+        .values({ tenantId, userId: user.id, amountUzs: 0 })
+        .onConflictDoNothing();
+      await tx.execute(
+        sql`SELECT id FROM balances WHERE tenant_id = ${tenantId} AND user_id = ${user.id} FOR UPDATE`,
+      );
       const [bal] = await tx
         .select()
         .from(balances)
@@ -1958,12 +2271,36 @@ async function payListingWithBalance(params: {
         .set({ amountUzs: nextBal, updatedAt: new Date() })
         .where(eq(balances.id, bal!.id));
 
+      const orderCode = generateCode('BAL');
+      const now = new Date();
+      const [paidOrder] = await tx
+        .insert(paymentOrders)
+        .values({
+          tenantId,
+          userId: user.id,
+          listingId: listing.id,
+          orderCode,
+          paymentType: 'LISTING_PAYMENT',
+          baseAmountUzs: feeUzs,
+          paymentAdjustmentUzs: 0,
+          uniqueAmountUzs: feeUzs,
+          currency: 'UZS',
+          uniqueReference: `BAL-${orderCode}-${listing.id}`,
+          status: 'PAID',
+          providerName: 'BALANCE',
+          providerStatus: 'paid',
+          expiresAt: now,
+          paidAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
       const [updated] = await tx
         .update(listings)
         .set({
           feeUzs,
-          status: 'PENDING_MODERATION',
-          updatedAt: new Date(),
+          status: 'READY_TO_SUBMIT',
+          updatedAt: now,
         })
         .where(eq(listings.id, listing.id))
         .returning();
@@ -1975,44 +2312,63 @@ async function payListingWithBalance(params: {
         amountUzs: -feeUzs,
         balanceAfterUzs: nextBal,
         referenceId: listing.listingCode,
-        reason: `Telegram chat orqali e’lon to‘lovi (${listing.listingCode})`,
+        reason: `Telegram balansidan e’lon to‘lovi (${listing.listingCode} · ${orderCode})`,
       });
 
       await tx.insert(listingStatusHistory).values({
         tenantId,
         listingId: listing.id,
         fromStatus: listing.status,
-        toStatus: 'PENDING_MODERATION',
-        note: 'Telegram chat ichida balansdan to‘landi, moderatsiyaga yuborildi.',
+        toStatus: 'READY_TO_SUBMIT',
+        note: `Balansdan to‘landi (${orderCode}). Foydalanuvchi tasdig‘i kutilmoqda.`,
       });
 
-      return { listing: updated!, feeUzs, nextBal };
+      return { listing: updated!, order: paidOrder!, feeUzs, nextBal };
     });
 
     await setUserFsm(tenantId, user.id, null, null);
-    broadcastToTenant(tenantId, 'listing:created', {
+    broadcastToTenant(tenantId, 'listing:updated', {
       listingId: result.listing.id,
-      status: 'PENDING_MODERATION',
+      status: 'READY_TO_SUBMIT',
     });
 
-    await telegramSendMessage(
-      token,
-      chatId,
-      `✅ <b>To‘lov muvaffaqiyatli amalga oshirildi!</b>\n\n` +
-        `E’lon: <b>#${escapeHtml(result.listing.listingCode)}</b>\n` +
-        `Yechilgan summa: <b>${result.feeUzs.toLocaleString('uz-UZ')} so‘m</b>\n` +
-        `Qolgan balans: <b>${result.nextBal.toLocaleString('uz-UZ')} so‘m</b>\n\n` +
-        `E’loningiz <b>moderatsiyaga</b> yuborildi. Tasdiqlangach sizga xabar beramiz.`,
-      await getMainReplyKeyboardForTenant(tenantId),
-    );
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.startsWith('INSUFFICIENT:')) {
-      const [, fee, bal] = msg.split(':');
+    const previewSent = await sendPaidListingConfirmPreview({
+      tenantId,
+      userId: user.id,
+      listingId: result.listing.id,
+      orderCode: result.order.orderCode,
+      paidAmountUzs: result.feeUzs,
+      remainingBalanceUzs: result.nextBal,
+      fromBalance: true,
+    });
+    if (!previewSent) {
       await telegramSendMessage(
         token,
         chatId,
-        `⚠️ Balansingizda mablag‘ yetarli emas.\nKerak: <b>${Number(fee).toLocaleString('uz-UZ')} so‘m</b>\nMavjud: <b>${Number(bal).toLocaleString('uz-UZ')} so‘m</b>\n\nKarta orqali to‘lashingiz yoki balansni to‘ldirishingiz mumkin.`,
+        `${PAID_LISTING_CONFIRM_PROMPT}\n\n` +
+          `🆔 <b>E’lon:</b> <code>#${escapeHtml(result.listing.listingCode)}</code>\n` +
+          `🧾 <b>Buyurtma:</b> <code>${escapeHtml(result.order.orderCode)}</code>\n` +
+          `💰 <b>Qolgan balans:</b> <b>${escapeHtml(formatUzs(result.nextBal))}</b>`,
+        buildReadyToSubmitReplyMarkup(result.listing.listingCode),
+      );
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'ALREADY_PAID_READY') {
+      await sendPaidListingConfirmPreview({ tenantId, userId: user.id, listingId });
+      return;
+    }
+    if (msg.startsWith('INSUFFICIENT:')) {
+      const [, fee, bal] = msg.split(':');
+      const missing = Math.max(0, Number(fee) - Number(bal));
+      await telegramSendMessage(
+        token,
+        chatId,
+        `⚠️ Balansingizda mablag‘ yetarli emas.\n` +
+          `Kerak: <b>${Number(fee).toLocaleString('uz-UZ')} so‘m</b>\n` +
+          `Mavjud: <b>${Number(bal).toLocaleString('uz-UZ')} so‘m</b>\n` +
+          `Yetishmayotgan summa: <b>${missing.toLocaleString('uz-UZ')} so‘m</b>\n\n` +
+          `Karta orqali to‘lashingiz yoki balansni to‘ldirishingiz mumkin.`,
         {
           inline_keyboard: [
             [{ text: '💳 To‘lov qilish', callback_data: `fsm:pay_hamyon:${listingId}` }],
@@ -2198,9 +2554,14 @@ async function handleCallbackQuery(params: {
     return;
   }
 
-  // Answer non-payment callbacks immediately; payment callbacks answer with status toast below
-  const isPaymentCallback = cbData.startsWith('pay:cancel:') || cbData.startsWith('pay:check:');
-  if (!isPaymentCallback) {
+  // Answer non-payment callbacks immediately; payment/confirm callbacks answer with status toast below
+  const isDeferredCallback =
+    cbData.startsWith('pay:cancel:') ||
+    cbData.startsWith('pay:check:') ||
+    cbData.startsWith('confirm_submit_listing:') ||
+    cbData.startsWith('pay_listing_balance:') ||
+    cbData.startsWith('cancel_ready_listing:');
+  if (!isDeferredCallback) {
     await telegramAnswerCallbackQuery(token, cbId);
   }
 
@@ -2282,6 +2643,260 @@ async function handleCallbackQuery(params: {
     return;
   }
 
+  if (cbData.startsWith('pay_listing_balance:')) {
+    const listingCode = cbData.slice('pay_listing_balance:'.length).trim();
+    if (!listingCode) {
+      await telegramAnswerCallbackQuery(token, cbId, 'E’lon kodi noto‘g‘ri.', true);
+      return;
+    }
+    const [listing] = await db
+      .select()
+      .from(listings)
+      .where(
+        and(
+          eq(listings.tenantId, tenantId),
+          eq(listings.userId, user.id),
+          eq(listings.listingCode, listingCode),
+        ),
+      )
+      .limit(1);
+    if (!listing) {
+      await telegramAnswerCallbackQuery(token, cbId, 'E’lon topilmadi.', true);
+      return;
+    }
+    await telegramAnswerCallbackQuery(token, cbId, 'Balansdan to‘lov amalga oshirilmoqda...');
+    await payListingWithBalance({ tenantId, user, listingId: listing.id, token, chatId });
+    return;
+  }
+
+  if (cbData.startsWith('confirm_submit_listing:')) {
+    const listingCode = cbData.slice('confirm_submit_listing:'.length).trim();
+    if (!listingCode) {
+      await telegramAnswerCallbackQuery(token, cbId, 'E’lon kodi noto‘g‘ri.', true);
+      return;
+    }
+    try {
+      const submitted = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`SELECT id FROM listings WHERE tenant_id = ${tenantId} AND user_id = ${user.id} AND listing_code = ${listingCode} FOR UPDATE`,
+        );
+        const [listing] = await tx
+          .select()
+          .from(listings)
+          .where(
+            and(
+              eq(listings.tenantId, tenantId),
+              eq(listings.userId, user.id),
+              eq(listings.listingCode, listingCode),
+            ),
+          )
+          .limit(1);
+        if (!listing) return { ok: false as const, code: 'NOT_FOUND' as const };
+        if (listing.status === 'PENDING_MODERATION' || listing.status === 'ACTIVE') {
+          return { ok: false as const, code: 'ALREADY_MODERATION' as const, listing };
+        }
+        if (listing.status !== 'READY_TO_SUBMIT') {
+          return { ok: false as const, code: 'INVALID_STATUS' as const, listing };
+        }
+
+        // Verify payment exists (PAID order or LISTING_FEE ledger entry or zero fee)
+        let isPaid = listing.feeUzs <= 0;
+        if (!isPaid) {
+          const [paidOrder] = await tx
+            .select({ id: paymentOrders.id })
+            .from(paymentOrders)
+            .where(
+              and(
+                eq(paymentOrders.tenantId, tenantId),
+                eq(paymentOrders.listingId, listing.id),
+                eq(paymentOrders.paymentType, 'LISTING_PAYMENT'),
+                eq(paymentOrders.status, 'PAID'),
+              ),
+            )
+            .limit(1);
+          if (paidOrder) isPaid = true;
+        }
+        if (!isPaid) {
+          const [feeLedger] = await tx
+            .select({ id: balanceLedger.id })
+            .from(balanceLedger)
+            .where(
+              and(
+                eq(balanceLedger.tenantId, tenantId),
+                eq(balanceLedger.userId, user.id),
+                eq(balanceLedger.entryType, 'LISTING_FEE'),
+                eq(balanceLedger.referenceId, listing.listingCode),
+              ),
+            )
+            .limit(1);
+          if (feeLedger) isPaid = true;
+        }
+        if (!isPaid) {
+          return { ok: false as const, code: 'UNPAID' as const, listing };
+        }
+
+        const [updated] = await tx
+          .update(listings)
+          .set({ status: 'PENDING_MODERATION', updatedAt: new Date() })
+          .where(eq(listings.id, listing.id))
+          .returning();
+
+        await tx.insert(listingStatusHistory).values({
+          tenantId,
+          listingId: listing.id,
+          fromStatus: 'READY_TO_SUBMIT',
+          toStatus: 'PENDING_MODERATION',
+          note: 'Foydalanuvchi Telegram bot orqali tasdiqlab moderatsiyaga yubordi.',
+        });
+
+        return { ok: true as const, listing: updated! };
+      });
+
+      if (!submitted.ok) {
+        if (submitted.code === 'NOT_FOUND') {
+          await telegramAnswerCallbackQuery(token, cbId, 'E’lon topilmadi.', true);
+        } else if (submitted.code === 'ALREADY_MODERATION') {
+          const isActive = submitted.listing.status === 'ACTIVE';
+          await telegramAnswerCallbackQuery(
+            token,
+            cbId,
+            isActive ? 'E’lon allaqachon kanalda faol.' : 'E’lon allaqachon moderatsiyaga yuborilgan.',
+          );
+          await editPaymentMessageSafe(
+            token,
+            chatId,
+            messageId,
+            isActive
+              ? `✅ <b>E’lon allaqachon faol</b>\n\n🆔 <b>E’lon:</b> <code>#${escapeHtml(submitted.listing.listingCode)}</code>`
+              : `✅ <b>E’lon moderatsiyaga yuborilgan</b>\n\n🆔 <b>E’lon:</b> <code>#${escapeHtml(submitted.listing.listingCode)}</code>`,
+            { inline_keyboard: [] },
+          );
+        } else if (submitted.code === 'UNPAID') {
+          await telegramAnswerCallbackQuery(token, cbId, 'Ushbu e’lon uchun to‘lov tasdiqlanmagan.', true);
+        } else {
+          await telegramAnswerCallbackQuery(token, cbId, 'Bu holatdagi e’lonni yuborib bo‘lmaydi.', true);
+        }
+        return;
+      }
+
+      await setUserFsm(tenantId, user.id, null, null);
+      broadcastToTenant(tenantId, 'listing:created', {
+        listingId: submitted.listing.id,
+        status: 'PENDING_MODERATION',
+      });
+      broadcastToTenant(tenantId, 'listing:updated', {
+        listingId: submitted.listing.id,
+        status: 'PENDING_MODERATION',
+      });
+      void notifyTenantAdminPendingModeration({
+        tenantId,
+        listing: submitted.listing,
+        user,
+      });
+
+      await telegramAnswerCallbackQuery(token, cbId, 'E’lon moderatsiyaga yuborildi!');
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `✅ <b>E’loningiz moderatsiyaga yuborildi!</b>\n\n` +
+          `🆔 <b>E’lon:</b> <code>#${escapeHtml(submitted.listing.listingCode)}</code>\n\n` +
+          `Administrator tekshirib tasdiqlagach kanalga joylashtiriladi.`,
+        { inline_keyboard: [] },
+      );
+      await telegramSendMessage(
+        token,
+        chatId,
+        'Asosiy menyu:',
+        await getMainReplyKeyboardForTenant(tenantId),
+      );
+    } catch (err) {
+      console.error('[telegram-bot] confirm_submit_listing error:', err instanceof Error ? err.message : err);
+      await telegramAnswerCallbackQuery(token, cbId, 'Tasdiqlashda xatolik yuz berdi.', true);
+    }
+    return;
+  }
+
+  if (cbData.startsWith('edit_ready_listing:')) {
+    const listingCode = cbData.slice('edit_ready_listing:'.length).trim();
+    const [listing] = await db
+      .select()
+      .from(listings)
+      .where(
+        and(
+          eq(listings.tenantId, tenantId),
+          eq(listings.userId, user.id),
+          eq(listings.listingCode, listingCode),
+          eq(listings.status, 'READY_TO_SUBMIT'),
+        ),
+      )
+      .limit(1);
+    if (!listing) {
+      await telegramAnswerCallbackQuery(token, cbId, 'Tahrirlash uchun e’lon topilmadi.', true);
+      await telegramSendMessage(token, chatId, 'Tahrirlash uchun e’lon topilmadi.');
+      return;
+    }
+    await telegramAnswerCallbackQuery(token, cbId, 'Tahrirlash boshlandi...');
+    const isBuy = listing.type === 'BUY';
+    const nextData: BotFsmData = {
+      draftListingId: listing.id,
+      type: isBuy ? 'BUY' : 'SELL',
+      googleLinked: listing.googleLinked,
+      gameCenterLinked: listing.gameCenterLinked,
+      exchangeAllowed: listing.exchangeAllowed,
+      exchangeOnly: listing.exchangeOnly,
+      teamStrength: listing.teamStrength ?? null,
+      priceUzs: listing.priceUzs,
+      feeUzs: listing.feeUzs,
+      description: listing.description || '',
+    };
+    const startStep: BotFsmState = isBuy ? 'BUY_BUDGET' : 'LISTING_DESCRIPTION';
+    await setUserFsm(tenantId, user.id, startStep, nextData);
+    await promptForStep(token, chatId, tenantId, user, startStep, nextData, bot, settings);
+    return;
+  }
+
+  if (cbData.startsWith('cancel_ready_listing:')) {
+    const listingCode = cbData.slice('cancel_ready_listing:'.length).trim();
+    const [listing] = await db
+      .select()
+      .from(listings)
+      .where(
+        and(
+          eq(listings.tenantId, tenantId),
+          eq(listings.userId, user.id),
+          eq(listings.listingCode, listingCode),
+        ),
+      )
+      .limit(1);
+    if (!listing || listing.status !== 'READY_TO_SUBMIT') {
+      await telegramAnswerCallbackQuery(token, cbId, 'Bu e’lonni bekor qilib bo‘lmaydi.', true);
+      return;
+    }
+    await db
+      .update(listings)
+      .set({ status: 'DELETED', updatedAt: new Date() })
+      .where(and(eq(listings.id, listing.id), eq(listings.tenantId, tenantId)));
+    await db.insert(listingStatusHistory).values({
+      tenantId,
+      listingId: listing.id,
+      fromStatus: 'READY_TO_SUBMIT',
+      toStatus: 'DELETED',
+      note: 'Foydalanuvchi tasdiqlash bosqichida e’lonni bekor qildi.',
+    });
+    await setUserFsm(tenantId, user.id, null, null);
+    broadcastToTenant(tenantId, 'listing:updated', { listingId: listing.id, status: 'DELETED' });
+    await telegramAnswerCallbackQuery(token, cbId, 'E’lon bekor qilindi.');
+    await editPaymentMessageSafe(
+      token,
+      chatId,
+      messageId,
+      `❌ <b>E’lon bekor qilindi</b>\n\n🆔 <b>E’lon:</b> <code>#${escapeHtml(listing.listingCode)}</code>`,
+      { inline_keyboard: [] },
+    );
+    return;
+  }
+
   if (cbData === 'bal:topup') {
     await setUserFsm(tenantId, user.id, 'TOPUP_AMOUNT', {});
     await promptForStep(token, chatId, tenantId, user, 'TOPUP_AMOUNT', {}, bot, settings);
@@ -2320,11 +2935,14 @@ async function handleCallbackQuery(params: {
     );
     if (out.verified || out.order.status === 'PAID') {
       await telegramAnswerCallbackQuery(token, cbId, 'To‘lov tasdiqlandi!');
+      const isListingPay = out.order.paymentType === 'LISTING_PAYMENT' && out.order.listingId;
       await editPaymentMessageSafe(
         token,
         chatId,
         messageId,
-        `✅ <b>To‘lov tasdiqlandi!</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>\n💵 <b>Summa:</b> ${escapeHtml(formatUzs(out.order.uniqueAmountUzs))}`,
+        isListingPay
+          ? `✅ <b>To‘lov tasdiqlandi!</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>\n💵 <b>Summa:</b> ${escapeHtml(formatUzs(out.order.uniqueAmountUzs))}\n\n<i>E’loningizni moderatsiyaga yuborish uchun pastdagi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.</i>`
+          : `✅ <b>To‘lov tasdiqlandi!</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>\n💵 <b>Summa:</b> ${escapeHtml(formatUzs(out.order.uniqueAmountUzs))}`,
         { inline_keyboard: [] },
       );
       return;

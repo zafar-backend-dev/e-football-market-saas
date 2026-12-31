@@ -128,6 +128,12 @@
    - **Holatlar va klaviatura boshqaruvi**: Mos geometriyali `DashboardSkeleton`, retry tugmali error state, empty state va `ArrowLeft`/`ArrowRight` bilan boshqariladigan `7 kun | 14 kun | 30 kun` segmented control.
 3. **Layout, Sidebar & Mobile Drawer (`src/pages/ClientAdminLayout.tsx`, `src/lib/format.ts`)**: Sticky desktop sidebar (`lg:sticky lg:h-screen`), chap indikator chiziqli Emerald aktiv menyu, foydalanuvchi monogram avatarli footer, translucent sticky header (breadcrumb + mavzu almashtirgich + `Moderatsiya navbati`), `<1024px` slide-in drawer (`aria-expanded`, `aria-controls`, `role="dialog"`, `Escape` yopish, body scroll lock, ≥44px touch targetlar). Backend API, DB sxema va biznes mantiqqa tegilmadi. `PAYMENT_STATUS_LABEL` ga `PREPARE`/`PENDING`/`PROCESSING`/`CANCEL_REQUESTED` qo‘shildi.
 
+## v2.23.0 — To‘lovdan keyin va balansdan to‘lashda `READY_TO_SUBMIT` preview + `✅ Tasdiqlash` bosqichi (2026-12-31)
+1. **Hamyon API callback (`src/lib/hamyon-engine.ts`)**: `LISTING_PAYMENT` tasdiqlanganda e’lon endi avtomatik `PENDING_MODERATION` ga o‘tmaydi — `READY_TO_SUBMIT` holatiga o‘tadi va foydalanuvchiga Telegram orqali `sendPaidListingConfirmPreview` bilan to‘liq preview + `✅ Tasdiqlash (Moderatsiyaga yuborish)`, `✏️ Tahrirlash`, `❌ Bekor qilish` tugmalari yuboriladi.
+2. **Telegram Bot (`src/lib/telegram-bot-engine.ts`)**: `user.balance >= listingFee` bo‘lganda `💳 Balansdan to‘lash (<summa>)` asosiy tugmasi, aks holda yetishmayotgan summa va `💳 To‘lov qilish` chiqadi. `pay_listing_balance:<code>`, `confirm_submit_listing:<code>`, `edit_ready_listing:<code>` va `cancel_ready_listing:<code>` handlerlari qo‘shildi; `notifyTenantAdminPendingModeration` faqat foydalanuvchi tasdiqlagandan keyin adminga xabar yuboradi.
+3. **WebApp Backend & UI (`src/routes/webapp.ts`, `src/routes/media.ts`, `src/pages/WebAppMarketplace.tsx`, `src/components/PaymentExperience.tsx`)**: Yangi `POST /api/v1/webapp/:slug/listings/:listingId/pay-balance` va `POST /api/v1/webapp/:slug/listings/:listingId/submit` endpointlari (`SELECT ... FOR UPDATE`, ownership va to‘lov tekshiruvi bilan). WebApp yaratish formasida, `PaymentExperience` `PAID` ekranida va `Mening e’lonlarim` bo‘limida `Balansdan to‘lash` / `Tasdiqlash (Moderatsiyaga yuborish)` hamda tasdiqlash preview modali qo‘shildi.
+4. **DB & Admin (`src/db/schema.ts`, `drizzle/0004_ready_to_submit.sql`, `src/lib/format.ts`, `src/pages/SuperAdminLayout.tsx`)**: `READY_TO_SUBMIT` kommentari, label/ranglari, idempotent indeks migratsiyasi va Super Admin status filtri qo‘shildi.
+
 
 
 

@@ -253,6 +253,8 @@ interface PaymentExperienceProps {
   } | null>;
   onRetryPayment: (() => Promise<void>) | null;
   onReload: (() => void) | null;
+  onConfirmSubmitListing?: ((listingId: number) => Promise<void>) | null;
+  confirmSubmitting?: boolean;
   onDoneNavigate: () => void;
   onNotify: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -271,6 +273,8 @@ export function PaymentExperience({
   onCancelOrder,
   onRetryPayment,
   onReload,
+  onConfirmSubmitListing,
+  confirmSubmitting = false,
   onDoneNavigate,
   onNotify,
 }: PaymentExperienceProps) {
@@ -665,16 +669,20 @@ export function PaymentExperience({
 
   // 3. PAID SUCCESS SCREEN (strictly backend-verified!)
   if (isPaid) {
+    const isReadyToSubmit =
+      order.paymentType === 'LISTING_PAYMENT' && listing?.status === 'READY_TO_SUBMIT';
     const listingInModeration =
       listing && (listing.status === 'PENDING_MODERATION' || listing.status === 'ACTIVE');
     const successDesc =
       order.paymentType === 'BALANCE_TOPUP'
         ? `Balansingizga ${formatPlainSpacedUzs(baseAmount)} qo‘shildi.`
-        : listingInModeration
-          ? listing.status === 'ACTIVE'
-            ? 'E’loningiz bozorda faol holatda joylashtirildi.'
-            : 'E’loningiz tekshiruvga yuborildi.'
-          : 'To‘lovingiz muvaffaqiyatli qabul qilindi.';
+        : isReadyToSubmit
+          ? 'To‘lov tasdiqlandi! E’loningizni moderatsiyaga yuborish uchun ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.'
+          : listingInModeration
+            ? listing.status === 'ACTIVE'
+              ? 'E’loningiz bozorda faol holatda joylashtirildi.'
+              : 'E’loningiz tekshiruvga yuborildi.'
+            : 'To‘lovingiz muvaffaqiyatli qabul qilindi.';
 
     return (
       <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
@@ -693,6 +701,25 @@ export function PaymentExperience({
             </p>
           </div>
         </div>
+
+        {isReadyToSubmit && listing && (
+          <div className="rounded-2xl p-4 bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60 space-y-2 text-sm">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-sky-700 dark:text-sky-300">
+                E’lon ma’lumotlari
+              </span>
+              <span className="font-mono text-sky-700 dark:text-sky-300">
+                #{listing.listingCode}
+              </span>
+            </div>
+            <p className="font-semibold text-slate-900 dark:text-white line-clamp-2">
+              {listing.title}
+            </p>
+            <p className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+              {listing.exchangeOnly ? 'Faqat obmen' : formatPlainSpacedUzs(listing.priceUzs)}
+            </p>
+          </div>
+        )}
 
         <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200 dark:border-slate-700/60 space-y-3 text-sm">
           <div className="flex items-center justify-between gap-2">
@@ -718,10 +745,29 @@ export function PaymentExperience({
         </div>
 
         <div className="space-y-2.5">
+          {isReadyToSubmit && listing && onConfirmSubmitListing && (
+            <button
+              type="button"
+              disabled={confirmSubmitting}
+              onClick={() => void onConfirmSubmitListing(listing.id)}
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-semibold text-white active:scale-[0.99] transition shadow-sm disabled:opacity-60"
+            >
+              {confirmSubmitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )}
+              Tasdiqlash (Moderatsiyaga yuborish)
+            </button>
+          )}
           <button
             type="button"
             onClick={closePaymentWindow}
-            className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-semibold text-white active:scale-[0.99] transition shadow-sm"
+            className={`w-full min-h-[48px] rounded-xl px-5 py-3 text-sm font-semibold active:scale-[0.99] transition shadow-sm ${
+              isReadyToSubmit && onConfirmSubmitListing
+                ? 'border border-slate-200 dark:border-slate-700 bg-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+            }`}
           >
             Oynani yopish
           </button>

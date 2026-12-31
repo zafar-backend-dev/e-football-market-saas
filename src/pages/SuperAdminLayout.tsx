@@ -1587,6 +1587,7 @@ function SuperListingsView({
                 <option value="PENDING_MODERATION">Moderatsiyada</option>
                 <option value="ACTIVE">Faol</option>
                 <option value="PENDING_PAYMENT">To‘lov kutilmoqda</option>
+                <option value="READY_TO_SUBMIT">Tasdiqlash kutilmoqda</option>
                 <option value="SOLD">Sotilgan / Yakunlangan</option>
                 <option value="REJECTED">Rad etilgan</option>
               </select>

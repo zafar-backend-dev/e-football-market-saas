@@ -129,7 +129,7 @@ function canMutateListing(caller: ResolvedCaller, listing: typeof listings.$infe
     return (
       caller.tenantId === listing.tenantId &&
       caller.userId === listing.userId &&
-      ['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'REJECTED'].includes(listing.status)
+      ['DRAFT', 'PENDING_PAYMENT', 'READY_TO_SUBMIT', 'PENDING_MODERATION', 'REJECTED'].includes(listing.status)
     );
   }
   return false;

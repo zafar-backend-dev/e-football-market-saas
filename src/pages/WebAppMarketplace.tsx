@@ -81,6 +81,7 @@ interface MarketplaceListing {
   ownerUsername?: string | null;
   images: string[];
   imageItems?: ListingImageItem[];
+  feeUzs?: number;
   status: string;
   createdAt: string;
 }
@@ -152,8 +153,8 @@ declare global {
 type WebTab = 'home' | 'add' | 'mine' | 'balance' | 'admins' | 'prices' | 'payment';
 type MineFilter = 'ALL' | 'PENDING' | 'ACTIVE' | 'WAITING_PAY' | 'CLOSED';
 
-const EDITABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'REJECTED']);
-const CANCELLABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'ACTIVE', 'REJECTED']);
+const EDITABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'READY_TO_SUBMIT', 'PENDING_MODERATION', 'REJECTED']);
+const CANCELLABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'READY_TO_SUBMIT', 'PENDING_MODERATION', 'ACTIVE', 'REJECTED']);
 const OPEN_PAYMENT_STATUSES = new Set([
   'PENDING',
   'WAITING',
@@ -404,6 +405,19 @@ export default function WebAppMarketplace() {
     }
   }, [standalonePaymentMode, tab, highlightListingId, listings]);
   const [editingListing, setEditingListing] = useState<MarketplaceListing | null>(null);
+  const [confirmListing, setConfirmListing] = useState<MarketplaceListing | null>(null);
+  useEffect(() => {
+    if (!confirmListing || !meData?.listings?.length) return;
+    const fresh = meData.listings.find((l) => l.id === confirmListing.id);
+    if (!fresh) return;
+    const hasNewImages =
+      (confirmListing.images?.length ?? 0) === 0 && (fresh.images?.length ?? 0) > 0;
+    const statusChanged = fresh.status !== confirmListing.status;
+    if (hasNewImages || statusChanged) {
+      setConfirmListing(fresh);
+    }
+  }, [confirmListing, meData]);
+  const [confirmSubmitting, setConfirmSubmitting] = useState(false);
   const [editDraft, setEditDraft] = useState({
     title: '',
     price: '',
@@ -528,8 +542,14 @@ export default function WebAppMarketplace() {
       mb.hide();
       return;
     }
+    const isBalanceEnough =
+      calculatedFee !== null && (meData?.balanceUzs ?? 0) >= calculatedFee;
     const label =
-      calculatedFee !== null ? `To‘lov qilish (${formatUzs(calculatedFee)})` : 'To‘lov qilish';
+      calculatedFee !== null
+        ? isBalanceEnough
+          ? `Balansdan to‘lash (${formatUzs(calculatedFee)})`
+          : `To‘lov qilish (${formatUzs(calculatedFee)})`
+        : 'To‘lov qilish';
     mb.setText(label);
     mb.show();
     if (submitting) {
@@ -553,6 +573,7 @@ export default function WebAppMarketplace() {
     tab,
     authStatus,
     meData?.authenticated,
+    meData?.balanceUzs,
     calculatedFee,
     submitting,
     selectedListing,
@@ -767,7 +788,11 @@ export default function WebAppMarketplace() {
   const filteredMyListings = useMemo(() => {
     const rows = meData?.listings || [];
     if (mineFilter === 'ALL') return rows;
-    if (mineFilter === 'PENDING') return rows.filter((l) => l.status === 'PENDING_MODERATION' || l.status === 'DRAFT');
+    if (mineFilter === 'PENDING') {
+      return rows.filter(
+        (l) => l.status === 'READY_TO_SUBMIT' || l.status === 'PENDING_MODERATION' || l.status === 'DRAFT',
+      );
+    }
     if (mineFilter === 'ACTIVE') return rows.filter((l) => l.status === 'ACTIVE');
     if (mineFilter === 'WAITING_PAY') return rows.filter((l) => l.status === 'PENDING_PAYMENT');
     return rows.filter((l) => ['SOLD', 'EXCHANGED', 'REJECTED', 'DELETED'].includes(l.status));
@@ -898,6 +923,11 @@ export default function WebAppMarketplace() {
         : `Akkaunt sotib olish`
       : trimmedTitle;
 
+    const chosenPaymentMethod: 'BALANCE' | 'HAMYON' =
+      calculatedFee !== null && (meData?.balanceUzs ?? 0) >= calculatedFee
+        ? 'BALANCE'
+        : 'HAMYON';
+
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -917,7 +947,7 @@ export default function WebAppMarketplace() {
             gameCenterLinked: form.gameCenterLinked,
             teamStrength: rawStrength ? Number(rawStrength) : null,
             description: trimmedDesc,
-            paymentMethod: form.paymentMethod,
+            paymentMethod: chosenPaymentMethod,
           }),
         });
       } else {
@@ -933,7 +963,7 @@ export default function WebAppMarketplace() {
           formData.append('teamStrength', rawStrength);
         }
         formData.append('description', form.description);
-        formData.append('paymentMethod', form.paymentMethod);
+        formData.append('paymentMethod', chosenPaymentMethod);
         for (const file of selectedFiles) {
           formData.append('images', file);
         }
@@ -948,7 +978,8 @@ export default function WebAppMarketplace() {
       const d = (await res.json().catch(() => ({}))) as {
         error?: string;
         duplicate?: boolean;
-        listing?: { id?: number } | null;
+        readyToSubmit?: boolean;
+        listing?: MarketplaceListing | null;
         paymentOrder?: WebAppOrder | null;
       };
       if (!res.ok) {
@@ -966,7 +997,14 @@ export default function WebAppMarketplace() {
       setSelectedFiles([]);
       setForm((prev) => ({ ...prev, title: '', price: '', description: '' }));
       setAddMode('edit');
-      if (d.paymentOrder) {
+      if (d.readyToSubmit && d.listing) {
+        setConfirmListing({
+          ...d.listing,
+          images: Array.isArray(d.listing.images) ? d.listing.images : [],
+        });
+        setTab('mine');
+        push('To‘lov balansdan yechildi. Endi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.', 'success');
+      } else if (d.paymentOrder) {
         openPaymentView(d.paymentOrder, null, null);
         push(
           d.duplicate
@@ -995,6 +1033,7 @@ export default function WebAppMarketplace() {
   }, [
     activeSlug,
     buildAuthHeaders,
+    calculatedFee,
     form,
     loadStore,
     meData,
@@ -1103,6 +1142,72 @@ export default function WebAppMarketplace() {
       void loadStore();
       void loadListings();
     } finally {
+      setListingActionBusyId(null);
+    }
+  };
+
+  const handlePayListingFromBalance = async (item: MarketplaceListing) => {
+    if (!activeSlug) return;
+    setListingActionBusyId(item.id);
+    try {
+      const res = await fetch(`/api/v1/webapp/${activeSlug}/listings/${item.id}/pay-balance`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        listing?: MarketplaceListing;
+      };
+      if (!res.ok) {
+        push(d.error || 'Balansdan to‘lab bo‘lmadi.', 'error');
+        return;
+      }
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+      if (d.listing) {
+        setConfirmListing({
+          ...item,
+          ...d.listing,
+          images: Array.isArray(item.images) ? item.images : [],
+        });
+      }
+      push('To‘lov balansdan yechildi! Moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosing.', 'success');
+      void loadStore();
+    } finally {
+      setListingActionBusyId(null);
+    }
+  };
+
+  const handleConfirmSubmitListing = async (listingId: number) => {
+    if (!activeSlug) return;
+    setConfirmSubmitting(true);
+    setListingActionBusyId(listingId);
+    try {
+      const res = await fetch(`/api/v1/webapp/${activeSlug}/listings/${listingId}/submit`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        listing?: { status?: string };
+      };
+      if (!res.ok) {
+        push(d.error || 'E’lonni moderatsiyaga yuborib bo‘lmadi.', 'error');
+        return;
+      }
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+      setConfirmListing(null);
+      setPaymentListing((prev) =>
+        prev && prev.id === listingId ? { ...prev, status: 'PENDING_MODERATION' } : prev,
+      );
+      push('E’loningiz moderatsiyaga yuborildi!', 'success');
+      void loadStore();
+      void loadListings();
+    } finally {
+      setConfirmSubmitting(false);
       setListingActionBusyId(null);
     }
   };
@@ -2090,13 +2195,27 @@ export default function WebAppMarketplace() {
                           : formatUzs(calculatedFee)}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">Joriy balansingiz</span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      {formatUzs(meData?.balanceUzs ?? 0)}
+                    </span>
+                  </div>
                   {feeError ? (
                     <p className="border-t border-amber-500/30 pt-2 text-[11px] text-amber-700 dark:text-amber-300">
                       Narxni serverdan olib bo‘lmadi. Internetni tekshiring yoki yuborishdan oldin qayta urinib ko‘ring.
                     </p>
+                  ) : calculatedFee !== null && (meData?.balanceUzs ?? 0) >= calculatedFee ? (
+                    <p className="border-t border-emerald-500/20 pt-2 text-[11px] text-emerald-700 dark:text-emerald-300">
+                      Balansingiz yetarli! To‘lov balansdan yechiladi va moderatsiyaga yuborishdan oldin «Tasdiqlash» oynasi chiqadi.
+                    </p>
+                  ) : calculatedFee !== null ? (
+                    <p className="border-t border-amber-500/20 pt-2 text-[11px] text-amber-700 dark:text-amber-300">
+                      Yetishmayotgan summa: <strong className="font-mono">{formatUzs(Math.max(0, calculatedFee - (meData?.balanceUzs ?? 0)))}</strong>. E’lon yuborilgach karta orqali to‘lov sahifasi ochiladi.
+                    </p>
                   ) : (
                     <p className="border-t border-slate-200/70 dark:border-slate-800 pt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                      E’lon yuborilgach, karta orqali to‘lash sahifasi ochiladi.
+                      To‘lov tasdiqlangach ma’lumotlarni tekshirib, moderatsiyaga yuborasiz.
                     </p>
                   )}
                 </section>
@@ -2114,7 +2233,9 @@ export default function WebAppMarketplace() {
                       <CreditCard className="h-4 w-4" />
                     )}
                     {calculatedFee !== null
-                      ? `To‘lov qilish (${formatUzs(calculatedFee)})`
+                      ? (meData?.balanceUzs ?? 0) >= calculatedFee
+                        ? `Balansdan to‘lash (${formatUzs(calculatedFee)})`
+                        : `To‘lov qilish (${formatUzs(calculatedFee)})`
                       : 'To‘lov qilish'}
                   </button>
                 )}
@@ -2229,8 +2350,18 @@ export default function WebAppMarketplace() {
                               ? 'Faqat obmen'
                               : formatUzs(l.priceUzs)}
                         </p>
-                        {(canEdit || canCancel || l.status === 'ACTIVE' || l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
+                        {(canEdit || canCancel || l.status === 'ACTIVE' || l.status === 'READY_TO_SUBMIT' || l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
                           <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                            {l.status === 'READY_TO_SUBMIT' && (
+                              <button
+                                type="button"
+                                disabled={listingActionBusyId === l.id || confirmSubmitting}
+                                onClick={() => setConfirmListing(l)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                              >
+                                <CheckCircle2 className="h-3 w-3" /> Tasdiqlash (Moderatsiyaga yuborish)
+                              </button>
+                            )}
                             {l.status === 'ACTIVE' && (
                               <button
                                 type="button"
@@ -2243,17 +2374,30 @@ export default function WebAppMarketplace() {
                               </button>
                             )}
                             {(l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
-                              <button
-                                type="button"
-                                disabled={paymentLoading}
-                                onClick={() => {
-                                  setTab('payment');
-                                  void ensureListingPaymentOrder(l.id);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                              >
-                                <CreditCard className="h-3 w-3" /> To‘lov qilish
-                              </button>
+                              <>
+                                {typeof l.feeUzs === 'number' && (meData?.balanceUzs ?? 0) >= l.feeUzs ? (
+                                  <button
+                                    type="button"
+                                    disabled={listingActionBusyId === l.id}
+                                    onClick={() => void handlePayListingFromBalance(l)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                                  >
+                                    <Wallet className="h-3 w-3" /> Balansdan to‘lash ({formatUzs(l.feeUzs)})
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={paymentLoading}
+                                    onClick={() => {
+                                      setTab('payment');
+                                      void ensureListingPaymentOrder(l.id);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                                  >
+                                    <CreditCard className="h-3 w-3" /> To‘lov qilish
+                                  </button>
+                                )}
+                              </>
                             )}
                             {canEdit && (
                               <button
@@ -2547,6 +2691,8 @@ export default function WebAppMarketplace() {
                   }
                 : null
             }
+            onConfirmSubmitListing={handleConfirmSubmitListing}
+            confirmSubmitting={confirmSubmitting}
             onDoneNavigate={() => {
               if (standalonePaymentMode) return;
               setTab(activeOrder?.paymentType === 'BALANCE_TOPUP' ? 'balance' : 'mine');
@@ -2778,6 +2924,111 @@ export default function WebAppMarketplace() {
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Confirm Submit Listing Preview Modal (READY_TO_SUBMIT) */}
+      <Modal
+        open={Boolean(confirmListing)}
+        title={`Tasdiqlash · #${confirmListing?.listingCode || ''}`}
+        onClose={() => setConfirmListing(null)}
+      >
+        {confirmListing && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
+              ✅ To‘lov tasdiqlandi! E’loningizni moderatsiyaga yuborish uchun quyidagi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.
+            </div>
+            {confirmListing.type !== 'BUY' && confirmListing.images?.length > 0 && (
+              <div className="grid grid-cols-3 gap-2">
+                {confirmListing.images.slice(0, 6).map((imgUrl, idx) => (
+                  <div key={`${confirmListing.id}-preview-${idx}`} className="aspect-square overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800">
+                    <ImageWithFallback src={imgUrl} alt={confirmListing.title} className="h-full w-full object-cover" />
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Tur</span>
+                <span className="font-semibold">
+                  {confirmListing.type === 'BUY' ? 'Akkaunt sotib olish' : 'Akkaunt sotish'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">
+                  {confirmListing.type === 'BUY' ? 'Budjet' : 'Narx'}
+                </span>
+                <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {confirmListing.exchangeOnly ? 'Faqat obmen' : formatUzs(confirmListing.priceUzs)}
+                </span>
+              </div>
+              {confirmListing.teamStrength && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Tarkib kuchi (OVR)</span>
+                  <span className="font-mono font-semibold tabular-nums">{confirmListing.teamStrength}</span>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2 pt-1">
+                {confirmListing.googleLinked && (
+                  <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
+                    Google
+                  </span>
+                )}
+                {confirmListing.gameCenterLinked && (
+                  <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
+                    Game Center
+                  </span>
+                )}
+                {confirmListing.exchangeAllowed && (
+                  <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
+                    Obmen mumkin
+                  </span>
+                )}
+              </div>
+              {confirmListing.description && (
+                <p className="pt-2 border-t border-slate-200/70 dark:border-slate-800 whitespace-pre-wrap text-slate-700 dark:text-slate-300">
+                  {confirmListing.description}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={confirmSubmitting}
+                onClick={() => void handleConfirmSubmitListing(confirmListing.id)}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {confirmSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                Tasdiqlash (Moderatsiyaga yuborish)
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={confirmSubmitting}
+                  onClick={() => {
+                    const target = confirmListing;
+                    setConfirmListing(null);
+                    openEditListing(target);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Tahrirlash
+                </button>
+                <button
+                  type="button"
+                  disabled={confirmSubmitting}
+                  onClick={() => {
+                    const target = confirmListing;
+                    setConfirmListing(null);
+                    void handleCancelListing(target);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Bekor qilish
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </Modal>
 

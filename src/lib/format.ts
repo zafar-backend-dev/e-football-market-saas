@@ -27,6 +27,7 @@ export function formatDateTime(value: string | Date | null | undefined): string 
 export const LISTING_STATUS_LABEL: Record<string, string> = {
   DRAFT: 'Qoralama',
   PENDING_PAYMENT: 'To‘lov kutilmoqda',
+  READY_TO_SUBMIT: 'Tasdiqlash kutilmoqda',
   PAYMENT_CONFIRMED: 'To‘lov tasdiqlangan',
   PENDING_MODERATION: 'Moderatsiyada',
   ACTIVE: 'Faol',
@@ -69,6 +70,9 @@ export function statusTextColor(status: string): string {
     case 'SOLD':
     case 'EXCHANGED':
       return 'text-emerald-700 dark:text-emerald-400';
+    case 'READY_TO_SUBMIT':
+    case 'PAYMENT_CONFIRMED':
+      return 'text-sky-700 dark:text-sky-400';
     case 'PENDING_MODERATION':
     case 'CREATED':
     case 'PREPARE':

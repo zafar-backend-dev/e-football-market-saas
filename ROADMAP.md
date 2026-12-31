@@ -5,6 +5,7 @@
   - `drizzle/0001_media_bytea_and_bot_fsm.sql`
   - `drizzle/0002_per_tenant_hamyon_api.sql`
   - `drizzle/0003_buy_sell_indexes.sql`
+  - `drizzle/0004_ready_to_submit.sql`
 - Haqiqiy Telegram bot tokeni va HTTPS domen bilan end-to-end test:
   - `SELL` oqimi (`🔺 Akkaunt sotish`, 1/7–7/7): bitta rasm va 2–8 rasmli albom, kanalga `sendPhoto`/`sendMediaGroup` bilan `#SOTILADI` Premium HTML nashr.
   - `BUY` oqimi (`🔻 Akkaunt sotib olish`, 1/4–4/4): rasm so‘ralmasligi, rasm yuborilganda rad etilishi, budjet parse (`.`, `,`, bo‘sh joy), talab va ixtiyoriy qo‘shimcha parametrlar, kanalga matnli `🛒 AKKAUNT SOTIB OLISH` nashr.
@@ -18,6 +19,7 @@
   - Kanal inline tugmalari va `/start` deep-linklar (`v2.18.0` / `v2.21.0`): 0/1 rasmli postda 3-qatorli inline tugmalar (`💬 Sotuvchiga yozish` | `🛡 Garant orqali`, `🛍 Boshqa e'lonlar`, `➕ E’lon berish`) bevosita, 2–8 rasmli albomda `reply_to_message_id` follow-up xabari bilan chiqishi; `start=new_listing`, `start=listing_<code>` (`WebApp’da ko‘rish` → e’lon modali) va `start=garant_<code>` jonli botda tekshirilishi.
   - `SOLD` kanal sinxronizatsiyasi (`v2.19.0` / `v2.20.0`): Client Admin va WebApp (`Sotildi` / `Yakunlandi`) orqali e’lon `SOLD` qilinganda kanal postida `✅ #SOTILDI` chiqishi, `💬 Sotuvchiga yozish` va `🛡 Garant orqali` yo‘qolib **`🛍 Boshqa e'lonlar`** (`https://t.me/<bot>/<shortName>`) va **`➕ E’lon berish`** tugmalari qolishi.
   - Client Admin Dashboard visual QA (`v2.22.0`): `SQL_HOST` ulangan jonli muhitda `/admin/dashboard` sahifasini Light/Dark rejimda va 320px–1920px o‘lchamlarda (tooltip kontrasti, BarChart cursor, DonutChart markaziy `Jami`, `So‘nggi to‘lovlar` status pillari, mobil drawer) vizual tekshirish.
+  - `READY_TO_SUBMIT` tasdiqlash oqimi E2E (`v2.23.0`): Hamyon callback va balansdan to‘lashdan so‘ng e’lon avtomatik `PENDING_MODERATION` ga o‘tmasligi, bot va WebApp’da preview + `✅ Tasdiqlash` / `✏️ Tahrirlash` / `❌ Bekor qilish` ishlashi va faqat tasdiqlangach Client Adminga bildirishnoma kelishini jonli DB bilan tekshirish.
 - Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasini bosish.
 
 ## 2. Kelajakdagi kengaytirishlar

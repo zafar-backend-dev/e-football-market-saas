@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
@@ -43,13 +43,14 @@ import {
   MAX_LISTING_IMAGES,
   validateImageBuffer,
 } from '../lib/image-storage.ts';
-import { markChannelListingAsSold } from '../lib/telegram-bot-engine.ts';
 import { readMultipartRequest } from '../lib/multipart.ts';
 import {
   DEFAULT_MENU_BUTTON_TEXT,
   isValidBotTokenFormat,
 } from '../lib/telegram.ts';
 import {
+  markChannelListingAsSold,
+  notifyTenantAdminPendingModeration,
   processTelegramWebhookUpdate,
   type TelegramUpdatePayload,
 } from '../lib/telegram-bot-engine.ts';
@@ -859,6 +860,13 @@ router.post('/webapp/:slug/listings', async (req, res) => {
       };
 
       if (d.paymentMethod === 'BALANCE') {
+        await tx
+          .insert(balances)
+          .values({ tenantId: tenant.id, userId: user.id, amountUzs: 0 })
+          .onConflictDoNothing();
+        await tx.execute(
+          sql`SELECT id FROM balances WHERE tenant_id = ${tenant.id} AND user_id = ${user.id} FOR UPDATE`,
+        );
         const [bal] = await tx
           .select()
           .from(balances)
@@ -867,10 +875,11 @@ router.post('/webapp/:slug/listings', async (req, res) => {
         const current = bal?.amountUzs ?? 0;
         if (current < serverFeeUzs) throw new Error('INSUFFICIENT_BALANCE');
 
+        const now = new Date();
         const nextBal = current - serverFeeUzs;
         await tx
           .update(balances)
-          .set({ amountUzs: nextBal, updatedAt: new Date() })
+          .set({ amountUzs: nextBal, updatedAt: now })
           .where(eq(balances.id, bal!.id));
 
         const [listing] = await tx
@@ -889,11 +898,35 @@ router.post('/webapp/:slug/listings', async (req, res) => {
             teamStrength: d.teamStrength ?? null,
             description: d.description,
             feeUzs: serverFeeUzs,
-            status: 'PENDING_MODERATION',
+            status: 'READY_TO_SUBMIT',
           })
           .returning();
 
         await persistImagesForListing(listing!.id);
+
+        const orderCode = generateCode('BAL');
+        const [paidOrder] = await tx
+          .insert(paymentOrders)
+          .values({
+            tenantId: tenant.id,
+            botId: bot?.id ?? null,
+            userId: user.id,
+            listingId: listing!.id,
+            orderCode,
+            paymentType: 'LISTING_PAYMENT',
+            baseAmountUzs: serverFeeUzs,
+            paymentAdjustmentUzs: 0,
+            uniqueAmountUzs: serverFeeUzs,
+            currency: 'UZS',
+            uniqueReference: `BAL-${orderCode}-${listing!.id}`,
+            status: 'PAID',
+            providerName: 'BALANCE',
+            providerStatus: 'paid',
+            expiresAt: now,
+            paidAt: now,
+            updatedAt: now,
+          })
+          .returning();
 
         await tx.insert(balanceLedger).values({
           tenantId: tenant.id,
@@ -902,18 +935,18 @@ router.post('/webapp/:slug/listings', async (req, res) => {
           amountUzs: -serverFeeUzs,
           balanceAfterUzs: nextBal,
           referenceId: listingCode,
-          reason: `E’lon joylash to‘lovi (${listingCode})`,
+          reason: `E’lon joylash to‘lovi (${listingCode} · ${orderCode})`,
         });
 
         await tx.insert(listingStatusHistory).values({
           tenantId: tenant.id,
           listingId: listing!.id,
           fromStatus: 'DRAFT',
-          toStatus: 'PENDING_MODERATION',
-          note: 'WebApp orqali balansdan to‘landi, moderatsiyaga yuborildi.',
+          toStatus: 'READY_TO_SUBMIT',
+          note: `WebApp orqali balansdan to‘landi (${orderCode}). Foydalanuvchi tasdig‘i kutilmoqda.`,
         });
 
-        return { listing, paymentOrder: null, newBalanceUzs: nextBal };
+        return { listing, paymentOrder: paidOrder ?? null, newBalanceUzs: nextBal, readyToSubmit: true };
       }
 
       const [listing] = await tx
@@ -1019,7 +1052,7 @@ router.put('/webapp/:slug/listings/:listingId', async (req, res) => {
     res.status(404).json({ error: 'E’lon topilmadi.' });
     return;
   }
-  if (!['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'REJECTED'].includes(existing.status)) {
+  if (!['DRAFT', 'PENDING_PAYMENT', 'READY_TO_SUBMIT', 'PENDING_MODERATION', 'REJECTED'].includes(existing.status)) {
     res.status(400).json({ error: 'Bu holatdagi e’lonni tahrirlab bo‘lmaydi.' });
     return;
   }
@@ -1094,6 +1127,307 @@ router.post('/webapp/:slug/listings/:listingId/cancel', async (req, res) => {
     note: 'Foydalanuvchi WebApp orqali bekor qildi.',
   });
   res.json({ ok: true, listing: updated });
+});
+
+// Pay listing placement fee from user balance (atomic SELECT ... FOR UPDATE -> READY_TO_SUBMIT)
+router.post('/webapp/:slug/listings/:listingId/pay-balance', async (req, res) => {
+  const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
+  if (!lookup.ok) {
+    res.status(lookup.status).json({ error: lookup.error, code: lookup.code });
+    return;
+  }
+  const { tenant, bot } = lookup;
+  const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
+  if (!ctx) {
+    res.status(401).json({ error: 'Telegram autentifikatsiyasi talab qilinadi.' });
+    return;
+  }
+  const listingId = Number(req.params['listingId']);
+  if (!Number.isInteger(listingId) || listingId <= 0) {
+    res.status(400).json({ error: 'E’lon ID noto‘g‘ri.' });
+    return;
+  }
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT id FROM listings WHERE id = ${listingId} AND tenant_id = ${tenant.id} AND user_id = ${ctx.user.id} FOR UPDATE`,
+      );
+      const [listing] = await tx
+        .select()
+        .from(listings)
+        .where(and(eq(listings.id, listingId), eq(listings.tenantId, tenant.id), eq(listings.userId, ctx.user.id)))
+        .limit(1);
+      if (!listing) return { ok: false as const, status: 404, error: 'E’lon topilmadi.' };
+      if (listing.status === 'READY_TO_SUBMIT') {
+        return {
+          ok: false as const,
+          status: 409,
+          error: 'Ushbu e’lon to‘lovi allaqachon tasdiqlangan. «Tasdiqlash» tugmasini bosing.',
+          listing,
+        };
+      }
+      if (listing.status !== 'DRAFT' && listing.status !== 'PENDING_PAYMENT') {
+        return { ok: false as const, status: 409, error: 'Bu holatdagi e’lon uchun to‘lov qilib bo‘lmaydi.' };
+      }
+
+      const [existingPaidOrder] = await tx
+        .select({ id: paymentOrders.id })
+        .from(paymentOrders)
+        .where(
+          and(
+            eq(paymentOrders.tenantId, tenant.id),
+            eq(paymentOrders.listingId, listing.id),
+            eq(paymentOrders.paymentType, 'LISTING_PAYMENT'),
+            eq(paymentOrders.status, 'PAID'),
+          ),
+        )
+        .limit(1);
+      if (existingPaidOrder) {
+        const [readyListing] = await tx
+          .update(listings)
+          .set({ status: 'READY_TO_SUBMIT', updatedAt: new Date() })
+          .where(eq(listings.id, listing.id))
+          .returning();
+        return {
+          ok: false as const,
+          status: 409,
+          error: 'Ushbu e’lon to‘lovi allaqachon tasdiqlangan. «Tasdiqlash» tugmasini bosing.',
+          listing: readyListing ?? listing,
+        };
+      }
+
+      const feeUzs = await calculateTenantListingFee(tenant.id, listing.exchangeOnly ? 0 : listing.priceUzs);
+      await tx
+        .insert(balances)
+        .values({ tenantId: tenant.id, userId: ctx.user.id, amountUzs: 0 })
+        .onConflictDoNothing();
+      await tx.execute(
+        sql`SELECT id FROM balances WHERE tenant_id = ${tenant.id} AND user_id = ${ctx.user.id} FOR UPDATE`,
+      );
+      const [bal] = await tx
+        .select()
+        .from(balances)
+        .where(and(eq(balances.tenantId, tenant.id), eq(balances.userId, ctx.user.id)))
+        .limit(1);
+      const currentBal = bal?.amountUzs ?? 0;
+      if (currentBal < feeUzs) {
+        return {
+          ok: false as const,
+          status: 400,
+          error: 'Balansingizda yetarli mablag‘ yo‘q.',
+          feeUzs,
+          balanceUzs: currentBal,
+          missingUzs: feeUzs - currentBal,
+        };
+      }
+
+      const now = new Date();
+      const nextBal = currentBal - feeUzs;
+      await tx
+        .update(balances)
+        .set({ amountUzs: nextBal, updatedAt: now })
+        .where(eq(balances.id, bal!.id));
+
+      const orderCode = generateCode('BAL');
+      const [paidOrder] = await tx
+        .insert(paymentOrders)
+        .values({
+          tenantId: tenant.id,
+          botId: bot?.id ?? null,
+          userId: ctx.user.id,
+          listingId: listing.id,
+          orderCode,
+          paymentType: 'LISTING_PAYMENT',
+          baseAmountUzs: feeUzs,
+          paymentAdjustmentUzs: 0,
+          uniqueAmountUzs: feeUzs,
+          currency: 'UZS',
+          uniqueReference: `BAL-${orderCode}-${listing.id}`,
+          status: 'PAID',
+          providerName: 'BALANCE',
+          providerStatus: 'paid',
+          expiresAt: now,
+          paidAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      const [updated] = await tx
+        .update(listings)
+        .set({ feeUzs, status: 'READY_TO_SUBMIT', updatedAt: now })
+        .where(eq(listings.id, listing.id))
+        .returning();
+
+      await tx.insert(balanceLedger).values({
+        tenantId: tenant.id,
+        userId: ctx.user.id,
+        entryType: 'LISTING_FEE',
+        amountUzs: -feeUzs,
+        balanceAfterUzs: nextBal,
+        referenceId: listing.listingCode,
+        reason: `WebApp balansidan e’lon to‘lovi (${listing.listingCode} · ${orderCode})`,
+      });
+
+      await tx.insert(listingStatusHistory).values({
+        tenantId: tenant.id,
+        listingId: listing.id,
+        fromStatus: listing.status,
+        toStatus: 'READY_TO_SUBMIT',
+        note: `WebApp orqali balansdan to‘landi (${orderCode}). Foydalanuvchi tasdig‘i kutilmoqda.`,
+      });
+
+      return { ok: true as const, listing: updated!, order: paidOrder!, feeUzs, newBalanceUzs: nextBal };
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json(result);
+      return;
+    }
+
+    broadcastToTenant(tenant.id, 'listing:updated', {
+      listingId: result.listing.id,
+      status: 'READY_TO_SUBMIT',
+    });
+
+    res.json({
+      ok: true,
+      listing: result.listing,
+      paymentOrder: result.order,
+      feeUzs: result.feeUzs,
+      newBalanceUzs: result.newBalanceUzs,
+      readyToSubmit: true,
+      serverNow: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('WebApp pay-balance error:', error);
+    res.status(500).json({ error: 'Balansdan to‘lashda xatolik yuz berdi.' });
+  }
+});
+
+// Submit a paid READY_TO_SUBMIT listing to moderation (requires explicit user confirmation)
+router.post('/webapp/:slug/listings/:listingId/submit', async (req, res) => {
+  const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
+  if (!lookup.ok) {
+    res.status(lookup.status).json({ error: lookup.error, code: lookup.code });
+    return;
+  }
+  const { tenant, bot } = lookup;
+  const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
+  if (!ctx) {
+    res.status(401).json({ error: 'Telegram autentifikatsiyasi talab qilinadi.' });
+    return;
+  }
+  const listingId = Number(req.params['listingId']);
+  if (!Number.isInteger(listingId) || listingId <= 0) {
+    res.status(400).json({ error: 'E’lon ID noto‘g‘ri.' });
+    return;
+  }
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT id FROM listings WHERE id = ${listingId} AND tenant_id = ${tenant.id} AND user_id = ${ctx.user.id} FOR UPDATE`,
+      );
+      const [listing] = await tx
+        .select()
+        .from(listings)
+        .where(and(eq(listings.id, listingId), eq(listings.tenantId, tenant.id), eq(listings.userId, ctx.user.id)))
+        .limit(1);
+      if (!listing) return { ok: false as const, status: 404, error: 'E’lon topilmadi.' };
+      if (listing.status === 'PENDING_MODERATION' || listing.status === 'ACTIVE') {
+        return {
+          ok: false as const,
+          status: 409,
+          error: 'Bu e’lon allaqachon moderatsiyaga yuborilgan yoki faol.',
+          listing,
+        };
+      }
+      if (listing.status !== 'READY_TO_SUBMIT') {
+        return {
+          ok: false as const,
+          status: 400,
+          error: 'Moderatsiyaga yuborishdan oldin e’lon to‘lovi tasdiqlangan bo‘lishi kerak.',
+          listing,
+        };
+      }
+
+      let isPaid = listing.feeUzs <= 0;
+      if (!isPaid) {
+        const [paidOrder] = await tx
+          .select({ id: paymentOrders.id })
+          .from(paymentOrders)
+          .where(
+            and(
+              eq(paymentOrders.tenantId, tenant.id),
+              eq(paymentOrders.listingId, listing.id),
+              eq(paymentOrders.paymentType, 'LISTING_PAYMENT'),
+              eq(paymentOrders.status, 'PAID'),
+            ),
+          )
+          .limit(1);
+        if (paidOrder) isPaid = true;
+      }
+      if (!isPaid) {
+        const [feeLedger] = await tx
+          .select({ id: balanceLedger.id })
+          .from(balanceLedger)
+          .where(
+            and(
+              eq(balanceLedger.tenantId, tenant.id),
+              eq(balanceLedger.userId, ctx.user.id),
+              eq(balanceLedger.entryType, 'LISTING_FEE'),
+              eq(balanceLedger.referenceId, listing.listingCode),
+            ),
+          )
+          .limit(1);
+        if (feeLedger) isPaid = true;
+      }
+      if (!isPaid) {
+        return { ok: false as const, status: 400, error: 'Ushbu e’lon uchun to‘lov topilmadi.' };
+      }
+
+      const [updated] = await tx
+        .update(listings)
+        .set({ status: 'PENDING_MODERATION', updatedAt: new Date() })
+        .where(eq(listings.id, listing.id))
+        .returning();
+
+      await tx.insert(listingStatusHistory).values({
+        tenantId: tenant.id,
+        listingId: listing.id,
+        fromStatus: 'READY_TO_SUBMIT',
+        toStatus: 'PENDING_MODERATION',
+        note: 'Foydalanuvchi WebApp orqali tasdiqlab moderatsiyaga yubordi.',
+      });
+
+      return { ok: true as const, listing: updated! };
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json(result);
+      return;
+    }
+
+    broadcastToTenant(tenant.id, 'listing:created', {
+      listingId: result.listing.id,
+      status: 'PENDING_MODERATION',
+    });
+    broadcastToTenant(tenant.id, 'listing:updated', {
+      listingId: result.listing.id,
+      status: 'PENDING_MODERATION',
+    });
+    void notifyTenantAdminPendingModeration({
+      tenantId: tenant.id,
+      listing: result.listing,
+      user: ctx.user,
+    });
+
+    res.json({ ok: true, listing: result.listing });
+  } catch (error) {
+    console.error('WebApp submit listing error:', error);
+    res.status(500).json({ error: 'E’lonni moderatsiyaga yuborishda xatolik yuz berdi.' });
+  }
 });
 
 // Mark owner listing as SOLD / COMPLETED and sync Telegram channel post
@@ -1380,9 +1714,11 @@ router.post('/webapp/:slug/payments/ensure-listing-order', async (req, res) => {
         status: 409,
         body: {
           error:
-            listing.status === 'PENDING_MODERATION' || listing.status === 'ACTIVE'
-              ? 'Bu e’lon uchun to‘lov talab qilinmaydi — u allaqachon moderatsiyada yoki faol.'
-              : 'Bu holatdagi e’lon uchun to‘lov yaratib bo‘lmaydi.',
+            listing.status === 'READY_TO_SUBMIT'
+              ? 'Ushbu e’lon to‘lovi allaqachon tasdiqlangan. Endi «Tasdiqlash» tugmasini bosing.'
+              : listing.status === 'PENDING_MODERATION' || listing.status === 'ACTIVE'
+                ? 'Bu e’lon uchun to‘lov talab qilinmaydi — u allaqachon moderatsiyada yoki faol.'
+                : 'Bu holatdagi e’lon uchun to‘lov yaratib bo‘lmaydi.',
           listing: listingSummary,
           serverNow: new Date().toISOString(),
         },

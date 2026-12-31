@@ -1137,21 +1137,21 @@ export async function fulfillPaidOrderAtomic(params: {
         .from(listings)
         .where(and(eq(listings.id, order.listingId), eq(listings.tenantId, order.tenantId)))
         .limit(1);
-      if (listing && listing.status === 'PENDING_PAYMENT') {
+      if (listing && (listing.status === 'PENDING_PAYMENT' || listing.status === 'DRAFT')) {
         await tx
           .update(listings)
-          .set({ status: 'PENDING_MODERATION', updatedAt: new Date() })
+          .set({ status: 'READY_TO_SUBMIT', updatedAt: new Date() })
           .where(eq(listings.id, listing.id));
         await tx.insert(listingStatusHistory).values({
           tenantId: order.tenantId,
           listingId: listing.id,
-          fromStatus: 'PENDING_PAYMENT',
-          toStatus: 'PENDING_MODERATION',
+          fromStatus: listing.status,
+          toStatus: 'READY_TO_SUBMIT',
           changedByAdminId: params.adminId ?? null,
           note:
             params.source === 'MANUAL_RECONCILE'
-              ? `Qo‘lda tasdiqlangan Hamyon to‘lovi (${params.note || 'reconcile'})`
-              : `Hamyon API orqali to‘lov tasdiqlandi (${txKey}).`,
+              ? `Qo‘lda tasdiqlangan to‘lov (${params.note || 'reconcile'}). Foydalanuvchi tasdig‘i kutilmoqda.`
+              : `To‘lov tasdiqlandi (${txKey}). Foydalanuvchi tasdig‘i kutilmoqda.`,
         });
       }
     }
@@ -1206,11 +1206,46 @@ export async function fulfillPaidOrderAtomic(params: {
       tenantId: result.order.tenantId,
       status: 'PAID',
     });
-    const text =
-      result.order.paymentType === 'BALANCE_TOPUP'
-        ? `✅ <b>To‘lov tasdiqlandi!</b>\nBuyurtma: <code>${result.order.orderCode}</code>\nBalansingizga <b>${result.order.baseAmountUzs.toLocaleString('uz-UZ')} so‘m</b> qo‘shildi.`
-        : `✅ <b>To‘lov tasdiqlandi!</b>\nBuyurtma: <code>${result.order.orderCode}</code>\nE’loningiz moderatsiyaga yuborildi.`;
-    void PaymentNotificationService.notifyUser(result.order.tenantId, result.order.userId, text);
+    if (result.order.paymentType === 'BALANCE_TOPUP') {
+      const text = `✅ <b>To‘lov tasdiqlandi!</b>\nBuyurtma: <code>${result.order.orderCode}</code>\nBalansingizga <b>${result.order.baseAmountUzs.toLocaleString('uz-UZ')} so‘m</b> qo‘shildi.`;
+      void PaymentNotificationService.notifyUser(result.order.tenantId, result.order.userId, text);
+    } else if (result.order.listingId) {
+      broadcastToTenant(result.order.tenantId, 'listing:updated', {
+        listingId: result.order.listingId,
+        status: 'READY_TO_SUBMIT',
+      });
+      const paidOrder = result.order;
+      void import('./telegram-bot-engine.ts')
+        .then((mod) =>
+          mod.sendPaidListingConfirmPreview({
+            tenantId: paidOrder.tenantId,
+            userId: paidOrder.userId,
+            listingId: paidOrder.listingId!,
+            orderCode: paidOrder.orderCode,
+            paidAmountUzs: paidOrder.uniqueAmountUzs,
+            fromBalance: false,
+          }),
+        )
+        .then((sent) => {
+          if (!sent) {
+            const fallbackText =
+              `✅ <b>To‘lov tasdiqlandi!</b>\nBuyurtma: <code>${paidOrder.orderCode}</code>\n` +
+              `E’loningizni moderatsiyaga yuborish uchun ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.`;
+            return PaymentNotificationService.notifyUser(paidOrder.tenantId, paidOrder.userId, fallbackText);
+          }
+        })
+        .catch(() => {
+          const fallbackText =
+            `✅ <b>To‘lov tasdiqlandi!</b>\nBuyurtma: <code>${paidOrder.orderCode}</code>\n` +
+            `E’loningizni moderatsiyaga yuborish uchun ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.`;
+          void PaymentNotificationService.notifyUser(paidOrder.tenantId, paidOrder.userId, fallbackText);
+        });
+    } else {
+      const text =
+        `✅ <b>To‘lov tasdiqlandi!</b>\nBuyurtma: <code>${result.order.orderCode}</code>\n` +
+        `E’loningizni moderatsiyaga yuborish uchun ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.`;
+      void PaymentNotificationService.notifyUser(result.order.tenantId, result.order.userId, text);
+    }
   } else if (result.outcome === 'RECONCILIATION_REQUIRED' || result.outcome === 'AMOUNT_MISMATCH') {
     broadcastToSuperAdmin('payment:updated', {
       orderId: result.order?.id,

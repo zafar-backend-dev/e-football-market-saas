@@ -425,7 +425,7 @@ export const listings = pgTable(
     teamStrength: integer('team_strength'),
     description: text('description').notNull().default(''),
     feeUzs: integer('fee_uzs').notNull().default(0),
-    status: text('status').notNull().default('PENDING_MODERATION'), // DRAFT | PENDING_PAYMENT | PAYMENT_CONFIRMED | PENDING_MODERATION | ACTIVE | REJECTED | SOLD | EXCHANGED | EXPIRED | DELETED
+    status: text('status').notNull().default('PENDING_MODERATION'), // DRAFT | PENDING_PAYMENT | READY_TO_SUBMIT | PAYMENT_CONFIRMED | PENDING_MODERATION | ACTIVE | REJECTED | SOLD | EXCHANGED | EXPIRED | DELETED
     rejectReason: text('reject_reason'),
     telegramChannelId: text('telegram_channel_id'),
     telegramMessageId: text('telegram_message_id'),
