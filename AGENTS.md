@@ -45,4 +45,9 @@ Ushbu fayl ushbu loyihada ishlaydigan barcha AI agentlar va dasturchilar uchun *
     - Karta rekvizitlari (`cardNumber`, `cardHolder`) faqat tegishli tenantning `HAMYON_API` konfiguratsiyasidan olinadi; soxta/namuna karta raqamlariga ruxsat berilmaydi.
     - Super Admin barcha tenant Hamyon sozlamalarini boshqaradi (`GET/PUT /api/v1/super-admin/tenants/:tenantId/hamyon-settings`, `POST .../test`).
     - `CLIENT_ADMIN` boshqa tenantga yoki Super Admin endpointlariga kira olmaydi (`403 Forbidden`); barcha payment order tenant ownership tekshiruvlari serverda majburiy.
-
+11. **Telegram kanal e’lonlari uchun yagona Premium HTML shablon (`v2.12.0` / `ADR-019`)**:
+    - Preview va channel publish jarayonlari **faqat bitta** `buildTelegramListingHtml` (`src/lib/telegram.ts`) funksiyasidan foydalanadi (`buildDynamicListingPostHtml` shu funksiyaga alias).
+    - `parse_mode: 'HTML'`, ikkita `<blockquote>` (ixtiyoriy izoh + majburiy garant adminlar/bot) va ixtiyoriy `<tg-emoji emoji-id="...">fallback</tg-emoji>` ishlatiladi; bo‘sh izohda sarlavha ham, bo‘sh `<blockquote>` ham chiqarilmaydi.
+    - Barcha dinamik qiymatlar qat’iy HTML escape qilinadi; custom emoji ID lar `/^\d{10,25}$/` tekshiruvidan o‘tadi va Telegram rad etsa oddiy emoji fallback bilan bir marta avtomatik qayta uriniladi.
+    - `global_templates` dagi `listing_custom_emojis` (yoki tenantga xos `listing_custom_emojis:<tenantId>`) sxema migratsiyasisiz ishlatiladi.
+    - Publish xatolik qaytarsa `listings.status` `ACTIVE` holatiga o‘tkazilmaydi; barcha tokenlar log va xatolardan `[REDACTED]` bilan tozalanadi.

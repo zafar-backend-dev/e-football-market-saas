@@ -28,7 +28,7 @@ import {
   validateImageBuffer,
 } from './image-storage.ts';
 import {
-  buildDynamicListingPostHtml,
+  buildTelegramListingHtml,
   escapeHtml,
   isValidBotTokenFormat,
   stripLeadingAt,
@@ -40,6 +40,7 @@ import {
   telegramSendMessage,
   telegramSendPhotoBinary,
 } from './telegram.ts';
+import { loadListingCustomEmojiMap } from './listing-template-config.ts';
 import { TelegramMenuButtonService } from './telegram-menu-button.ts';
 import { broadcastToTenant } from './ws.ts';
 
@@ -598,7 +599,8 @@ async function sendListingPreview(
     })
     .where(and(eq(listings.id, listing.id), eq(listings.tenantId, tenantId)));
 
-  const postHtml = buildDynamicListingPostHtml({
+  const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
+  const postHtml = buildTelegramListingHtml({
     listingCode: listing.listingCode,
     type: data.type || 'SELL',
     title,
@@ -616,6 +618,7 @@ async function sendListingPreview(
       telegramUsername: g.telegramUsername,
       profileUrl: g.profileUrl,
     })),
+    customEmojiIds,
   });
 
   const images = await loadListingImageBinariesForTelegram(tenantId, listing.id);

@@ -49,10 +49,21 @@ export interface DynamicGuarantorItem {
   profileUrl?: string | null;
 }
 
+export interface TelegramCustomEmojiMap {
+  price?: string | null;
+  exchange?: string | null;
+  security?: string | null;
+  contact?: string | null;
+  description?: string | null;
+  guarantorHeader?: string | null;
+  guarantorItem?: string | null;
+  botHeader?: string | null;
+}
+
 export interface DynamicListingPostInput {
   listingCode: string;
   type: string;
-  title: string;
+  title?: string;
   priceUzs: number;
   exchangeAllowed: boolean;
   exchangeOnly: boolean;
@@ -61,9 +72,15 @@ export interface DynamicListingPostInput {
   teamStrength?: number | null;
   description?: string | null;
   footerText?: string | null;
+  ownerUsername?: string | null;
   botUsername: string;
   guarantors: DynamicGuarantorItem[];
+  customEmojiIds?: TelegramCustomEmojiMap | null;
+  maxVisibleLength?: number;
 }
+
+const CUSTOM_EMOJI_ID_REGEX = /^\d{10,25}$/;
+const TG_EMOJI_TAG_REGEX = /<tg-emoji\s+emoji-id="\d{10,25}">([\s\S]*?)<\/tg-emoji>/gi;
 
 export function isValidBotTokenFormat(token: string): boolean {
   return /^\d{6,15}:[A-Za-z0-9_-]{30,50}$/.test(token.trim());
@@ -71,6 +88,11 @@ export function isValidBotTokenFormat(token: string): boolean {
 
 export function isValidChannelIdFormat(channelId: string): boolean {
   return /^-100\d{6,16}$/.test(channelId.trim());
+}
+
+export function isValidCustomEmojiId(id?: string | null): boolean {
+  if (!id) return false;
+  return CUSTOM_EMOJI_ID_REGEX.test(id.trim());
 }
 
 export function normalizeTelegramUsername(raw: string): string {
@@ -120,64 +142,244 @@ export function isPublicHttpImageUrl(url?: string | null): boolean {
   }
 }
 
-export function buildDynamicListingPostHtml(input: DynamicListingPostInput & { ownerUsername?: string | null }): string {
-  const headerType = input.type === 'BUY' ? 'SOTIB OLINADI' : 'SOTILADI';
-  const priceLine = input.exchangeOnly
-    ? 'Faqat obmen'
-    : `${Math.max(0, Number(input.priceUzs) || 0).toLocaleString('uz-UZ')} so‘m`;
-  const cleanBot = stripLeadingAt(input.botUsername || '');
-  const cleanOwner = stripLeadingAt(input.ownerUsername || '');
+/**
+ * Formats integer UZS amounts deterministically with ASCII spaces (e.g. 390000 -> "390 000").
+ */
+export function formatPriceWithSpaces(amount: number): string {
+  const safe = Math.max(0, Math.round(Number(amount) || 0));
+  return String(safe).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
 
-  const lines: string[] = [
-    `<b>${headerType} · #${escapeHtml(input.listingCode)}</b>`,
-    `<b>${escapeHtml(input.title)}</b>`,
-    '',
-    `<b>Narxi:</b> ${escapeHtml(priceLine)}`,
-    `<b>Google:</b> ${input.googleLinked ? 'Ulangan' : 'Ulanmagan'}`,
-    `<b>Game Center:</b> ${input.gameCenterLinked ? 'Ulangan' : 'Ulanmagan'}`,
-    `<b>Obmen:</b> ${input.exchangeAllowed || input.exchangeOnly ? 'Mavjud' : 'Yo‘q'}`,
-  ];
+/**
+ * Formats Google & Game Center account binding status accurately from booleans.
+ */
+export function formatGoogleGameCenterStatus(
+  googleLinked: boolean,
+  gameCenterLinked: boolean,
+): string {
+  if (!googleLinked && !gameCenterLinked) return 'Toza';
+  if (googleLinked && gameCenterLinked) return 'Google va Game Center ulangan';
+  if (googleLinked) return 'Google ulangan, Game Center toza';
+  return 'Google toza, Game Center ulangan';
+}
 
-  if (input.teamStrength && input.teamStrength > 0) {
-    lines.push(`<b>Jamoa kuchi:</b> ${escapeHtml(String(input.teamStrength))}`);
+/**
+ * Formats Telegram Custom Emoji tag safely with plain emoji fallback.
+ * If emojiId is absent or invalid, returns plain escaped fallback emoji.
+ */
+export function renderTelegramEmoji(fallbackEmoji: string, customEmojiId?: string | null): string {
+  const safeFallback = escapeHtml(fallbackEmoji);
+  const cleanId = (customEmojiId || '').trim();
+  if (isValidCustomEmojiId(cleanId)) {
+    return `<tg-emoji emoji-id="${cleanId}">${safeFallback}</tg-emoji>`;
   }
+  return safeFallback;
+}
 
-  const desc = (input.description || '').trim();
-  if (desc) {
-    lines.push('', escapeHtml(desc.slice(0, 380)));
-  }
+/**
+ * Removes <tg-emoji ...> wrappers while keeping the plain fallback emoji and all other HTML intact.
+ */
+export function stripCustomEmojiTags(html: string): string {
+  return html.replace(TG_EMOJI_TAG_REGEX, '$1');
+}
 
-  if (cleanOwner) {
-    lines.push('', `<b>E’lon egasi:</b> <a href="https://t.me/${escapeHtml(cleanOwner)}">@${escapeHtml(cleanOwner)}</a>`);
-  }
-
-  const activeGuarantors = input.guarantors.filter((g) => Boolean(stripLeadingAt(g.telegramUsername)));
-  if (activeGuarantors.length > 0) {
-    lines.push('', '<b>Rasmiy garant adminlar:</b>');
-    for (const g of activeGuarantors) {
-      const handle = `@${stripLeadingAt(g.telegramUsername)}`;
-      const url = buildTelegramProfileUrl(handle, g.profileUrl);
-      const label = escapeHtml(g.name.trim() || handle);
-      if (url) {
-        lines.push(`• <a href="${escapeHtml(url)}">${label}</a> (${escapeHtml(handle)})`);
-      } else {
-        lines.push(`• ${label} (${escapeHtml(handle)})`);
+/**
+ * Parses a JSON string of optional custom emoji IDs from DB settings safely.
+ * Silently rejects malformed JSON and invalid emoji IDs.
+ */
+export function parseCustomEmojiMap(rawJson?: string | null): TelegramCustomEmojiMap {
+  if (!rawJson || !rawJson.trim()) return {};
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const keys: Array<keyof TelegramCustomEmojiMap> = [
+      'price',
+      'exchange',
+      'security',
+      'contact',
+      'description',
+      'guarantorHeader',
+      'guarantorItem',
+      'botHeader',
+    ];
+    const out: TelegramCustomEmojiMap = {};
+    for (const k of keys) {
+      const val = parsed[k];
+      if (typeof val === 'string' && isValidCustomEmojiId(val)) {
+        out[k] = val.trim();
       }
     }
-  } else {
-    lines.push('', '<i>Garant adminlar mavjud emas.</i>');
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Computes rendered visible text length as Telegram Bot API measures captions/messages
+ * (HTML tags excluded, HTML entities decoded).
+ */
+export function telegramVisibleLength(html: string): number {
+  const noTags = html.replace(/<[^>]+>/g, '');
+  const decoded = noTags
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+  return decoded.length;
+}
+
+function normalizeListingHashtag(type: string): string {
+  const upper = (type || 'SELL').trim().toUpperCase();
+  if (upper === 'BUY') return '#SOTIB_OLINADI';
+  if (upper === 'EXCHANGE') return '#OBMEN';
+  if (upper === 'SELL') return '#SOTILADI';
+  const cleaned = upper.replace(/[^A-Z0-9_]/g, '');
+  return cleaned ? `#${cleaned}` : '#SOTILADI';
+}
+
+function assemblePremiumListingHtml(params: {
+  hashtag: string;
+  priceLine: string;
+  exchangeLabel: string;
+  securityStatus: string;
+  contactLabel: string;
+  description: string;
+  guarantorLines: string[];
+  botLabel: string;
+  customEmojiIds: TelegramCustomEmojiMap;
+}): string {
+  const e = params.customEmojiIds;
+  const lines: string[] = [
+    `<b>${escapeHtml(params.hashtag)}</b>`,
+    '',
+    `${renderTelegramEmoji('💵', e.price)} <b>Narx:</b> ${escapeHtml(params.priceLine)}`,
+    `${renderTelegramEmoji('🔄', e.exchange)} <b>Obmen ko‘rish:</b> ${escapeHtml(params.exchangeLabel)}`,
+    `${renderTelegramEmoji('⚠️', e.security)} <b>Google &amp; Game Center:</b> ${escapeHtml(params.securityStatus)}`,
+    `${renderTelegramEmoji('☎️', e.contact)} <b>Murojaat:</b> ${escapeHtml(params.contactLabel)}`,
+  ];
+
+  const desc = params.description.trim();
+  if (desc) {
+    lines.push(
+      '',
+      `${renderTelegramEmoji('📝', e.description)} <b>Qo‘shilgan ma’lumot:</b>`,
+      `<blockquote>${escapeHtml(desc)}</blockquote>`,
+    );
   }
 
-  const footer = (input.footerText || '').trim();
-  if (footer) {
-    lines.push('', `<i>${escapeHtml(footer)}</i>`);
-  }
+  const footerBlock: string[] = [
+    `${renderTelegramEmoji('♻️', e.guarantorHeader)} <b>OLDI SOTDI GARANT ADMINLAR</b>`,
+    ...params.guarantorLines,
+    '',
+    `${renderTelegramEmoji('🔻', e.botHeader)} <b>ELON BERISH UCHUN BOTIMIZ</b>`,
+    escapeHtml(params.botLabel),
+  ];
 
-  if (cleanBot) {
-    lines.push('', `E’lon joylash: <a href="https://t.me/${escapeHtml(cleanBot)}">@${escapeHtml(cleanBot)}</a>`);
-  }
-
+  lines.push('', `<blockquote>${footerBlock.join('\n')}</blockquote>`);
   return lines.join('\n');
+}
+
+/**
+ * Single unified HTML builder for BOTH Telegram preview and channel publish.
+ * Produces the OLIGARCHBOI • SHOP premium HTML layout with strict HTML escaping,
+ * two <blockquote> sections (optional description + mandatory guarantors/bot),
+ * and safe optional <tg-emoji> tags with plain-emoji fallbacks.
+ */
+export function buildTelegramListingHtml(input: DynamicListingPostInput): string {
+  const hashtag = normalizeListingHashtag(input.type);
+  const priceLine = input.exchangeOnly
+    ? 'Faqat obmen'
+    : `${formatPriceWithSpaces(input.priceUzs)} so‘m`;
+  const exchangeLabel = input.exchangeAllowed || input.exchangeOnly ? 'Ha' : 'Yo‘q';
+  const securityStatus = formatGoogleGameCenterStatus(
+    Boolean(input.googleLinked),
+    Boolean(input.gameCenterLinked),
+  );
+
+  const normalizedOwner = normalizeTelegramUsername(input.ownerUsername || '');
+  const contactLabel = normalizedOwner || 'Username mavjud emas';
+
+  const normalizedBot = normalizeTelegramUsername(input.botUsername || '');
+  const botLabel = normalizedBot || 'Bot biriktirilmagan';
+
+  const customEmojiIds = input.customEmojiIds || {};
+  const itemEmoji = renderTelegramEmoji('▪️', customEmojiIds.guarantorItem);
+
+  const seenGuarantors = new Set<string>();
+  const guarantorLines: string[] = [];
+  for (const g of input.guarantors || []) {
+    const handle = normalizeTelegramUsername(g.telegramUsername || '');
+    if (!handle) continue;
+    const key = handle.toLowerCase();
+    if (seenGuarantors.has(key)) continue;
+    seenGuarantors.add(key);
+    guarantorLines.push(`${itemEmoji} ${escapeHtml(handle)}`);
+  }
+  if (guarantorLines.length === 0) {
+    guarantorLines.push('<i>Garant adminlar biriktirilmagan.</i>');
+  }
+
+  const maxVisibleLen = input.maxVisibleLength ?? 1024;
+  let description = (input.description || '').trim().replace(/\r\n/g, '\n');
+  let html = assemblePremiumListingHtml({
+    hashtag,
+    priceLine,
+    exchangeLabel,
+    securityStatus,
+    contactLabel,
+    description,
+    guarantorLines,
+    botLabel,
+    customEmojiIds,
+  });
+
+  if (description && telegramVisibleLength(html) > maxVisibleLen) {
+    const htmlWithoutDesc = assemblePremiumListingHtml({
+      hashtag,
+      priceLine,
+      exchangeLabel,
+      securityStatus,
+      contactLabel,
+      description: '',
+      guarantorLines,
+      botLabel,
+      customEmojiIds,
+    });
+    const overhead = telegramVisibleLength(htmlWithoutDesc);
+    const headerLabelLen = telegramVisibleLength(
+      `\n\n${renderTelegramEmoji('📝', customEmojiIds.description)} <b>Qo‘shilgan ma’lumot:</b>\n`,
+    );
+    const availableForDesc = maxVisibleLen - overhead - headerLabelLen;
+    if (availableForDesc >= 12) {
+      description = `${description.slice(0, availableForDesc - 3).trimEnd()}...`;
+    } else {
+      description = '';
+    }
+    html = assemblePremiumListingHtml({
+      hashtag,
+      priceLine,
+      exchangeLabel,
+      securityStatus,
+      contactLabel,
+      description,
+      guarantorLines,
+      botLabel,
+      customEmojiIds,
+    });
+  }
+
+  return html;
+}
+
+/**
+ * Backward-compatible alias — delegates directly to buildTelegramListingHtml.
+ */
+export function buildDynamicListingPostHtml(
+  input: DynamicListingPostInput & { ownerUsername?: string | null },
+): string {
+  return buildTelegramListingHtml(input);
 }
 
 function classifyTelegramError(description?: string): TelegramPostResult['errorCode'] {
@@ -574,6 +776,17 @@ export async function telegramCheckChannelPermission(
   };
 }
 
+function isCustomEmojiOrEntityError(description?: string): boolean {
+  const lower = (description || '').toLowerCase();
+  return (
+    lower.includes('custom_emoji') ||
+    lower.includes('custom emoji') ||
+    lower.includes('document_invalid') ||
+    lower.includes("can't parse entities") ||
+    lower.includes('cant parse entities')
+  );
+}
+
 export async function telegramSendMessage(
   botToken: string,
   chatId: string,
@@ -581,25 +794,34 @@ export async function telegramSendMessage(
   replyMarkup?: Record<string, unknown>,
   fetchImpl?: TelegramFetchFn,
 ): Promise<TelegramPostResult> {
-  const payload: Record<string, unknown> = {
-    chat_id: chatId,
-    text,
-    parse_mode: 'HTML',
-    disable_web_page_preview: true,
+  const sendOnce = async (msgText: string) => {
+    const payload: Record<string, unknown> = {
+      chat_id: chatId,
+      text: msgText,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    };
+    if (replyMarkup) payload['reply_markup'] = replyMarkup;
+    return telegramRequest<{ message_id: number }>(
+      botToken,
+      'sendMessage',
+      payload,
+      fetchImpl,
+    );
   };
-  if (replyMarkup) payload['reply_markup'] = replyMarkup;
-  const resp = await telegramRequest<{ message_id: number }>(
-    botToken,
-    'sendMessage',
-    payload,
-    fetchImpl,
-  );
+
+  let resp = await sendOnce(text);
+  if (!resp.ok && isCustomEmojiOrEntityError(resp.description) && /<tg-emoji/i.test(text)) {
+    resp = await sendOnce(stripCustomEmojiTags(text));
+  }
   if (!resp.ok || !resp.result) {
     const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    const safeDesc = scrubBotToken(resp.description || '', botToken);
+    console.error('[telegram] sendMessage failed', { code, description: safeDesc });
     return {
       ok: false,
       errorCode: code,
-      error: mapPostErrorToUzbek(code, resp.description),
+      error: mapPostErrorToUzbek(code, safeDesc),
     };
   }
   return { ok: true, messageId: String(resp.result.message_id) };
@@ -613,31 +835,39 @@ export async function telegramSendPhoto(
   replyMarkup?: Record<string, unknown>,
   fetchImpl?: TelegramFetchFn,
 ): Promise<TelegramPostResult> {
-  // Only call sendPhoto when we have a public HTTP(S) photo URL; otherwise send formatted HTML text.
-  if (photoUrl && isPublicHttpImageUrl(photoUrl) && caption.length <= 1024) {
-    const payload: Record<string, unknown> = {
-      chat_id: chatId,
-      photo: photoUrl.trim(),
-      caption,
-      parse_mode: 'HTML',
+  // Only call sendPhoto when we have a public HTTP(S) photo URL and visible caption fits Telegram's 1024 limit.
+  if (photoUrl && isPublicHttpImageUrl(photoUrl) && telegramVisibleLength(caption) <= 1024) {
+    const sendOnce = async (cap: string) => {
+      const payload: Record<string, unknown> = {
+        chat_id: chatId,
+        photo: photoUrl.trim(),
+        caption: cap,
+        parse_mode: 'HTML',
+      };
+      if (replyMarkup) payload['reply_markup'] = replyMarkup;
+      return telegramRequest<{ message_id: number }>(
+        botToken,
+        'sendPhoto',
+        payload,
+        fetchImpl,
+      );
     };
-    if (replyMarkup) payload['reply_markup'] = replyMarkup;
-    const resp = await telegramRequest<{ message_id: number }>(
-      botToken,
-      'sendPhoto',
-      payload,
-      fetchImpl,
-    );
+
+    let resp = await sendOnce(caption);
+    if (!resp.ok && isCustomEmojiOrEntityError(resp.description) && /<tg-emoji/i.test(caption)) {
+      resp = await sendOnce(stripCustomEmojiTags(caption));
+    }
     if (resp.ok && resp.result) {
       return { ok: true, messageId: String(resp.result.message_id) };
     }
-    // If photo download/format failed on Telegram side (not auth/rights), fall back to sendMessage
     const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    const safeDesc = scrubBotToken(resp.description || '', botToken);
     if (code === 'BOT_NOT_IN_CHANNEL' || code === 'NO_POST_PERMISSION' || code === 'INVALID_CHANNEL_ID') {
+      console.error('[telegram] sendPhoto failed', { code, description: safeDesc });
       return {
         ok: false,
         errorCode: code,
-        error: mapPostErrorToUzbek(code, resp.description),
+        error: mapPostErrorToUzbek(code, safeDesc),
       };
     }
     const textFallback = await telegramSendMessage(botToken, chatId, caption, replyMarkup, fetchImpl);
@@ -674,11 +904,21 @@ function scrubBotToken(text: string, botToken: string): string {
   return out.replace(/\d{6,}:[A-Za-z0-9_-]{25,}/g, '[REDACTED]');
 }
 
-function truncateTelegramCaptionHtml(html: string, maxLen = 1024): string {
-  if (html.length <= maxLen) return html;
-  const plain = html.replace(/<[^>]+>/g, '');
-  if (plain.length <= maxLen - 3) return escapeHtml(plain).slice(0, maxLen);
-  return `${escapeHtml(plain.slice(0, maxLen - 20))}...`;
+/**
+ * Preserves HTML formatting (<b>, <blockquote>, <tg-emoji>) whenever visible text fits Telegram's limit.
+ * Only falls back to safely escaped plain text if visible length exceeds maxLen.
+ */
+export function ensureSafeTelegramCaptionHtml(html: string, maxLen = 1024): string {
+  if (telegramVisibleLength(html) <= maxLen) return html;
+  const plain = html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+  if (plain.length <= maxLen) return escapeHtml(plain);
+  return `${escapeHtml(plain.slice(0, Math.max(0, maxLen - 3)).trimEnd())}...`;
 }
 
 export async function telegramAnswerCallbackQuery(
@@ -862,30 +1102,38 @@ export async function telegramSendPhotoBinary(
   replyMarkup?: Record<string, unknown>,
   fetchImpl?: typeof fetch,
 ): Promise<TelegramPostResult> {
-  const safeCaption = truncateTelegramCaptionHtml(caption, 1024);
-  const fd = new FormData();
-  fd.append('chat_id', chatId);
-  fd.append('caption', safeCaption);
-  fd.append('parse_mode', 'HTML');
-  if (replyMarkup) {
-    fd.append('reply_markup', JSON.stringify(replyMarkup));
-  }
-  const bytes = new Uint8Array(image.buffer);
-  const blob = new Blob([bytes], { type: image.mimeType || 'image/jpeg' });
-  fd.append('photo', blob, image.fileName || 'photo.jpg');
+  const sendOnce = async (cap: string) => {
+    const safeCaption = ensureSafeTelegramCaptionHtml(cap, 1024);
+    const fd = new FormData();
+    fd.append('chat_id', chatId);
+    fd.append('caption', safeCaption);
+    fd.append('parse_mode', 'HTML');
+    if (replyMarkup) {
+      fd.append('reply_markup', JSON.stringify(replyMarkup));
+    }
+    const bytes = new Uint8Array(image.buffer);
+    const blob = new Blob([bytes], { type: image.mimeType || 'image/jpeg' });
+    fd.append('photo', blob, image.fileName || 'photo.jpg');
+    return telegramMultipartRequest<{ message_id: number }>(
+      botToken,
+      'sendPhoto',
+      fd,
+      fetchImpl,
+    );
+  };
 
-  const resp = await telegramMultipartRequest<{ message_id: number }>(
-    botToken,
-    'sendPhoto',
-    fd,
-    fetchImpl,
-  );
+  let resp = await sendOnce(caption);
+  if (!resp.ok && isCustomEmojiOrEntityError(resp.description) && /<tg-emoji/i.test(caption)) {
+    resp = await sendOnce(stripCustomEmojiTags(caption));
+  }
   if (!resp.ok || !resp.result) {
     const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    const safeDesc = scrubBotToken(resp.description || '', botToken);
+    console.error('[telegram] sendPhotoBinary failed', { code, description: safeDesc });
     return {
       ok: false,
       errorCode: code,
-      error: scrubBotToken(mapPostErrorToUzbek(code, resp.description), botToken),
+      error: mapPostErrorToUzbek(code, safeDesc),
     };
   }
   return { ok: true, messageId: String(resp.result.message_id) };
@@ -910,43 +1158,51 @@ export async function telegramSendMediaGroupBinary(
   }
 
   const bounded = images.slice(0, 8);
-  const safeCaption = truncateTelegramCaptionHtml(caption, 1024);
-  const fd = new FormData();
-  fd.append('chat_id', chatId);
+  const sendOnce = async (cap: string) => {
+    const safeCaption = ensureSafeTelegramCaptionHtml(cap, 1024);
+    const fd = new FormData();
+    fd.append('chat_id', chatId);
 
-  const media: Array<Record<string, unknown>> = [];
-  for (let i = 0; i < bounded.length; i++) {
-    const img = bounded[i]!;
-    const attachName = `photo_${i}`;
-    const bytes = new Uint8Array(img.buffer);
-    const blob = new Blob([bytes], { type: img.mimeType || 'image/jpeg' });
-    fd.append(attachName, blob, img.fileName || `photo_${i}.jpg`);
+    const media: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < bounded.length; i++) {
+      const img = bounded[i]!;
+      const attachName = `photo_${i}`;
+      const bytes = new Uint8Array(img.buffer);
+      const blob = new Blob([bytes], { type: img.mimeType || 'image/jpeg' });
+      fd.append(attachName, blob, img.fileName || `photo_${i}.jpg`);
 
-    const item: Record<string, unknown> = {
-      type: 'photo',
-      media: `attach://${attachName}`,
-    };
-    if (i === 0 && safeCaption) {
-      item['caption'] = safeCaption;
-      item['parse_mode'] = 'HTML';
+      const item: Record<string, unknown> = {
+        type: 'photo',
+        media: `attach://${attachName}`,
+      };
+      if (i === 0 && safeCaption) {
+        item['caption'] = safeCaption;
+        item['parse_mode'] = 'HTML';
+      }
+      media.push(item);
     }
-    media.push(item);
-  }
-  fd.append('media', JSON.stringify(media));
+    fd.append('media', JSON.stringify(media));
+    return telegramMultipartRequest<Array<{ message_id: number }>>(
+      botToken,
+      'sendMediaGroup',
+      fd,
+      fetchImpl,
+      25_000,
+    );
+  };
 
-  const resp = await telegramMultipartRequest<Array<{ message_id: number }>>(
-    botToken,
-    'sendMediaGroup',
-    fd,
-    fetchImpl,
-    25_000,
-  );
+  let resp = await sendOnce(caption);
+  if (!resp.ok && isCustomEmojiOrEntityError(resp.description) && /<tg-emoji/i.test(caption)) {
+    resp = await sendOnce(stripCustomEmojiTags(caption));
+  }
   if (!resp.ok || !Array.isArray(resp.result) || resp.result.length === 0) {
     const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    const safeDesc = scrubBotToken(resp.description || '', botToken);
+    console.error('[telegram] sendMediaGroupBinary failed', { code, description: safeDesc });
     return {
       ok: false,
       errorCode: code,
-      error: scrubBotToken(mapPostErrorToUzbek(code, resp.description), botToken),
+      error: mapPostErrorToUzbek(code, safeDesc),
     };
   }
   const messageIds = resp.result.map((m) => String(m.message_id));

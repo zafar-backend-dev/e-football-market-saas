@@ -28,7 +28,7 @@ import {
   loadListingImageBinariesForTelegram,
 } from '../lib/image-storage.ts';
 import {
-  buildDynamicListingPostHtml,
+  buildTelegramListingHtml,
   buildTelegramProfileUrl,
   escapeHtml,
   isValidBotTokenFormat,
@@ -41,7 +41,9 @@ import {
   telegramSendMessage,
   telegramSendPhoto,
   telegramSendPhotoBinary,
+  telegramVisibleLength,
 } from '../lib/telegram.ts';
+import { loadListingCustomEmojiMap } from '../lib/listing-template-config.ts';
 import { broadcastToTenant } from '../lib/ws.ts';
 import { type AuthedRequest, requireAdminAuth, requireClientTenant } from '../middleware/auth.ts';
 
@@ -428,7 +430,8 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
       .where(and(eq(tenantUsers.id, listing.userId), eq(tenantUsers.tenantId, tenantId)))
       .limit(1);
 
-    const postHtml = buildDynamicListingPostHtml({
+    const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
+    const postHtml = buildTelegramListingHtml({
       listingCode: listing.listingCode,
       type: listing.type,
       title: listing.title,
@@ -447,6 +450,7 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
         telegramUsername: g.telegramUsername,
         profileUrl: g.profileUrl,
       })),
+      customEmojiIds,
     });
 
     // Step 9: Load real BYTEA images (1 -> sendPhoto multipart, 2-8 -> sendMediaGroup multipart)
@@ -564,6 +568,81 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
     }
     console.error('Approve listing error:', error);
     res.status(500).json({ error: 'Post joylashtirish muvaffaqiyatsiz: Telegram API vaqtincha ishlamayapti.' });
+  }
+});
+
+router.get('/listings/:id/preview', async (req: AuthedRequest, res) => {
+  const tenantId = req.auth!.tenantId!;
+  const listingId = Number(req.params['id']);
+  if (!Number.isInteger(listingId) || listingId <= 0) {
+    res.status(400).json({ error: 'E’lon ID noto‘g‘ri.' });
+    return;
+  }
+  try {
+    const [listing] = await db
+      .select()
+      .from(listings)
+      .where(and(eq(listings.id, listingId), eq(listings.tenantId, tenantId)))
+      .limit(1);
+    if (!listing) {
+      res.status(404).json({ error: 'E’lon topilmadi.' });
+      return;
+    }
+
+    const [ownerRow] = await db
+      .select({ username: tenantUsers.username })
+      .from(tenantUsers)
+      .where(and(eq(tenantUsers.id, listing.userId), eq(tenantUsers.tenantId, tenantId)))
+      .limit(1);
+
+    const activeGuarantors = await db
+      .select()
+      .from(tenantGuarantorAdmins)
+      .where(and(eq(tenantGuarantorAdmins.tenantId, tenantId), eq(tenantGuarantorAdmins.isActive, true)))
+      .orderBy(asc(tenantGuarantorAdmins.sortOrder), asc(tenantGuarantorAdmins.id));
+
+    const [bot] = await db
+      .select({ botUsername: telegramBots.botUsername })
+      .from(telegramBots)
+      .where(eq(telegramBots.tenantId, tenantId))
+      .limit(1);
+
+    const [settings] = await db
+      .select({ listingFooterText: tenantSettings.listingFooterText })
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, tenantId))
+      .limit(1);
+
+    const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
+    const html = buildTelegramListingHtml({
+      listingCode: listing.listingCode,
+      type: listing.type,
+      title: listing.title,
+      priceUzs: listing.priceUzs,
+      exchangeAllowed: listing.exchangeAllowed,
+      exchangeOnly: listing.exchangeOnly,
+      googleLinked: listing.googleLinked,
+      gameCenterLinked: listing.gameCenterLinked,
+      teamStrength: listing.teamStrength,
+      description: listing.description,
+      ownerUsername: ownerRow?.username || null,
+      footerText: settings?.listingFooterText || '',
+      botUsername: bot?.botUsername || '',
+      guarantors: activeGuarantors.map((g) => ({
+        name: g.name,
+        telegramUsername: g.telegramUsername,
+        profileUrl: g.profileUrl,
+      })),
+      customEmojiIds,
+    });
+
+    res.json({
+      html,
+      visibleLength: telegramVisibleLength(html),
+    });
+  } catch (error) {
+    console.error('Preview listing error:', error);
+    res.status(500).json({ error: 'E’lon ko‘rinishini shakllantirib bo‘lmadi.' });
   }
 });
 
@@ -1273,6 +1352,28 @@ router.get('/telegram-settings', async (req: AuthedRequest, res) => {
       .where(eq(tenantGuarantorAdmins.tenantId, tenantId))
       .orderBy(asc(tenantGuarantorAdmins.sortOrder), asc(tenantGuarantorAdmins.id));
 
+    const activeGuarantors = guarantors.filter((g) => g.isActive);
+    const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
+    const previewHtml = buildTelegramListingHtml({
+      listingCode: 'PREVIEW',
+      type: 'SELL',
+      priceUzs: 390000,
+      exchangeAllowed: false,
+      exchangeOnly: false,
+      googleLinked: false,
+      gameCenterLinked: false,
+      description: 'Akaunt haqida qo‘shimcha izoh shu yerda chiqadi...',
+      ownerUsername: null,
+      footerText: settings?.listingFooterText || '',
+      botUsername: bot?.botUsername || '',
+      guarantors: activeGuarantors.map((g) => ({
+        name: g.name,
+        telegramUsername: g.telegramUsername,
+        profileUrl: g.profileUrl,
+      })),
+      customEmojiIds,
+    });
+
     res.json({
       channel: settings || {
         channelUsername: null,
@@ -1284,6 +1385,7 @@ router.get('/telegram-settings', async (req: AuthedRequest, res) => {
       },
       bot: bot || null,
       guarantors,
+      previewHtml,
     });
   } catch (error) {
     console.error('Get telegram settings error:', error);

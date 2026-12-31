@@ -1926,42 +1926,48 @@ function TelegramSettingsView({
           <p className="text-xs text-slate-500">
             Kanalga yuboriladigan real post ushbu tenant sozlamalari asosida avtomatik shakllantiriladi.
           </p>
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 text-xs space-y-2 leading-relaxed">
-            <p className="font-semibold">SOTILADI · #EF-0001</p>
-            <p className="font-semibold">eFootball Akkaunt sarlavhasi</p>
-            <p><span className="font-semibold">Narxi:</span> 1 000 000 so‘m</p>
-            <p><span className="font-semibold">Google:</span> Ulangan</p>
-            <p><span className="font-semibold">Game Center:</span> Ulanmagan</p>
-            <p><span className="font-semibold">Obmen:</span> Mavjud</p>
-            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1">
-              <p className="font-semibold">Rasmiy garant adminlar:</p>
-              {activeGuarantors.length === 0 ? (
-                <p className="text-amber-700 dark:text-amber-400 italic">Garant adminlar mavjud emas.</p>
-              ) : (
-                activeGuarantors.map((g) => (
-                  <p key={g.id}>
-                    • {g.name}{' '}
-                    <a
-                      href={g.profileUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-emerald-700 dark:text-emerald-400 font-mono underline"
-                    >
-                      ({g.telegramUsername})
-                    </a>
-                  </p>
-                ))
-              )}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 text-xs space-y-2.5 leading-relaxed">
+            <p className="font-bold text-sm">#SOTILADI</p>
+            <div className="space-y-0.5">
+              <p>💵 <span className="font-semibold">Narx:</span> 390 000 so‘m</p>
+              <p>🔄 <span className="font-semibold">Obmen ko‘rish:</span> Yo‘q</p>
+              <p>⚠️ <span className="font-semibold">Google &amp; Game Center:</span> Toza</p>
+              <p>☎️ <span className="font-semibold">Murojaat:</span> <span className="text-slate-500">Username mavjud emas</span></p>
             </div>
-            {channelMeta.listingFooterText && (
-              <p className="pt-1 italic text-slate-500">{channelMeta.listingFooterText}</p>
-            )}
-            <p className="pt-1">
-              E’lon joylash:{' '}
-              <span className="font-mono text-emerald-700 dark:text-emerald-400">
-                {botInfo?.botUsername ? `@${botInfo.botUsername}` : 'Bot biriktirilmagan'}
-              </span>
-            </p>
+            <div className="space-y-1">
+              <p>📝 <span className="font-semibold">Qo‘shilgan ma’lumot:</span></p>
+              <blockquote className="rounded-r-lg border-l-4 border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-slate-700 dark:text-slate-300">
+                Akaunt haqida qo‘shimcha izoh shu yerda chiqadi...
+              </blockquote>
+            </div>
+            <blockquote className="rounded-r-lg border-l-4 border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2.5 space-y-2 text-slate-800 dark:text-slate-200">
+              <div className="space-y-0.5">
+                <p className="font-bold">♻️ OLDI SOTDI GARANT ADMINLAR</p>
+                {activeGuarantors.length === 0 ? (
+                  <p className="text-amber-700 dark:text-amber-400 italic">Garant adminlar biriktirilmagan.</p>
+                ) : (
+                  activeGuarantors.map((g) => (
+                    <p key={g.id}>
+                      ▪️{' '}
+                      <a
+                        href={g.profileUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-emerald-700 dark:text-emerald-400 font-mono hover:underline"
+                      >
+                        {g.telegramUsername}
+                      </a>
+                    </p>
+                  ))
+                )}
+              </div>
+              <div className="space-y-0.5">
+                <p className="font-bold">🔻 ELON BERISH UCHUN BOTIMIZ</p>
+                <p className="font-mono text-emerald-700 dark:text-emerald-400">
+                  {botInfo?.botUsername ? `@${botInfo.botUsername.replace(/^@+/, '')}` : 'Bot biriktirilmagan'}
+                </p>
+              </div>
+            </blockquote>
           </div>
         </div>
       </div>

@@ -54,9 +54,14 @@ const DEFAULT_TEMPLATES = [
   },
   {
     key: 'listing_format',
-    title: 'E’lon shabloni',
+    title: 'E’lon shabloni (Premium HTML)',
     content:
-      '⚽️ eFootball #{id} — {type}\n💰 Narxi: {price}\n🔗 Google: {google}\n🎮 Game Center: {game_center}\n🔄 Obmen: {exchange}\n📝 Izoh: {description}\n\n🛡 Garant admin: {guarantor}',
+      '<b>#{type}</b>\n\n💵 <b>Narx:</b> {price}\n🔄 <b>Obmen ko‘rish:</b> {exchange}\n⚠️ <b>Google &amp; Game Center:</b> {security}\n☎️ <b>Murojaat:</b> {contact}\n\n📝 <b>Qo‘shilgan ma’lumot:</b>\n<blockquote>{description}</blockquote>\n\n<blockquote>♻️ <b>OLDI SOTDI GARANT ADMINLAR</b>\n{guarantors}\n\n🔻 <b>ELON BERISH UCHUN BOTIMIZ</b>\n{bot_username}</blockquote>',
+  },
+  {
+    key: 'listing_custom_emojis',
+    title: 'E’lon Custom Emoji ID lari (JSON)',
+    content: '{}',
   },
   {
     key: 'guarantor_footer',
