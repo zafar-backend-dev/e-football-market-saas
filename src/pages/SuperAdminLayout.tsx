@@ -43,6 +43,7 @@ import {
 } from '../components/ui.tsx';
 import SystemSettingsPanel from '../components/SystemSettingsPanel.tsx';
 import { HamyonMonitoringPanel } from '../components/HamyonMonitoringPanel.tsx';
+import { HamyonSettingsTab } from '../components/HamyonSettingsTab.tsx';
 import ProjectKnowledgeCenter from '../components/ProjectKnowledgeCenter.tsx';
 import { HelpProvider } from '../contexts/HelpContext.tsx';
 import HelpButton, { ColLabel } from '../components/HelpButton.tsx';
@@ -483,6 +484,7 @@ function BotsAndTenantsView({
   const [rows, setRows] = useState<SuperClientRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
+  const [hamyonTarget, setHamyonTarget] = useState<{ tenantId: number; name: string } | null>(null);
 
   // Bot Constructor Form State
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -732,6 +734,16 @@ function BotsAndTenantsView({
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHamyonTarget({ tenantId: r.tenant.id, name: r.tenant.name })
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
+                          title="Tenant Hamyon API sozlamalari"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" /> Hamyon API
+                        </button>
                         <Link
                           to={`/webapp/${r.tenant.slug}`}
                           className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
@@ -974,6 +986,21 @@ function BotsAndTenantsView({
           </div>
         </form>
       </Modal>
+
+      <Modal
+        open={Boolean(hamyonTarget)}
+        onClose={() => setHamyonTarget(null)}
+        title={hamyonTarget ? `Hamyon API — ${hamyonTarget.name}` : 'Hamyon API'}
+      >
+        {hamyonTarget && (
+          <HamyonSettingsTab
+            authFetch={authFetch}
+            toast={toast}
+            initialTenantId={hamyonTarget.tenantId}
+            embedded
+          />
+        )}
+      </Modal>
     </div>
   );
 }
@@ -989,6 +1016,7 @@ function ClientAdminsView({
   const [rows, setRows] = useState<SuperClientRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [resetTarget, setResetTarget] = useState<SuperClientRow | null>(null);
+  const [hamyonTarget, setHamyonTarget] = useState<{ tenantId: number; name: string } | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [mustChange, setMustChange] = useState(true);
 
@@ -1094,34 +1122,45 @@ function ClientAdminsView({
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      {r.admin && (
-                        <div className="inline-flex items-center gap-2">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setResetTarget(r)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                            >
-                              <KeyRound className="h-3.5 w-3.5" /> Parolni reset
-                            </button>
-                            <HelpButton contextKey="sa.clients.reset_password" />
-                          </div>
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => toggleBlock(r)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                            >
-                              {r.admin.status === 'ACTIVE' ? (
-                                <><ShieldBan className="h-3.5 w-3.5 text-rose-600" /> Bloklash</>
-                              ) : (
-                                <><ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Faollashtirish</>
-                              )}
-                            </button>
-                            <HelpButton page="Client Adminlar" section="Amallar" elementType="BUTTON" field="Bloklash / Faollashtirish" fieldKey="sa_ca_toggle_block" description="Faqat Client Adminning panelga kirishini bloklaydi yoki ochadi. Telegram bot tokeni va sozlamalari saqlanib qoladi." />
-                          </div>
-                        </div>
-                      )}
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setHamyonTarget({ tenantId: r.tenant.id, name: r.tenant.name })
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" /> Hamyon API
+                        </button>
+                        {r.admin && (
+                          <>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setResetTarget(r)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                              >
+                                <KeyRound className="h-3.5 w-3.5" /> Parolni reset
+                              </button>
+                              <HelpButton contextKey="sa.clients.reset_password" />
+                            </div>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleBlock(r)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                              >
+                                {r.admin.status === 'ACTIVE' ? (
+                                  <><ShieldBan className="h-3.5 w-3.5 text-rose-600" /> Bloklash</>
+                                ) : (
+                                  <><ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Faollashtirish</>
+                                )}
+                              </button>
+                              <HelpButton page="Client Adminlar" section="Amallar" elementType="BUTTON" field="Bloklash / Faollashtirish" fieldKey="sa_ca_toggle_block" description="Faqat Client Adminning panelga kirishini bloklaydi yoki ochadi. Telegram bot tokeni va sozlamalari saqlanib qoladi." />
+                            </div>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1175,6 +1214,21 @@ function ClientAdminsView({
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(hamyonTarget)}
+        onClose={() => setHamyonTarget(null)}
+        title={hamyonTarget ? `Hamyon API — ${hamyonTarget.name}` : 'Hamyon API'}
+      >
+        {hamyonTarget && (
+          <HamyonSettingsTab
+            authFetch={authFetch}
+            toast={toast}
+            initialTenantId={hamyonTarget.tenantId}
+            embedded
+          />
+        )}
       </Modal>
     </div>
   );

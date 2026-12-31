@@ -6,13 +6,14 @@ import {
   paymentCallbacks,
   telegramBots,
   tenants,
-  tenantSettings,
   tenantUsers,
 } from '../db/schema.ts';
 import { decryptSecret, verifyAccessToken, verifyTelegramInitData } from '../lib/crypto.ts';
 import {
   HamyonCallbackService,
   PaymentOrchestrator,
+  safeCardHolderOrEmpty,
+  safeCardNumberOrEmpty,
   type HamyonCallbackInput,
 } from '../lib/hamyon-engine.ts';
 
@@ -115,8 +116,8 @@ function serializeOrderPublic(order: Record<string, unknown>) {
     currency: order['currency'] || 'UZS',
     status: order['status'],
     providerStatus: order['providerStatus'] || null,
-    cardNumber: order['cardNumber'] || '',
-    cardHolder: order['cardHolder'] || '',
+    cardNumber: safeCardNumberOrEmpty(String(order['cardNumber'] || '')),
+    cardHolder: safeCardHolderOrEmpty(String(order['cardHolder'] || '')),
     providerMetadata: order['providerMetadata'] || null,
     expiresAt: order['expiresAt'],
     paidAt: order['paidAt'] || null,
@@ -154,20 +155,12 @@ router.post('/payments/create', async (req, res) => {
   }
 
   try {
-    const [settings] = await db
-      .select()
-      .from(tenantSettings)
-      .where(eq(tenantSettings.tenantId, caller.tenantId))
-      .limit(1);
-
     const created = await PaymentOrchestrator.createOrder({
       tenantId: caller.tenantId,
       userId: targetUserId,
       paymentType: parsed.data.paymentType,
       baseAmountUzs: parsed.data.amount,
       listingId: parsed.data.listingId ?? null,
-      fallbackCardNumber: settings?.cardNumber || '',
-      fallbackCardHolder: settings?.cardHolder || '',
     });
 
     res.status(created.ok ? 201 : 502).json({

@@ -1,22 +1,20 @@
-import { getRuntimeConfig } from './config-store.ts';
 import {
+  getTenantHamyonConfig,
+  getTenantHamyonStatusSummary,
   HamyonApiClient,
   type HamyonFetchFn,
   type HamyonTestResult,
+  type TenantHamyonStatusSummary,
 } from './hamyon-engine.ts';
 
-// Thin compatibility facade over HamyonApiClient / DB-driven runtime snapshot.
-// Zero hardcoded credentials or non-Hamyon providers.
+// Per-tenant compatibility facade over HamyonApiClient / getTenantHamyonConfig.
+// Global Hamyon API configuration is permanently disabled — ZERO global fallback.
 
-export interface HamyonStatus {
-  configured: boolean;
-  enabled: boolean;
-  endpointHost: string | null;
-  mode: 'LIVE' | 'DISABLED' | 'AWAITING_CONFIG';
-  connectionStatus: string;
-  lastVerifiedAt: string | null;
-  lastError: string | null;
-}
+export type HamyonStatus = Omit<TenantHamyonStatusSummary, 'configStatus' | 'cardConfigured' | 'cardHolderSet'> & {
+  configStatus?: TenantHamyonStatusSummary['configStatus'];
+  cardConfigured?: boolean;
+  cardHolderSet?: boolean;
+};
 
 export interface HamyonVerifyResult {
   verified: boolean;
@@ -28,54 +26,47 @@ export interface HamyonVerifyResult {
 export type { HamyonTestResult };
 export type PaymentFetchFn = HamyonFetchFn;
 
+/**
+ * Global Hamyon API is disabled. Always returns honest GLOBAL_DISABLED status.
+ * Use getTenantHamyonStatus(tenantId) for per-tenant status.
+ */
 export function getHamyonConfigStatus(): HamyonStatus {
-  const cfg = getRuntimeConfig().hamyon;
-  let host: string | null = null;
-  if (cfg.baseUrl) {
-    try {
-      const parsed = new URL(cfg.baseUrl);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        host = parsed.host;
-      }
-    } catch {
-      host = null;
-    }
-  }
-
-  const hasCredentials = Boolean(host && cfg.shopId && cfg.shopKey);
-  const mode: HamyonStatus['mode'] = !hasCredentials
-    ? 'AWAITING_CONFIG'
-    : cfg.isEnabled
-      ? 'LIVE'
-      : 'DISABLED';
-
   return {
-    configured: hasCredentials,
-    enabled: hasCredentials && cfg.isEnabled,
-    endpointHost: host,
-    mode,
-    connectionStatus: cfg.connectionStatus,
-    lastVerifiedAt: cfg.lastVerifiedAt ? cfg.lastVerifiedAt.toISOString() : null,
-    lastError: cfg.lastError,
+    configured: false,
+    enabled: false,
+    configStatus: 'DISABLED',
+    endpointHost: null,
+    mode: 'DISABLED',
+    connectionStatus: 'GLOBAL_DISABLED',
+    lastVerifiedAt: null,
+    lastError: 'Global Hamyon API faolsizlantirilgan. Har bir tenant alohida sozlanadi.',
+    cardConfigured: false,
+    cardHolderSet: false,
   };
+}
+
+export async function getTenantHamyonStatus(tenantId: number): Promise<TenantHamyonStatusSummary> {
+  return getTenantHamyonStatusSummary(tenantId);
 }
 
 export async function verifyPaymentWithHamyon(
   params: {
+    tenantId: number;
     providerPaymentId?: string | null;
     expectedAmountUzs: number;
   },
   fetchImpl?: PaymentFetchFn,
 ): Promise<HamyonVerifyResult> {
-  const cfg = getRuntimeConfig().hamyon;
-  if (!cfg.baseUrl || !cfg.shopId || !cfg.shopKey || !cfg.isEnabled) {
+  const cfg = await getTenantHamyonConfig(params.tenantId);
+  if (cfg.configStatus !== 'CONFIGURED') {
     return {
       verified: false,
       status: 'RECONCILIATION_REQUIRED',
       message:
-        !cfg.isEnabled && cfg.baseUrl && cfg.shopId && cfg.shopKey
-          ? 'Hamyon API integratsiyasi vaqtincha o‘chirilgan.'
-          : 'Hamyon API (shop_id / shop_key / base_url) hali sozlanmagan.',
+        cfg.configError ||
+        (cfg.configStatus === 'DISABLED'
+          ? 'Ushbu tenant uchun Hamyon API faolsizlantirilgan.'
+          : 'Ushbu tenant uchun Hamyon API hali sozlanmagan.'),
     };
   }
   if (!params.providerPaymentId) {
@@ -119,7 +110,7 @@ export async function verifyPaymentWithHamyon(
 }
 
 export async function testHamyonConnection(
-  override?: {
+  params: {
     baseUrl?: string;
     apiKey?: string;
     merchantId?: string;
@@ -130,9 +121,9 @@ export async function testHamyonConnection(
 ): Promise<HamyonTestResult> {
   return HamyonApiClient.testConnection(
     {
-      baseUrl: override?.baseUrl,
-      shopId: override?.shopId ?? override?.merchantId,
-      shopKey: override?.shopKey ?? override?.apiKey,
+      baseUrl: params?.baseUrl,
+      shopId: params?.shopId ?? params?.merchantId,
+      shopKey: params?.shopKey ?? params?.apiKey,
     },
     fetchImpl,
   );

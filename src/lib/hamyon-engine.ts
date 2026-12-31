@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   balanceLedger,
@@ -15,12 +15,7 @@ import {
   telegramBots,
   tenantUsers,
 } from '../db/schema.ts';
-import {
-  getRuntimeConfig,
-  parseDecryptedCredentials,
-  reloadConfigFromDb,
-  type HamyonRuntimeCredentials,
-} from './config-store.ts';
+import { reloadConfigFromDb } from './config-store.ts';
 import { decryptSecret, generateCode, sha256Hex } from './crypto.ts';
 import { isValidBotTokenFormat, telegramSendMessage } from './telegram.ts';
 import { broadcastToSuperAdmin, broadcastToTenant } from './ws.ts';
@@ -58,6 +53,13 @@ export type HamyonFetchFn = (
   text?: () => Promise<string>;
 }>;
 
+export type TenantHamyonConfigStatus =
+  | 'CONFIGURED'
+  | 'NOT_CONFIGURED'
+  | 'DISABLED'
+  | 'INVALID_CONFIGURATION'
+  | 'DECRYPTION_FAILED';
+
 export interface HamyonEffectiveConfig {
   integrationId: number | null;
   tenantId: number | null;
@@ -67,10 +69,81 @@ export interface HamyonEffectiveConfig {
   shopKey: string;
   prepareUrl: string;
   completeUrl: string;
+  cardNumber: string;
+  cardHolder: string;
   isEnabled: boolean;
+  configStatus: TenantHamyonConfigStatus;
+  configError: string | null;
   connectionStatus: string;
   lastVerifiedAt: Date | null;
   lastError: string | null;
+}
+
+export interface TenantHamyonStatusSummary {
+  configured: boolean;
+  enabled: boolean;
+  configStatus: TenantHamyonConfigStatus;
+  endpointHost: string | null;
+  mode: 'LIVE' | 'DISABLED' | 'AWAITING_CONFIG';
+  connectionStatus: string;
+  lastVerifiedAt: string | null;
+  lastError: string | null;
+  cardConfigured: boolean;
+  cardHolderSet: boolean;
+}
+
+// ==================== CARD REQUISITE HELPERS ====================
+export function normalizeCardNumber(raw: string | null | undefined): string {
+  return String(raw || '').replace(/\D+/g, '');
+}
+
+export function isPlaceholderCardNumber(raw: string | null | undefined): boolean {
+  const digits = normalizeCardNumber(raw);
+  if (!digits) return false;
+  return (
+    digits === '0000000000000000' ||
+    digits === '8600000000000000' ||
+    digits === '9860000000000000' ||
+    /^(\d)\1{15}$/.test(digits)
+  );
+}
+
+export function isValidCardNumber(raw: string | null | undefined): boolean {
+  const digits = normalizeCardNumber(raw);
+  return /^\d{16}$/.test(digits) && !isPlaceholderCardNumber(digits);
+}
+
+export function formatCardNumber(raw: string | null | undefined): string {
+  const digits = normalizeCardNumber(raw);
+  if (!digits) return '';
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ').trim();
+}
+
+export function maskCardNumber(raw: string | null | undefined): string {
+  const digits = normalizeCardNumber(raw);
+  if (digits.length < 8) return digits ? '****' : '';
+  return `${digits.slice(0, 4)} **** **** ${digits.slice(-4)}`;
+}
+
+export function normalizeCardHolder(raw: string | null | undefined): string {
+  return String(raw || '').trim().replace(/\s+/g, ' ');
+}
+
+export function isPlaceholderCardHolder(raw: string | null | undefined): boolean {
+  const clean = normalizeCardHolder(raw).toUpperCase();
+  return clean === 'KARTA EGASI' || clean === 'CARD HOLDER';
+}
+
+export function safeCardNumberOrEmpty(raw: string | null | undefined): string {
+  const digits = normalizeCardNumber(raw);
+  if (!digits || isPlaceholderCardNumber(digits)) return '';
+  return digits;
+}
+
+export function safeCardHolderOrEmpty(raw: string | null | undefined): string {
+  const clean = normalizeCardHolder(raw);
+  if (!clean || isPlaceholderCardHolder(clean)) return '';
+  return clean;
 }
 
 export interface HamyonCreateResponse {
@@ -165,129 +238,378 @@ export const HamyonSignatureVerifier = {
   },
 };
 
-// ==================== 2. CONFIGURATION SERVICE ====================
-export const HamyonConfigurationService = {
-  async getForTenant(tenantId: number | null): Promise<HamyonEffectiveConfig> {
-    // 1. Check tenant-specific Hamyon integration row first (if tenant has its own shop)
-    if (tenantId) {
-      const [tenantRow] = await db
-        .select()
-        .from(integrationSettings)
-        .where(
-          and(
-            eq(integrationSettings.integrationType, 'HAMYON_API'),
-            eq(integrationSettings.tenantId, tenantId),
-          ),
-        )
-        .limit(1);
-      if (tenantRow) {
-        return this.mapRow(tenantRow);
-      }
-    }
+// ==================== 2. STRICT PER-TENANT CONFIGURATION SERVICE ====================
+function emptyTenantConfig(
+  tenantId: number | null,
+  configStatus: TenantHamyonConfigStatus,
+  configError: string | null,
+): HamyonEffectiveConfig {
+  return {
+    integrationId: null,
+    tenantId,
+    scopeKey: tenantId ? `tenant:${tenantId}` : 'invalid',
+    baseUrl: '',
+    shopId: '',
+    shopKey: '',
+    prepareUrl: '',
+    completeUrl: '',
+    cardNumber: '',
+    cardHolder: '',
+    isEnabled: false,
+    configStatus,
+    configError,
+    connectionStatus: configStatus,
+    lastVerifiedAt: null,
+    lastError: configError,
+  };
+}
 
-    // 2. Fallback to global DB-driven snapshot (reloaded atomically on change)
-    const snap: HamyonRuntimeCredentials = getRuntimeConfig().hamyon;
-    if (snap.integrationId !== null) {
-      return {
-        integrationId: snap.integrationId,
-        tenantId: null,
-        scopeKey: snap.shopId ? `shop:${snap.shopId}` : 'global',
-        baseUrl: snap.baseUrl.replace(/\/+$/, ''),
-        shopId: snap.shopId,
-        shopKey: snap.shopKey,
-        prepareUrl: snap.prepareUrl,
-        completeUrl: snap.completeUrl,
-        isEnabled: snap.isEnabled,
-        connectionStatus: snap.connectionStatus,
-        lastVerifiedAt: snap.lastVerifiedAt,
-        lastError: snap.lastError,
-      };
-    }
-
-    // 3. Ensure fresh DB read if snapshot wasn't hydrated yet
-    const [globalRow] = await db
-      .select()
-      .from(integrationSettings)
-      .where(
-        and(
-          eq(integrationSettings.integrationType, 'HAMYON_API'),
-          isNull(integrationSettings.tenantId),
-        ),
-      )
-      .limit(1);
-    if (globalRow) return this.mapRow(globalRow);
-
+function decryptHamyonShopKeyStrict(encryptedCredentials: string): {
+  ok: boolean;
+  shopKey: string;
+  error?: string;
+} {
+  if (!encryptedCredentials) {
+    return { ok: true, shopKey: '' };
+  }
+  try {
+    const raw = decryptSecret(encryptedCredentials);
+    if (!raw) return { ok: true, shopKey: '' };
+    const parsed = JSON.parse(raw) as { apiKey?: unknown; apiSecret?: unknown; shopKey?: unknown };
+    const shopKey = String(parsed.shopKey ?? parsed.apiKey ?? parsed.apiSecret ?? '').trim();
+    return { ok: true, shopKey };
+  } catch {
     return {
-      integrationId: null,
-      tenantId: null,
-      scopeKey: 'global',
-      baseUrl: '',
-      shopId: '',
+      ok: false,
       shopKey: '',
-      prepareUrl: '',
-      completeUrl: '',
-      isEnabled: false,
-      connectionStatus: 'NOT_CONFIGURED',
-      lastVerifiedAt: null,
-      lastError: null,
+      error: 'Tenant Shop Key shifrdan chiqarilmadi (DECRYPTION_FAILED).',
     };
+  }
+}
+
+export function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    host === '169.254.169.254' ||
+    host === 'metadata.google.internal' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^127\./.test(host) || /^169\.254\./.test(host)) {
+    return true;
+  }
+  const m172 = /^172\.(\d{1,3})\./.exec(host);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+export function validateHamyonBaseUrl(rawUrl: string, requireHttps = true): {
+  ok: boolean;
+  url?: URL;
+  error?: string;
+} {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Hamyon API Base URL kiritilmagan.' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Hamyon API Base URL formati noto‘g‘ri.' };
+  }
+  if (requireHttps && parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Hamyon API Base URL faqat HTTPS protokolida bo‘lishi shart.' };
+  }
+  if (!requireHttps && parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, error: 'Hamyon API Base URL faqat HTTPS/HTTP protokolida bo‘lishi kerak.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'Base URL ichida login yoki parol bo‘lishi mumkin emas.' };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, error: 'Base URL query parametrlarisiz ko‘rsatilishi kerak.' };
+  }
+  if (isPrivateOrLoopbackHost(parsed.hostname)) {
+    return { ok: false, error: 'Ichki yoki mahalliy (localhost/private) manzillarga ruxsat berilmaydi.' };
+  }
+  return { ok: true, url: parsed };
+}
+
+function sanitizeBaseUrl(rawUrl: string): URL | null {
+  const check = validateHamyonBaseUrl(rawUrl, true);
+  return check.ok && check.url ? check.url : null;
+}
+
+function mapTenantHamyonRow(row: typeof integrationSettings.$inferSelect): HamyonEffectiveConfig {
+  const tenantId = row.tenantId ?? null;
+  const meta = (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as {
+    shopId?: string;
+    merchantId?: string;
+    prepareUrl?: string;
+    completeUrl?: string;
+    callbackUrl?: string;
+    cardNumber?: string;
+    cardHolder?: string;
+  };
+  const shopId = (meta.shopId || meta.merchantId || '').trim();
+  const baseUrl = (row.baseUrl || '').trim().replace(/\/+$/, '');
+  const cardNumber = safeCardNumberOrEmpty(meta.cardNumber);
+  const cardHolder = safeCardHolderOrEmpty(meta.cardHolder);
+  const prepareUrl = (meta.prepareUrl || '').trim();
+  const completeUrl = (meta.completeUrl || meta.callbackUrl || '').trim();
+  const scopeKey = shopId ? `tenant:${tenantId}:shop:${shopId}` : `tenant:${tenantId}`;
+
+  const dec = decryptHamyonShopKeyStrict(row.encryptedCredentials);
+  if (!dec.ok) {
+    return {
+      integrationId: row.id,
+      tenantId,
+      scopeKey,
+      baseUrl,
+      shopId,
+      shopKey: '',
+      prepareUrl,
+      completeUrl,
+      cardNumber,
+      cardHolder,
+      isEnabled: Boolean(row.isEnabled),
+      configStatus: 'DECRYPTION_FAILED',
+      configError: dec.error || 'DECRYPTION_FAILED',
+      connectionStatus: 'ERROR',
+      lastVerifiedAt: row.lastVerifiedAt ?? null,
+      lastError: dec.error || 'DECRYPTION_FAILED',
+    };
+  }
+
+  const shopKey = dec.shopKey;
+  if (!row.isEnabled) {
+    return {
+      integrationId: row.id,
+      tenantId,
+      scopeKey,
+      baseUrl,
+      shopId,
+      shopKey,
+      prepareUrl,
+      completeUrl,
+      cardNumber,
+      cardHolder,
+      isEnabled: false,
+      configStatus: 'DISABLED',
+      configError: 'Ushbu tenant uchun Hamyon API faolsizlantirilgan.',
+      connectionStatus: row.connectionStatus || 'DISABLED',
+      lastVerifiedAt: row.lastVerifiedAt ?? null,
+      lastError: row.lastError ?? null,
+    };
+  }
+
+  if (!baseUrl || !shopId || !shopKey) {
+    return {
+      integrationId: row.id,
+      tenantId,
+      scopeKey,
+      baseUrl,
+      shopId,
+      shopKey,
+      prepareUrl,
+      completeUrl,
+      cardNumber,
+      cardHolder,
+      isEnabled: true,
+      configStatus: 'INVALID_CONFIGURATION',
+      configError: 'Tenant Hamyon API sozlamalari to‘liq emas (Base URL, Shop ID yoki Shop Key yetishmayapti).',
+      connectionStatus: row.connectionStatus || 'NOT_CONFIGURED',
+      lastVerifiedAt: row.lastVerifiedAt ?? null,
+      lastError: row.lastError ?? null,
+    };
+  }
+
+  const urlCheck = validateHamyonBaseUrl(baseUrl, true);
+  if (!urlCheck.ok) {
+    return {
+      integrationId: row.id,
+      tenantId,
+      scopeKey,
+      baseUrl,
+      shopId,
+      shopKey,
+      prepareUrl,
+      completeUrl,
+      cardNumber,
+      cardHolder,
+      isEnabled: true,
+      configStatus: 'INVALID_CONFIGURATION',
+      configError: urlCheck.error || 'Tenant Hamyon API Base URL noto‘g‘ri.',
+      connectionStatus: 'ERROR',
+      lastVerifiedAt: row.lastVerifiedAt ?? null,
+      lastError: urlCheck.error || null,
+    };
+  }
+
+  return {
+    integrationId: row.id,
+    tenantId,
+    scopeKey,
+    baseUrl,
+    shopId,
+    shopKey,
+    prepareUrl,
+    completeUrl,
+    cardNumber,
+    cardHolder,
+    isEnabled: true,
+    configStatus: 'CONFIGURED',
+    configError: null,
+    connectionStatus: row.connectionStatus || 'CONFIGURED',
+    lastVerifiedAt: row.lastVerifiedAt ?? null,
+    lastError: row.lastError ?? null,
+  };
+}
+
+/**
+ * Pure strict resolver used by both DB service and unit tests.
+ * NEVER falls back to any global (tenant_id IS NULL) configuration.
+ */
+export function resolveTenantHamyonConfigFromRow(
+  tenantId: number | null | undefined,
+  row: typeof integrationSettings.$inferSelect | null | undefined,
+): HamyonEffectiveConfig {
+  if (!tenantId || !Number.isInteger(tenantId) || tenantId <= 0) {
+    return emptyTenantConfig(
+      null,
+      'NOT_CONFIGURED',
+      'Tenant identifikatori ko‘rsatilmagan. Global Hamyon API fallback taqiqlangan.',
+    );
+  }
+  if (!row || row.tenantId !== tenantId || row.integrationType !== 'HAMYON_API') {
+    return emptyTenantConfig(
+      tenantId,
+      'NOT_CONFIGURED',
+      'Ushbu tenant uchun Hamyon API hali sozlanmagan.',
+    );
+  }
+  return mapTenantHamyonRow(row);
+}
+
+/**
+ * Strict Per-Tenant Hamyon API configuration loader.
+ * Rules:
+ *  - tenantId is mandatory (> 0 integer).
+ *  - Queries ONLY integration_settings WHERE integration_type='HAMYON_API' AND tenant_id = tenantId.
+ *  - NEVER falls back to global (tenant_id IS NULL) rows or runtime global snapshots.
+ */
+export async function getTenantHamyonConfig(
+  tenantId: number | null | undefined,
+): Promise<HamyonEffectiveConfig> {
+  if (!tenantId || !Number.isInteger(tenantId) || tenantId <= 0) {
+    return emptyTenantConfig(
+      null,
+      'NOT_CONFIGURED',
+      'Tenant identifikatori ko‘rsatilmagan. Global Hamyon API fallback taqiqlangan.',
+    );
+  }
+
+  const [tenantRow] = await db
+    .select()
+    .from(integrationSettings)
+    .where(
+      and(
+        eq(integrationSettings.integrationType, 'HAMYON_API'),
+        eq(integrationSettings.tenantId, tenantId),
+      ),
+    )
+    .limit(1);
+
+  return resolveTenantHamyonConfigFromRow(tenantId, tenantRow ?? null);
+}
+
+export function buildHamyonStatusSummaryFromConfig(
+  cfg: HamyonEffectiveConfig,
+): TenantHamyonStatusSummary {
+  let host: string | null = null;
+  if (cfg.baseUrl) {
+    try {
+      const parsed = new URL(cfg.baseUrl);
+      if (parsed.protocol === 'https:') host = parsed.host;
+    } catch {
+      host = null;
+    }
+  }
+  const hasCredentials = Boolean(host && cfg.shopId && cfg.shopKey);
+  const mode: TenantHamyonStatusSummary['mode'] =
+    cfg.configStatus === 'CONFIGURED'
+      ? 'LIVE'
+      : cfg.configStatus === 'DISABLED'
+        ? 'DISABLED'
+        : 'AWAITING_CONFIG';
+
+  return {
+    configured: hasCredentials && cfg.configStatus !== 'DECRYPTION_FAILED',
+    enabled: cfg.configStatus === 'CONFIGURED',
+    configStatus: cfg.configStatus,
+    endpointHost: host,
+    mode,
+    connectionStatus: cfg.connectionStatus,
+    lastVerifiedAt: cfg.lastVerifiedAt ? cfg.lastVerifiedAt.toISOString() : null,
+    lastError: cfg.lastError,
+    cardConfigured: Boolean(cfg.cardNumber),
+    cardHolderSet: Boolean(cfg.cardHolder),
+  };
+}
+
+export async function getTenantHamyonStatusSummary(
+  tenantId: number | null | undefined,
+): Promise<TenantHamyonStatusSummary> {
+  const cfg = await getTenantHamyonConfig(tenantId);
+  return buildHamyonStatusSummaryFromConfig(cfg);
+}
+
+export const HamyonConfigurationService = {
+  /**
+   * Strictly resolves configuration for the given tenant ONLY.
+   * Global fallback (tenant_id IS NULL / runtime snapshot) has been completely removed.
+   */
+  async getForTenant(tenantId: number | null | undefined): Promise<HamyonEffectiveConfig> {
+    return getTenantHamyonConfig(tenantId);
   },
 
+  /**
+   * Lists ONLY tenant-scoped HAMYON_API configurations (never returns global tenant_id IS NULL rows).
+   */
   async findByShopId(shopId: string): Promise<HamyonEffectiveConfig[]> {
     const clean = shopId.trim();
     const rows = await db
       .select()
       .from(integrationSettings)
-      .where(eq(integrationSettings.integrationType, 'HAMYON_API'));
-    const mapped = rows.map((r) => this.mapRow(r));
+      .where(
+        and(
+          eq(integrationSettings.integrationType, 'HAMYON_API'),
+          isNotNull(integrationSettings.tenantId),
+        ),
+      );
+    const mapped = rows.map((r) => mapTenantHamyonRow(r));
     if (!clean) return mapped;
     return mapped.filter((m) => m.shopId === clean);
   },
 
   mapRow(row: typeof integrationSettings.$inferSelect): HamyonEffectiveConfig {
-    const creds = parseDecryptedCredentials(row.encryptedCredentials);
-    const meta = (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as {
-      shopId?: string;
-      merchantId?: string;
-      prepareUrl?: string;
-      completeUrl?: string;
-      callbackUrl?: string;
-    };
-    const shopId = (meta.shopId || meta.merchantId || '').trim();
-    const shopKey = (creds.apiKey || creds.apiSecret || '').trim();
-    return {
-      integrationId: row.id,
-      tenantId: row.tenantId ?? null,
-      scopeKey: shopId ? `shop:${shopId}` : row.tenantId ? `tenant:${row.tenantId}` : 'global',
-      baseUrl: (row.baseUrl || '').replace(/\/+$/, ''),
-      shopId,
-      shopKey,
-      prepareUrl: (meta.prepareUrl || '').trim(),
-      completeUrl: (meta.completeUrl || meta.callbackUrl || '').trim(),
-      isEnabled: Boolean(row.isEnabled),
-      connectionStatus: row.connectionStatus || 'NOT_CONFIGURED',
-      lastVerifiedAt: row.lastVerifiedAt ?? null,
-      lastError: row.lastError ?? null,
-    };
+    return mapTenantHamyonRow(row);
   },
 
   async reload(): Promise<void> {
     await reloadConfigFromDb();
   },
 };
-
-function sanitizeBaseUrl(rawUrl: string): URL | null {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    // Block SSRF targeting loopback or cloud metadata endpoints
-    const host = parsed.hostname.toLowerCase();
-    if (host === '169.254.169.254' || host === 'metadata.google.internal') return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
 
 function isDuplicateAmountError(msg?: string): boolean {
   const lower = (msg || '').toLowerCase();
@@ -540,15 +862,15 @@ export const HamyonApiClient = {
   /**
    * Non-destructive connectivity test using official read-only GET /payment/status.
    * Official Hamyon API docs do not expose a separate authenticated ping endpoint.
+   * STRICT: NEVER falls back to global (tenant_id IS NULL) configuration.
    */
   async testConnection(
-    override?: { baseUrl?: string; shopId?: string; shopKey?: string },
+    params: { baseUrl?: string; shopId?: string; shopKey?: string },
     fetchImpl?: HamyonFetchFn,
   ): Promise<HamyonTestResult> {
-    const cfg = await HamyonConfigurationService.getForTenant(null);
-    const baseUrl = (override?.baseUrl ?? cfg.baseUrl).trim();
-    const shopId = (override?.shopId ?? cfg.shopId).trim();
-    const shopKey = (override?.shopKey ?? cfg.shopKey).trim();
+    const baseUrl = (params?.baseUrl ?? '').trim();
+    const shopId = (params?.shopId ?? '').trim();
+    const shopKey = (params?.shopKey ?? '').trim();
 
     if (!baseUrl) {
       return {
@@ -557,23 +879,30 @@ export const HamyonApiClient = {
         message: 'Hamyon API Base URL kiritilmagan.',
       };
     }
-    if (!shopId || !shopKey) {
+    if (!shopId) {
       return {
         ok: false,
         status: 'NOT_CONFIGURED',
-        message: 'Shop ID yoki Shop Key kiritilmagan.',
+        message: 'Shop ID kiritilmagan.',
       };
     }
-    const parsed = sanitizeBaseUrl(baseUrl);
-    if (!parsed) {
+    if (!shopKey) {
+      return {
+        ok: false,
+        status: 'NOT_CONFIGURED',
+        message: 'Shop Key kiritilmagan.',
+      };
+    }
+    const urlCheck = validateHamyonBaseUrl(baseUrl, true);
+    if (!urlCheck.ok || !urlCheck.url) {
       return {
         ok: false,
         status: 'ERROR',
-        message: 'Hamyon API Base URL noto‘g‘ri (https://hamyon-api.uz formatida bo‘lishi kerak).',
+        message: urlCheck.error || 'Base URL noto‘g‘ri (https://hamyon-api.uz formatida bo‘lishi kerak).',
       };
     }
 
-    const url = new URL('/payment/status', parsed.origin);
+    const url = new URL('/payment/status', urlCheck.url.origin);
     url.searchParams.set('payment_id', '__connectivity_check__');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -587,8 +916,16 @@ export const HamyonApiClient = {
           ok: true,
           status: 'CONNECTED',
           httpStatus: resp.status,
-          message: `Hamyon API serveri bilan aloqa tasdiqlandi (HTTP ${resp.status}).`,
-          note: 'Rasmiy Hamyon API hujjatida alohida auth-ping endpointi yo‘q; shop_id va shop_key haqiqiyligi birinchi /payment/create so‘rovida tekshiriladi.',
+          message: 'Hamyon API bilan ulanish muvaffaqiyatli tekshirildi.',
+          note: 'Rasmiy Hamyon API hujjatida alohida auth-ping endpointi yo‘q; GET /payment/status orqali server mavjudligi tekshirildi. Shop ID va Shop Key haqiqiyligi birinchi /payment/create so‘rovida tasdiqlanadi.',
+        };
+      }
+      if (resp.status === 401 || resp.status === 403) {
+        return {
+          ok: false,
+          status: 'ERROR',
+          httpStatus: resp.status,
+          message: `Hamyon API ruxsat xatosi (HTTP ${resp.status}). Shop ID yoki Shop Key ni tekshiring.`,
         };
       }
       return {
@@ -604,7 +941,7 @@ export const HamyonApiClient = {
         message:
           error instanceof Error && error.name === 'AbortError'
             ? 'Hamyon API javob berish vaqti tugadi (timeout).'
-            : 'Hamyon API serveriga ulanib bo‘lmadi.',
+            : 'Hamyon API javob bermadi yoki serverga ulanib bo‘lmadi.',
       };
     } finally {
       clearTimeout(timer);
@@ -905,7 +1242,7 @@ export const PaymentOrchestrator = {
     providerMode: 'LIVE' | 'AWAITING_CONFIG' | 'DISABLED' | 'ERROR' | 'RECONCILIATION_REQUIRED';
     message: string;
   }> {
-    const cfg = await HamyonConfigurationService.getForTenant(params.tenantId);
+    const cfg = await getTenantHamyonConfig(params.tenantId);
     const [bot] = await db
       .select({ id: telegramBots.id })
       .from(telegramBots)
@@ -914,6 +1251,11 @@ export const PaymentOrchestrator = {
 
     const orderCode = generateCode(params.orderPrefix || (params.paymentType === 'BALANCE_TOPUP' ? 'TOP' : 'ORD'));
     const expiresAt = new Date(Date.now() + HAMYON_PAYMENT_WINDOW_MS);
+
+    // Single source of truth for Hamyon card details: ONLY this tenant's HAMYON_API configuration.
+    // Never uses placeholder card numbers, global config, or another tenant's card.
+    const tenantCardNumber = cfg.cardNumber || '';
+    const tenantCardHolder = cfg.cardHolder || '';
 
     // Step 1: Allocate atomic unique payable amount inside DB transaction
     const created = await db.transaction(async (tx) => {
@@ -940,8 +1282,8 @@ export const PaymentOrchestrator = {
           uniqueReference: generateCode('REF'),
           status: 'CREATED',
           providerName: 'HAMYON',
-          cardNumber: params.fallbackCardNumber || '',
-          cardHolder: params.fallbackCardHolder || '',
+          cardNumber: tenantCardNumber,
+          cardHolder: tenantCardHolder,
           expiresAt,
         })
         .returning();
@@ -952,22 +1294,37 @@ export const PaymentOrchestrator = {
       throw new Error('AMOUNT_COLLISION_EXHAUSTED');
     }
 
-    // If Hamyon API is not yet configured or disabled, honestly keep awaiting config (never fake PAID)
-    if (!cfg.baseUrl || !cfg.shopId || !cfg.shopKey || !cfg.isEnabled) {
-      const reason = !cfg.isEnabled && cfg.baseUrl && cfg.shopId && cfg.shopKey
-        ? 'Hamyon API integratsiyasi vaqtincha o‘chirilgan.'
-        : 'Hamyon API (shop_id / shop_key / base_url) hali sozlanmagan.';
+    // If this tenant's Hamyon API is not configured, disabled, invalid, or decryption failed — NEVER fallback to global!
+    if (cfg.configStatus !== 'CONFIGURED') {
+      const reason =
+        cfg.configError ||
+        (cfg.configStatus === 'DISABLED'
+          ? 'Ushbu tenant uchun Hamyon API faolsizlantirilgan.'
+          : cfg.configStatus === 'DECRYPTION_FAILED'
+            ? 'Tenant Hamyon API kalitini shifrdan chiqarib bo‘lmadi.'
+            : cfg.configStatus === 'INVALID_CONFIGURATION'
+              ? 'Tenant Hamyon API konfiguratsiyasi to‘liq yoki to‘g‘ri emas.'
+              : 'Ushbu tenant uchun Hamyon API hali sozlanmagan.');
+      const nextStatus =
+        cfg.configStatus === 'DECRYPTION_FAILED' || cfg.configStatus === 'INVALID_CONFIGURATION'
+          ? 'RECONCILIATION_REQUIRED'
+          : 'PENDING';
       const [updated] = await db
         .update(paymentOrders)
-        .set({ status: 'PENDING', lastError: reason, updatedAt: new Date() })
+        .set({ status: nextStatus, lastError: reason, updatedAt: new Date() })
         .where(eq(paymentOrders.id, created.order.id))
         .returning();
       return {
-        ok: true,
+        ok: false,
         order: updated || created.order,
         adjustmentUzs: created.adjustmentUzs,
-        providerMode: cfg.baseUrl && cfg.shopId && cfg.shopKey ? 'DISABLED' : 'AWAITING_CONFIG',
-        message: `${reason} Buyurtma yaratildi — administrator tekshiruvi talab etilishi mumkin.`,
+        providerMode:
+          cfg.configStatus === 'DISABLED'
+            ? 'DISABLED'
+            : cfg.configStatus === 'NOT_CONFIGURED'
+              ? 'AWAITING_CONFIG'
+              : 'RECONCILIATION_REQUIRED',
+        message: reason,
       };
     }
 
@@ -1016,13 +1373,15 @@ export const PaymentOrchestrator = {
       const nextExpiresAt = createRes.expireAt
         ? new Date(createRes.expireAt * 1000)
         : new Date(Date.now() + (createRes.expiresIn ?? 300) * 1000);
+      const resolvedCard = safeCardNumberOrEmpty(createRes.card) || tenantCardNumber;
       const [updated] = await db
         .update(paymentOrders)
         .set({
           status: 'PENDING',
           providerStatus: 'pending',
           providerTxId: createRes.paymentId,
-          cardNumber: createRes.card || created.order.cardNumber,
+          cardNumber: resolvedCard,
+          cardHolder: tenantCardHolder,
           expiresAt: nextExpiresAt,
           providerMetadata: createRes.safeMeta || null,
           lastError: null,
@@ -1191,10 +1550,19 @@ export const PaymentOrchestrator = {
       return { order, verified: false, message: 'To‘lov bekor qilingan.' };
     }
 
-    const cfg = await HamyonConfigurationService.getForTenant(order.tenantId);
+    const cfg = await getTenantHamyonConfig(order.tenantId);
 
-    // If order has a live Hamyon payment_id, check official GET /payment/status
-    if (order.providerTxId && cfg.baseUrl) {
+    // If tenant config is missing or undecryptable, never use global or another tenant's config.
+    if (order.providerTxId && cfg.configStatus === 'DECRYPTION_FAILED') {
+      return {
+        order,
+        verified: false,
+        message: 'Tenant Hamyon API konfiguratsiyasini shifrdan chiqarib bo‘lmadi (reconciliation talab etiladi).',
+      };
+    }
+
+    // If order has a live Hamyon payment_id, check official GET /payment/status strictly via this tenant's baseUrl
+    if (order.providerTxId && cfg.baseUrl && cfg.configStatus !== 'NOT_CONFIGURED') {
       const statusRes = await HamyonApiClient.getPaymentStatus(
         { baseUrl: cfg.baseUrl, paymentId: order.providerTxId },
         fetchImpl,
@@ -1343,7 +1711,25 @@ export const PaymentOrchestrator = {
       };
     }
 
-    const cfg = await HamyonConfigurationService.getForTenant(order.tenantId);
+    const cfg = await getTenantHamyonConfig(order.tenantId);
+    if (order.providerTxId && cfg.configStatus !== 'CONFIGURED' && cfg.configStatus !== 'DISABLED') {
+      const [pendingCancel] = await db
+        .update(paymentOrders)
+        .set({
+          status: 'CANCEL_REQUESTED',
+          cancelReason: reason,
+          lastError: cfg.configError || 'Tenant Hamyon API konfiguratsiyasi mavjud emas.',
+          updatedAt: new Date(),
+        })
+        .where(eq(paymentOrders.id, order.id))
+        .returning();
+      return {
+        ok: false,
+        order: pendingCancel || order,
+        status: 'CANCEL_REQUESTED',
+        message: cfg.configError || 'Tenant Hamyon API konfiguratsiyasi mavjud emas — reconciliation talab etiladi.',
+      };
+    }
     if (order.providerTxId && cfg.baseUrl && cfg.shopKey) {
       const cancelRes = await HamyonApiClient.cancelPayment(
         {
@@ -1499,17 +1885,23 @@ export const HamyonCallbackService = {
       order = byCode || null;
     }
 
-    // 2. Resolve Hamyon config by DB order's tenant first, then matching shop_id
+    // 2. STRICT TENANT ISOLATION:
+    //    - If order exists in DB, resolve Hamyon config ONLY for order.tenantId.
+    //      NEVER fall back to global or another tenant's shop_key!
+    //    - Only when order does not exist yet, match among tenant-scoped (tenant_id IS NOT NULL) rows.
     let cfg: HamyonEffectiveConfig | null = null;
     if (order) {
-      const tenantCfg = await HamyonConfigurationService.getForTenant(order.tenantId);
-      if (tenantCfg.shopId === shopId && tenantCfg.shopKey) {
+      const tenantCfg = await getTenantHamyonConfig(order.tenantId);
+      if (
+        tenantCfg.configStatus !== 'DECRYPTION_FAILED' &&
+        tenantCfg.shopId === shopId &&
+        tenantCfg.shopKey
+      ) {
         cfg = tenantCfg;
       }
-    }
-    if (!cfg) {
+    } else {
       const matches = await HamyonConfigurationService.findByShopId(shopId);
-      cfg = matches.find((m) => Boolean(m.shopKey)) || null;
+      cfg = matches.find((m) => m.tenantId !== null && m.configStatus !== 'DECRYPTION_FAILED' && Boolean(m.shopKey)) || null;
     }
 
     // 3. Verify MD5 signature using exact official formula and constant-time comparison

@@ -55,11 +55,23 @@ import {
   validatePasswordByPolicy,
   validateSettingValue,
 } from '../lib/config-store.ts';
-import { getHamyonConfigStatus, testHamyonConnection } from '../lib/payments.ts';
+import { getHamyonConfigStatus } from '../lib/payments.ts';
 import {
+  buildHamyonStatusSummaryFromConfig,
+  formatCardNumber,
+  getTenantHamyonConfig,
   HamyonApiClient,
+  isPlaceholderCardHolder,
+  isPlaceholderCardNumber,
+  isValidCardNumber,
+  maskCardNumber,
+  normalizeCardHolder,
+  normalizeCardNumber,
   PaymentOrchestrator,
   PaymentReconciliationService,
+  safeCardHolderOrEmpty,
+  safeCardNumberOrEmpty,
+  validateHamyonBaseUrl,
 } from '../lib/hamyon-engine.ts';
 import {
   buildSystemInstruction,
@@ -1343,8 +1355,12 @@ router.post('/settings/test-connection', async (req, res) => {
       return;
     }
     if (target === 'hamyon') {
-      const result = await testHamyonConnection();
-      res.json({ ...result, target });
+      res.json({
+        ok: false,
+        target,
+        status: 'GLOBAL_DISABLED',
+        message: 'Global Hamyon API faolsizlantirilgan. Har bir tenant sozlamasini alohida tekshiring.',
+      });
       return;
     }
     // Telegram API base reachability check
@@ -1883,6 +1899,12 @@ router.put('/integrations/:integrationId', async (req: AuthedRequest, res) => {
       res.status(404).json({ error: 'Integratsiya topilmadi.' });
       return;
     }
+    if (existing.integrationType === 'HAMYON_API' && existing.tenantId === null) {
+      res.status(410).json({
+        error: 'Global Hamyon API faolsizlantirilgan. Tenant sozlamalarini alohida boshqaring.',
+      });
+      return;
+    }
 
     const d = parsed.data;
     const nextBaseUrl = d.baseUrl !== undefined ? d.baseUrl.replace(/\/+$/, '') : existing.baseUrl;
@@ -2003,6 +2025,12 @@ router.post('/integrations/:integrationId/test', async (req: AuthedRequest, res)
       res.status(404).json({ error: 'Integratsiya topilmadi.' });
       return;
     }
+    if (existing.integrationType === 'HAMYON_API' && existing.tenantId === null) {
+      res.status(410).json({
+        error: 'Global Hamyon API faolsizlantirilgan. Tenant sozlamasini alohida tekshiring.',
+      });
+      return;
+    }
 
     const creds = parseDecryptedCredentials(existing.encryptedCredentials);
     const meta = (existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}) as {
@@ -2010,12 +2038,10 @@ router.post('/integrations/:integrationId/test', async (req: AuthedRequest, res)
       shopId?: string;
     };
 
-    const testResult = await testHamyonConnection({
+    const testResult = await HamyonApiClient.testConnection({
       baseUrl: existing.baseUrl,
-      shopId: meta.shopId || meta.merchantId,
-      shopKey: creds.apiKey,
-      apiKey: creds.apiKey,
-      merchantId: meta.merchantId,
+      shopId: meta.shopId || meta.merchantId || '',
+      shopKey: creds.apiKey || creds.apiSecret || '',
     });
 
     await db
@@ -2042,236 +2068,599 @@ router.post('/integrations/:integrationId/test', async (req: AuthedRequest, res)
   }
 });
 
-// ==================== SUPER ADMIN HAMYON API DEDICATED ROUTES ====================
-async function getOrCreateGlobalHamyonRow() {
-  await ensureSystemSettingsSeeded();
-  const [row] = await db
-    .select()
-    .from(integrationSettings)
-    .where(and(eq(integrationSettings.integrationType, 'HAMYON_API'), isNull(integrationSettings.tenantId)))
-    .limit(1);
-  if (row) return row;
-  const [inserted] = await db
-    .insert(integrationSettings)
-    .values({
-      tenantId: null,
-      integrationType: 'HAMYON_API',
-      baseUrl: '',
-      encryptedCredentials: '',
-      metadata: { shopId: '', merchantId: '', prepareUrl: '', completeUrl: '', callbackUrl: '', verifyPath: '/payment/status' },
-      isEnabled: false,
-      connectionStatus: 'NOT_CONFIGURED',
-    })
-    .returning();
-  return inserted!;
+// ==================== SUPER ADMIN HAMYON API — GLOBAL DISABLED & PER-TENANT ROUTES ====================
+function getOfficialHamyonCallbackUrls(req: AuthedRequest) {
+  const reqBase = getRequestBaseUrl(req);
+  const publicBase = getPublicBaseUrl(reqBase);
+  return {
+    suggestedBaseUrl: 'https://hamyon-api.uz',
+    prepareUrl: publicBase
+      ? `${publicBase}/api/v1/webhooks/hamyon/prepare`
+      : '/api/v1/webhooks/hamyon/prepare',
+    completeUrl: publicBase
+      ? `${publicBase}/api/v1/webhooks/hamyon/complete`
+      : '/api/v1/webhooks/hamyon/complete',
+  };
 }
 
-router.get('/hamyon/settings', async (req, res) => {
+function buildTenantHamyonBadgeStatus(params: {
+  rowExists: boolean;
+  isEnabled: boolean;
+  configStatus: string;
+  connectionStatus: string;
+}): 'UNCONFIGURED' | 'ACTIVE' | 'DISABLED' | 'ERROR' {
+  if (!params.rowExists || params.configStatus === 'NOT_CONFIGURED') return 'UNCONFIGURED';
+  if (!params.isEnabled || params.configStatus === 'DISABLED') return 'DISABLED';
+  if (
+    params.configStatus === 'DECRYPTION_FAILED' ||
+    params.configStatus === 'INVALID_CONFIGURATION' ||
+    params.connectionStatus === 'ERROR'
+  ) {
+    return 'ERROR';
+  }
+  return 'ACTIVE';
+}
+
+// Legacy global GET returns ONLY safe disabled status (NEVER exposes global shopKey or secrets)
+router.get('/hamyon/settings', async (req: AuthedRequest, res) => {
+  const urls = getOfficialHamyonCallbackUrls(req);
+  res.json({
+    globalDisabled: true,
+    isEnabled: false,
+    shopId: '',
+    shopKeySet: false,
+    shopKeyMasked: '',
+    baseUrl: '',
+    prepareUrl: urls.prepareUrl,
+    completeUrl: urls.completeUrl,
+    suggestedBaseUrl: urls.suggestedBaseUrl,
+    suggestedPrepareUrl: urls.prepareUrl,
+    suggestedCompleteUrl: urls.completeUrl,
+    connectionStatus: 'GLOBAL_DISABLED',
+    message:
+      'Global Hamyon API faolsizlantirilgan. Endilikda har bir tenant uchun Hamyon API alohida sozlanadi.',
+  });
+});
+
+router.put('/hamyon/settings', async (_req: AuthedRequest, res) => {
+  res.status(410).json({
+    error:
+      'Global Hamyon API faolsizlantirilgan. Iltimos, tenant sozlamalarini /api/v1/super-admin/tenants/:tenantId/hamyon-settings orqali yangilang.',
+  });
+});
+
+router.post('/hamyon/test-connection', async (_req: AuthedRequest, res) => {
+  res.status(410).json({
+    error:
+      'Global Hamyon API faolsizlantirilgan. Ulanishni har bir tenant uchun alohida tekshiring.',
+  });
+});
+
+// List all tenants with safe per-tenant Hamyon API status summaries (for Tenant Selector)
+router.get('/tenants/hamyon-list', async (_req: AuthedRequest, res) => {
   try {
-    const row = await getOrCreateGlobalHamyonRow();
-    const creds = parseDecryptedCredentials(row.encryptedCredentials);
-    const meta = (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as {
-      shopId?: string;
-      merchantId?: string;
-      prepareUrl?: string;
-      completeUrl?: string;
-      callbackUrl?: string;
-    };
-    const reqBase = getRequestBaseUrl(req);
-    const publicBase = getPublicBaseUrl(reqBase);
-    const shopKey = creds.apiKey || creds.apiSecret || '';
-    res.json({
-      id: row.id,
-      shopId: meta.shopId || meta.merchantId || '',
-      shopKeySet: Boolean(shopKey),
-      shopKeyMasked: shopKey ? maskApiKey(shopKey) : '',
-      baseUrl: row.baseUrl || '',
-      prepareUrl: meta.prepareUrl || '',
-      completeUrl: meta.completeUrl || meta.callbackUrl || '',
-      suggestedBaseUrl: 'https://hamyon-api.uz',
-      suggestedPrepareUrl: publicBase ? `${publicBase}/api/v1/webhooks/hamyon/prepare` : '/api/v1/webhooks/hamyon/prepare',
-      suggestedCompleteUrl: publicBase ? `${publicBase}/api/v1/webhooks/hamyon/complete` : '/api/v1/webhooks/hamyon/complete',
-      isEnabled: row.isEnabled,
-      connectionStatus: row.connectionStatus,
-      lastVerifiedAt: row.lastVerifiedAt,
-      lastError: row.lastError,
-      updatedAt: row.updatedAt,
+    const [allTenants, allBots, allMemberships, allAdmins, hamyonRows] = await Promise.all([
+      db.select().from(tenants).orderBy(desc(tenants.createdAt)),
+      db
+        .select({
+          tenantId: telegramBots.tenantId,
+          botName: telegramBots.botName,
+          botUsername: telegramBots.botUsername,
+          status: telegramBots.status,
+        })
+        .from(telegramBots),
+      db
+        .select({
+          tenantId: tenantMemberships.tenantId,
+          userId: tenantMemberships.userId,
+          status: tenantMemberships.status,
+        })
+        .from(tenantMemberships),
+      db
+        .select({
+          id: adminUsers.id,
+          fullName: adminUsers.fullName,
+          login: adminUsers.login,
+          status: adminUsers.status,
+        })
+        .from(adminUsers)
+        .where(eq(adminUsers.role, 'CLIENT_ADMIN')),
+      db
+        .select()
+        .from(integrationSettings)
+        .where(eq(integrationSettings.integrationType, 'HAMYON_API')),
+    ]);
+
+    const items = allTenants.map((tenant) => {
+      const bot = allBots.find((b) => b.tenantId === tenant.id) || null;
+      const membership =
+        allMemberships.find((m) => m.tenantId === tenant.id && m.status === 'ACTIVE') ||
+        allMemberships.find((m) => m.tenantId === tenant.id) ||
+        null;
+      const admin = membership ? allAdmins.find((a) => a.id === membership.userId) || null : null;
+      const row = hamyonRows.find((r) => r.tenantId === tenant.id) || null;
+      const meta = (row?.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as {
+        shopId?: string;
+        merchantId?: string;
+        cardNumber?: string;
+        cardHolder?: string;
+      };
+      const shopKeyConfigured = Boolean(row?.encryptedCredentials);
+      const badgeStatus = buildTenantHamyonBadgeStatus({
+        rowExists: Boolean(row),
+        isEnabled: Boolean(row?.isEnabled),
+        configStatus: row
+          ? !row.isEnabled
+            ? 'DISABLED'
+            : row.baseUrl && (meta.shopId || meta.merchantId) && shopKeyConfigured
+              ? 'CONFIGURED'
+              : 'INVALID_CONFIGURATION'
+          : 'NOT_CONFIGURED',
+        connectionStatus: row?.connectionStatus || 'NOT_CONFIGURED',
+      });
+      return {
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantSlug: tenant.slug,
+        tenantStatus: tenant.status,
+        clientName: tenant.clientName,
+        botName: bot?.botName || '',
+        botUsername: bot?.botUsername || '',
+        adminName: admin?.fullName || tenant.clientName,
+        adminLogin: admin?.login || '',
+        isEnabled: Boolean(row?.isEnabled),
+        shopId: (meta.shopId || meta.merchantId || '').trim(),
+        shopKeyConfigured,
+        cardConfigured: Boolean(safeCardNumberOrEmpty(meta.cardNumber)),
+        cardMasked: maskCardNumber(safeCardNumberOrEmpty(meta.cardNumber)),
+        badgeStatus,
+        connectionStatus: row?.connectionStatus || 'NOT_CONFIGURED',
+        lastVerifiedAt: row?.lastVerifiedAt ?? null,
+      };
     });
+
+    res.json({ tenants: items });
   } catch (error) {
-    console.error('Get Hamyon settings error:', error);
-    res.status(500).json({ error: 'Hamyon sozlamalarini yuklab bo‘lmadi.' });
+    console.error('List tenant Hamyon configs error:', error);
+    res.status(500).json({ error: 'Tenant Hamyon ro‘yxatini yuklab bo‘lmadi.' });
   }
 });
 
-router.put('/hamyon/settings', async (req: AuthedRequest, res) => {
-  const schema = z.object({
-    shopId: z.string().trim().max(120).optional(),
-    newShopKey: z.string().trim().max(300).optional(),
-    baseUrl: z.string().trim().max(300).optional(),
-    prepareUrl: z.string().trim().max(300).optional(),
-    completeUrl: z.string().trim().max(300).optional(),
-    isEnabled: z.boolean().optional(),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Hamyon sozlamalari noto‘g‘ri.' });
+// 1. GET /api/v1/super-admin/tenants/:tenantId/hamyon-settings
+router.get('/tenants/:tenantId/hamyon-settings', async (req: AuthedRequest, res) => {
+  const tenantId = Number(req.params['tenantId']);
+  if (!Number.isInteger(tenantId) || tenantId <= 0) {
+    res.status(400).json({ error: 'Tenant ID noto‘g‘ri.' });
     return;
   }
 
   try {
-    const existing = await getOrCreateGlobalHamyonRow();
-    const d = parsed.data;
-    const validateHttpUrl = (raw?: string, label = 'URL') => {
-      if (!raw) return null;
-      try {
-        const u = new URL(raw);
-        if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-          return `${label} faqat https:// yoki http:// bo‘lishi kerak.`;
-        }
-        return null;
-      } catch {
-        return `${label} formati noto‘g‘ri.`;
-      }
-    };
-
-    const nextBaseUrl = d.baseUrl !== undefined ? d.baseUrl.replace(/\/+$/, '') : existing.baseUrl;
-    const baseErr = validateHttpUrl(nextBaseUrl, 'API Base URL');
-    if (baseErr) {
-      res.status(400).json({ error: baseErr });
-      return;
-    }
-    const prepErr = validateHttpUrl(d.prepareUrl, 'Prepare Callback URL');
-    if (prepErr) {
-      res.status(400).json({ error: prepErr });
-      return;
-    }
-    const compErr = validateHttpUrl(d.completeUrl, 'Complete Callback URL');
-    if (compErr) {
-      res.status(400).json({ error: compErr });
+    const [tenant] = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    if (!tenant) {
+      res.status(404).json({ error: 'Tenant topilmadi.' });
       return;
     }
 
-    const currentCreds = parseDecryptedCredentials(existing.encryptedCredentials);
-    // CRITICAL: blank shop key input NEVER overwrites or deletes existing encrypted key
-    const nextShopKey = d.newShopKey ? d.newShopKey : (currentCreds.apiKey || currentCreds.apiSecret || '');
-    const nextEncrypted = nextShopKey
-      ? encryptSecret(JSON.stringify({ apiKey: nextShopKey, apiSecret: currentCreds.apiSecret || '' }))
-      : '';
+    const [[bot], [membership], [row]] = await Promise.all([
+      db
+        .select({
+          botName: telegramBots.botName,
+          botUsername: telegramBots.botUsername,
+        })
+        .from(telegramBots)
+        .where(eq(telegramBots.tenantId, tenantId))
+        .limit(1),
+      db
+        .select({
+          userId: tenantMemberships.userId,
+        })
+        .from(tenantMemberships)
+        .where(and(eq(tenantMemberships.tenantId, tenantId), eq(tenantMemberships.status, 'ACTIVE')))
+        .limit(1),
+      db
+        .select()
+        .from(integrationSettings)
+        .where(
+          and(
+            eq(integrationSettings.integrationType, 'HAMYON_API'),
+            eq(integrationSettings.tenantId, tenantId),
+          ),
+        )
+        .limit(1),
+    ]);
+    const admin = membership
+      ? (
+          await db
+            .select({
+              fullName: adminUsers.fullName,
+              login: adminUsers.login,
+            })
+            .from(adminUsers)
+            .where(eq(adminUsers.id, membership.userId))
+            .limit(1)
+        )[0] || null
+      : null;
 
-    const currentMeta = (existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}) as {
+    const urls = getOfficialHamyonCallbackUrls(req);
+    const cfg = await getTenantHamyonConfig(tenantId);
+    const meta = (row?.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as {
       shopId?: string;
       merchantId?: string;
-      prepareUrl?: string;
-      completeUrl?: string;
-      callbackUrl?: string;
-      verifyPath?: string;
+      cardNumber?: string;
+      cardHolder?: string;
     };
-    const nextShopId = d.shopId !== undefined ? d.shopId : (currentMeta.shopId || currentMeta.merchantId || '');
-    const nextPrepareUrl = d.prepareUrl !== undefined ? d.prepareUrl : (currentMeta.prepareUrl || '');
-    const nextCompleteUrl =
-      d.completeUrl !== undefined ? d.completeUrl : (currentMeta.completeUrl || currentMeta.callbackUrl || '');
-    const nextMeta = {
-      shopId: nextShopId,
-      merchantId: nextShopId,
-      prepareUrl: nextPrepareUrl,
-      completeUrl: nextCompleteUrl,
-      callbackUrl: nextCompleteUrl,
-      verifyPath: '/payment/status',
-    };
-
-    const nextEnabled = d.isEnabled !== undefined ? d.isEnabled : existing.isEnabled;
-    const configured = Boolean(nextBaseUrl && nextShopId && nextShopKey);
-    const nextStatus = configured
-      ? existing.connectionStatus === 'NOT_CONFIGURED'
-        ? 'CONFIGURED'
-        : existing.connectionStatus
-      : 'NOT_CONFIGURED';
-
-    await db
-      .update(integrationSettings)
-      .set({
-        baseUrl: nextBaseUrl,
-        encryptedCredentials: nextEncrypted,
-        metadata: nextMeta,
-        isEnabled: nextEnabled,
-        connectionStatus: nextStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(integrationSettings.id, existing.id));
-
-    await recordConfigAudit({
-      actorId: req.auth!.userId,
-      settingKey: 'integration.hamyon_api',
-      scopeType: 'INTEGRATION',
-      scopeId: existing.id,
-      action: d.newShopKey ? 'HAMYON_SHOP_KEY_REPLACED' : 'HAMYON_SETTINGS_UPDATED',
-      oldValueMasked: currentCreds.apiKey ? maskApiKey(currentCreds.apiKey) : 'NOT_CONFIGURED',
-      newValueMasked: `${nextBaseUrl || '—'} · shop:${nextShopId || '—'} · key:${nextShopKey ? maskApiKey(nextShopKey) : 'YO‘Q'} · ${nextEnabled ? 'ON' : 'OFF'}`,
-      ipAddress: reqIp(req),
+    const cardNumber = safeCardNumberOrEmpty(meta.cardNumber);
+    const cardHolder = safeCardHolderOrEmpty(meta.cardHolder);
+    const shopKeyConfigured = Boolean(cfg.shopKey) || Boolean(row?.encryptedCredentials);
+    const badgeStatus = buildTenantHamyonBadgeStatus({
+      rowExists: Boolean(row),
+      isEnabled: Boolean(row?.isEnabled),
+      configStatus: cfg.configStatus,
+      connectionStatus: row?.connectionStatus || 'NOT_CONFIGURED',
     });
-    await bumpConfigVersion({
-      scopeType: 'INTEGRATION',
-      scopeId: existing.id,
-      changedBy: req.auth!.userId,
-      snapshotMasked: {
-        baseUrl: nextBaseUrl,
-        shopId: nextShopId,
-        shopKeyMasked: nextShopKey ? maskApiKey(nextShopKey) : '',
-        prepareUrl: nextPrepareUrl,
-        completeUrl: nextCompleteUrl,
-        isEnabled: nextEnabled,
-      },
-    });
-    // Atomic runtime reload — takes effect immediately with ZERO server restart!
-    await notifyConfigChanged('INTEGRATION', existing.id);
 
+    // STRICT: NEVER return raw shopKey, encryptedCredentials, IV, or auth tag
     res.json({
-      ok: true,
-      shopId: nextShopId,
-      shopKeySet: Boolean(nextShopKey),
-      shopKeyMasked: nextShopKey ? maskApiKey(nextShopKey) : '',
-      baseUrl: nextBaseUrl,
-      prepareUrl: nextPrepareUrl,
-      completeUrl: nextCompleteUrl,
-      isEnabled: nextEnabled,
-      connectionStatus: nextStatus,
-      message: 'Hamyon API sozlamalari saqlandi va darhol kuchga kirdi.',
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      tenantSlug: tenant.slug,
+      clientName: tenant.clientName,
+      botName: bot?.botName || '',
+      botUsername: bot?.botUsername || '',
+      adminName: admin?.fullName || tenant.clientName,
+      adminLogin: admin?.login || '',
+      isEnabled: Boolean(row?.isEnabled),
+      baseUrl: row?.baseUrl || '',
+      shopId: (meta.shopId || meta.merchantId || '').trim(),
+      cardNumber,
+      cardNumberFormatted: formatCardNumber(cardNumber),
+      cardHolder,
+      prepareUrl: urls.prepareUrl,
+      completeUrl: urls.completeUrl,
+      suggestedBaseUrl: urls.suggestedBaseUrl,
+      shopKeyConfigured,
+      shopKeyMasked: cfg.shopKey ? maskApiKey(cfg.shopKey) : shopKeyConfigured ? '********' : '',
+      configStatus: cfg.configStatus,
+      badgeStatus,
+      connectionStatus: row?.connectionStatus || 'NOT_CONFIGURED',
+      lastVerifiedAt: row?.lastVerifiedAt ?? null,
+      lastError: cfg.configStatus === 'DECRYPTION_FAILED' ? cfg.configError : row?.lastError ?? null,
+      hamyonStatus: buildHamyonStatusSummaryFromConfig(cfg),
+      createdAt: row?.createdAt ?? null,
+      updatedAt: row?.updatedAt ?? null,
     });
   } catch (error) {
-    console.error('Update Hamyon settings error:', error);
-    res.status(500).json({ error: 'Hamyon sozlamalarini saqlab bo‘lmadi.' });
+    console.error('Get tenant Hamyon settings error:', error);
+    res.status(500).json({ error: 'Tenant Hamyon sozlamalarini yuklab bo‘lmadi.' });
   }
 });
 
-router.post('/hamyon/test-connection', async (_req, res) => {
+// 2. PUT /api/v1/super-admin/tenants/:tenantId/hamyon-settings
+router.put('/tenants/:tenantId/hamyon-settings', async (req: AuthedRequest, res) => {
+  const tenantId = Number(req.params['tenantId']);
+  if (!Number.isInteger(tenantId) || tenantId <= 0) {
+    res.status(400).json({ error: 'Tenant ID noto‘g‘ri.' });
+    return;
+  }
+
+  const schema = z.object({
+    isEnabled: z.boolean().optional(),
+    baseUrl: z.string().trim().max(300).optional(),
+    shopId: z.string().trim().max(120).optional(),
+    shopKey: z.string().trim().max(300).optional(),
+    clearShopKey: z.boolean().optional(),
+    cardNumber: z.string().trim().max(40).optional(),
+    cardHolder: z.string().trim().max(120).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Hamyon sozlamalari formati noto‘g‘ri.' });
+    return;
+  }
+
   try {
-    const existing = await getOrCreateGlobalHamyonRow();
-    const creds = parseDecryptedCredentials(existing.encryptedCredentials);
-    const meta = (existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}) as {
+    const [tenant] = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    if (!tenant) {
+      res.status(404).json({ error: 'Tenant topilmadi.' });
+      return;
+    }
+
+    const d = parsed.data;
+    const [existing] = await db
+      .select()
+      .from(integrationSettings)
+      .where(
+        and(
+          eq(integrationSettings.integrationType, 'HAMYON_API'),
+          eq(integrationSettings.tenantId, tenantId),
+        ),
+      )
+      .limit(1);
+
+    const currentMeta = (existing?.metadata && typeof existing.metadata === 'object' ? existing.metadata : {}) as {
+      shopId?: string;
+      merchantId?: string;
+      cardNumber?: string;
+      cardHolder?: string;
+    };
+
+    const nextBaseUrl =
+      d.baseUrl !== undefined ? d.baseUrl.replace(/\/+$/, '') : (existing?.baseUrl || '').replace(/\/+$/, '');
+    if (nextBaseUrl) {
+      const urlCheck = validateHamyonBaseUrl(nextBaseUrl, true);
+      if (!urlCheck.ok) {
+        res.status(400).json({ error: urlCheck.error || 'Base URL noto‘g‘ri.' });
+        return;
+      }
+    }
+
+    const nextShopId =
+      d.shopId !== undefined ? d.shopId.trim() : (currentMeta.shopId || currentMeta.merchantId || '').trim();
+    if (nextShopId && !/^[a-zA-Z0-9_-]{1,120}$/.test(nextShopId)) {
+      res.status(400).json({ error: 'Shop ID formati noto‘g‘ri (faqat raqam/harf, tire yoki pastki chiziq).' });
+      return;
+    }
+
+    let nextCardNumber = safeCardNumberOrEmpty(currentMeta.cardNumber);
+    if (d.cardNumber !== undefined) {
+      const rawCard = d.cardNumber.trim();
+      if (!rawCard) {
+        nextCardNumber = '';
+      } else {
+        const digits = normalizeCardNumber(rawCard);
+        if (isPlaceholderCardNumber(digits)) {
+          res.status(400).json({ error: 'Namuna/soxta karta raqamini saqlab bo‘lmaydi.' });
+          return;
+        }
+        if (!isValidCardNumber(digits)) {
+          res.status(400).json({ error: 'Karta raqami aynan 16 ta raqamdan iborat bo‘lishi shart.' });
+          return;
+        }
+        nextCardNumber = digits;
+      }
+    }
+
+    let nextCardHolder = safeCardHolderOrEmpty(currentMeta.cardHolder);
+    if (d.cardHolder !== undefined) {
+      const cleaned = normalizeCardHolder(d.cardHolder);
+      if (!cleaned) {
+        nextCardHolder = '';
+      } else {
+        if (isPlaceholderCardHolder(cleaned)) {
+          res.status(400).json({ error: 'Namuna karta egasi matnini saqlab bo‘lmaydi.' });
+          return;
+        }
+        if (cleaned.length < 2 || cleaned.length > 100) {
+          res.status(400).json({ error: 'Karta egasi ismi 2 dan 100 gacha belgi bo‘lishi kerak.' });
+          return;
+        }
+        nextCardHolder = cleaned;
+      }
+    }
+
+    // Shop Key: blank input NEVER overwrites or deletes the existing encrypted key.
+    // Explicit clearShopKey=true is required to remove it.
+    let nextEncryptedCredentials = existing?.encryptedCredentials || '';
+    let hasKeyAfterSave = Boolean(nextEncryptedCredentials);
+    let keyAction: 'UNCHANGED' | 'REPLACED' | 'CLEARED' = 'UNCHANGED';
+
+    if (d.shopKey && d.shopKey.trim().length > 0) {
+      const cleanKey = d.shopKey.trim();
+      if (cleanKey.length < 4) {
+        res.status(400).json({ error: 'Shop Key juda qisqa (kamida 4 belgi).' });
+        return;
+      }
+      nextEncryptedCredentials = encryptSecret(
+        JSON.stringify({ apiKey: cleanKey, apiSecret: '' }),
+      );
+      hasKeyAfterSave = true;
+      keyAction = 'REPLACED';
+    } else if (d.clearShopKey === true) {
+      nextEncryptedCredentials = '';
+      hasKeyAfterSave = false;
+      keyAction = 'CLEARED';
+    }
+
+    const nextEnabled = d.isEnabled !== undefined ? d.isEnabled : Boolean(existing?.isEnabled);
+    if (nextEnabled) {
+      if (!nextBaseUrl) {
+        res.status(400).json({ error: 'Hamyon API ni yoqish uchun HTTPS Base URL kiriting.' });
+        return;
+      }
+      if (!nextShopId) {
+        res.status(400).json({ error: 'Hamyon API ni yoqish uchun Shop ID kiriting.' });
+        return;
+      }
+      if (!hasKeyAfterSave) {
+        res.status(400).json({ error: 'Hamyon API ni yoqish uchun Shop Key kiriting.' });
+        return;
+      }
+    }
+
+    const urls = getOfficialHamyonCallbackUrls(req);
+    const nextMeta = {
+      shopId: nextShopId,
+      merchantId: nextShopId,
+      cardNumber: nextCardNumber,
+      cardHolder: nextCardHolder,
+      prepareUrl: urls.prepareUrl,
+      completeUrl: urls.completeUrl,
+      callbackUrl: urls.completeUrl,
+      verifyPath: '/payment/status',
+    };
+
+    const configured = Boolean(nextBaseUrl && nextShopId && hasKeyAfterSave);
+    const nextConnectionStatus = !nextEnabled
+      ? configured
+        ? 'DISABLED'
+        : 'NOT_CONFIGURED'
+      : configured
+        ? existing?.connectionStatus === 'CONNECTED' && keyAction === 'UNCHANGED'
+          ? 'CONNECTED'
+          : 'CONFIGURED'
+        : 'NOT_CONFIGURED';
+
+    const savedRow = await db.transaction(async (tx) => {
+      if (existing) {
+        const [updated] = await tx
+          .update(integrationSettings)
+          .set({
+            baseUrl: nextBaseUrl,
+            encryptedCredentials: nextEncryptedCredentials,
+            metadata: nextMeta,
+            isEnabled: nextEnabled,
+            connectionStatus: nextConnectionStatus,
+            lastError: nextConnectionStatus === 'CONFIGURED' ? null : existing.lastError,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(integrationSettings.id, existing.id),
+              eq(integrationSettings.tenantId, tenantId),
+            ),
+          )
+          .returning();
+        return updated!;
+      }
+      const [inserted] = await tx
+        .insert(integrationSettings)
+        .values({
+          tenantId,
+          integrationType: 'HAMYON_API',
+          baseUrl: nextBaseUrl,
+          encryptedCredentials: nextEncryptedCredentials,
+          metadata: nextMeta,
+          isEnabled: nextEnabled,
+          connectionStatus: nextConnectionStatus,
+        })
+        .returning();
+      return inserted!;
+    });
+
+    // Audit log NEVER stores raw shopKey or full cardNumber
+    await recordConfigAudit({
+      actorId: req.auth!.userId,
+      settingKey: `tenant.${tenantId}.hamyon_api`,
+      scopeType: 'INTEGRATION',
+      scopeId: savedRow.id,
+      action:
+        keyAction === 'REPLACED'
+          ? 'TENANT_HAMYON_SHOP_KEY_REPLACED'
+          : keyAction === 'CLEARED'
+            ? 'TENANT_HAMYON_SHOP_KEY_CLEARED'
+            : 'TENANT_HAMYON_SETTINGS_UPDATED',
+      oldValueMasked: `tenant:${tenantId} · card:${maskCardNumber(safeCardNumberOrEmpty(currentMeta.cardNumber)) || '—'}`,
+      newValueMasked: `tenant:${tenantId} · shop:${nextShopId || '—'} · key:${hasKeyAfterSave ? 'SET' : 'EMPTY'} · card:${maskCardNumber(nextCardNumber) || '—'} · ${nextEnabled ? 'ON' : 'OFF'}`,
+      ipAddress: reqIp(req),
+    });
+
+    await notifyConfigChanged('INTEGRATION', savedRow.id);
+
+    const cfgAfter = await getTenantHamyonConfig(tenantId);
+    res.json({
+      ok: true,
+      tenantId,
+      isEnabled: savedRow.isEnabled,
+      baseUrl: savedRow.baseUrl,
+      shopId: nextShopId,
+      cardNumber: nextCardNumber,
+      cardNumberFormatted: formatCardNumber(nextCardNumber),
+      cardHolder: nextCardHolder,
+      prepareUrl: urls.prepareUrl,
+      completeUrl: urls.completeUrl,
+      shopKeyConfigured: hasKeyAfterSave,
+      shopKeyMasked: cfgAfter.shopKey ? maskApiKey(cfgAfter.shopKey) : hasKeyAfterSave ? '********' : '',
+      configStatus: cfgAfter.configStatus,
+      connectionStatus: savedRow.connectionStatus,
+      updatedAt: savedRow.updatedAt,
+      message: 'Tenant Hamyon API sozlamalari xavfsiz saqlandi.',
+    });
+  } catch (error) {
+    console.error('Update tenant Hamyon settings error:', error);
+    res.status(500).json({ error: 'Tenant Hamyon sozlamalarini saqlab bo‘lmadi.' });
+  }
+});
+
+// 3. POST /api/v1/super-admin/tenants/:tenantId/hamyon-settings/test
+router.post('/tenants/:tenantId/hamyon-settings/test', async (req: AuthedRequest, res) => {
+  const tenantId = Number(req.params['tenantId']);
+  if (!Number.isInteger(tenantId) || tenantId <= 0) {
+    res.status(400).json({ error: 'Tenant ID noto‘g‘ri.' });
+    return;
+  }
+
+  try {
+    const [tenant] = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
+    if (!tenant) {
+      res.status(404).json({ error: 'Tenant topilmadi.' });
+      return;
+    }
+
+    const [row] = await db
+      .select()
+      .from(integrationSettings)
+      .where(
+        and(
+          eq(integrationSettings.integrationType, 'HAMYON_API'),
+          eq(integrationSettings.tenantId, tenantId),
+        ),
+      )
+      .limit(1);
+
+    if (!row) {
+      res.status(400).json({
+        ok: false,
+        status: 'NOT_CONFIGURED',
+        message: 'Ushbu tenant uchun Hamyon API hali sozlanmagan.',
+      });
+      return;
+    }
+
+    const cfg = await getTenantHamyonConfig(tenantId);
+    if (cfg.configStatus === 'DECRYPTION_FAILED') {
+      res.status(500).json({
+        ok: false,
+        status: 'ERROR',
+        code: 'DECRYPTION_FAILED',
+        message: 'Shop Key shifrdan chiqarilmadi. Yangi Shop Key kiriting.',
+      });
+      return;
+    }
+
+    const meta = (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as {
       shopId?: string;
       merchantId?: string;
     };
     const testResult = await HamyonApiClient.testConnection({
-      baseUrl: existing.baseUrl,
+      baseUrl: row.baseUrl,
       shopId: meta.shopId || meta.merchantId || '',
-      shopKey: creds.apiKey || creds.apiSecret || '',
+      shopKey: cfg.shopKey,
     });
 
     await db
       .update(integrationSettings)
       .set({
         connectionStatus: testResult.status,
-        lastVerifiedAt: testResult.ok ? new Date() : existing.lastVerifiedAt,
+        lastVerifiedAt: testResult.ok ? new Date() : row.lastVerifiedAt,
         lastError: testResult.ok ? null : testResult.message,
         updatedAt: new Date(),
       })
-      .where(eq(integrationSettings.id, existing.id));
-    await notifyConfigChanged('INTEGRATION', existing.id);
+      .where(
+        and(
+          eq(integrationSettings.id, row.id),
+          eq(integrationSettings.tenantId, tenantId),
+        ),
+      );
+    await notifyConfigChanged('INTEGRATION', row.id);
 
-    res.json(testResult);
+    res.json({
+      ...testResult,
+      tenantId,
+      isEnabled: row.isEnabled,
+    });
   } catch (error) {
-    console.error('Test Hamyon connection error:', error);
-    res.status(500).json({ error: 'Hamyon API ulanishini tekshirib bo‘lmadi.' });
+    console.error('Test tenant Hamyon connection error:', error);
+    res.status(500).json({ error: 'Tenant Hamyon API ulanishini tekshirib bo‘lmadi.' });
   }
 });
 

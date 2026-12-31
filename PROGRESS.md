@@ -35,5 +35,13 @@
 4. **WebApp integratsiyasi**: Eski modal olib tashlandi; `tab=payment` qo‘shildi; `Mening e’lonlarim` da `To‘lash` tugmasi; Hamyon e’loni, top-up va buyurtmalar to‘g‘ridan-to‘g‘ri `tab=payment` ga ochiladi; `BackButton` `PENDING` orderni saqlaydi.
 5. **Saqlangan mexanizmlar**: Hamyon API, MD5 + `timingSafeEqual`, `pg_advisory_xact_lock`, anti-collision, callback dedup, reconciliation, `efm_webapp_sid` va `initData` o‘zgartirilmadi.
 
+## v2.11.0 — Global Hamyon API → Per-Tenant Hamyon API Migration (2026-12-31)
+1. **Global Hamyon API faolsizlantirildi**: `drizzle/0002_per_tenant_hamyon_api.sql` va `src/lib/config-store.ts` global (`tenant_id IS NULL`) `HAMYON_API` yozuvini o‘chirmasdan `is_enabled = false` qiladi; eski to‘lov tarixi, global shifrlangan kalit va mavjud tenant sozlamalari saqlanadi; global kalit runtime snapshotga yuklanmaydi va tenantlarga ko‘chirilmaydi.
+2. **Nol global fallback & `getTenantHamyonConfig(tenantId)`**: `src/lib/hamyon-engine.ts` va `src/lib/payments.ts` dan barcha `tenant ?? global` fallbacklari olib tashlandi. `CONFIGURED`, `DISABLED`, `NOT_CONFIGURED`, `INVALID_CONFIGURATION` va `DECRYPTION_FAILED` holatlari aniq ajratiladi. `HamyonCallbackService` mavjud buyurtmada faqat `order.tenantId` konfiguratsiyasidan foydalanadi.
+3. **Partial unique index va yagona karta manbasi**: `integration_settings` jadvaliga `integration_settings_tenant_type_uniq` va `integration_settings_global_type_uniq` qo‘shildi. `tenant_settings` dagi namuna (`8600 0000 0000 0000` / `KARTA EGASI`) defaultlari olib tashlandi; Hamyon karta raqami (16 raqam) va egasi faqat shu tenantning `HAMYON_API` metadata’sida saqlanadi.
+4. **Super Admin API va RBAC**: `GET /tenants/hamyon-list`, `GET/PUT /tenants/:tenantId/hamyon-settings`, `POST /tenants/:tenantId/hamyon-settings/test` (`SUPER_ADMIN` only, `CLIENT_ADMIN` → `403`, unauth → `401`). Legacy global PUT/test/diagnostics `410`/`GLOBAL_DISABLED` qaytaradi. `shopKey` AES-256-GCM bilan shifrlanadi va javoblarda hech qachon ochiq qaytmaydi.
+5. **Super Admin UI**: `src/components/HamyonSettingsTab.tsx` global faolsizlantirish banneri, `Tenantni tanlang` selektori, status badge’lar, maskalangan `Shop Key`, 16 xonali karta inputi, read-only `Prepare`/`Complete` URL va `Ulanishni tekshirish` tugmasi bilan qayta yozildi. `Bot Constructor` va `Client Adminlar` jadvallariga `Hamyon API` tugmasi va modal qo‘shildi.
+6. **PaymentExperience va tenant status**: `webapp.ts` va `client-admin.ts` endi tenantga mos `getTenantHamyonStatus(tenantId)` qaytaradi; `PaymentExperience.tsx` faqat order/tenantga tegishli real karta rekvizitlarini ko‘rsatadi.
+
 
 

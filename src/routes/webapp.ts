@@ -29,8 +29,13 @@ import {
   verifyTelegramInitData,
 } from '../lib/crypto.ts';
 import { getRequestBaseUrl } from '../lib/config-store.ts';
-import { getHamyonConfigStatus } from '../lib/payments.ts';
-import { PaymentOrchestrator } from '../lib/hamyon-engine.ts';
+import { getTenantHamyonStatus } from '../lib/payments.ts';
+import {
+  getTenantHamyonConfig,
+  PaymentOrchestrator,
+  safeCardHolderOrEmpty,
+  safeCardNumberOrEmpty,
+} from '../lib/hamyon-engine.ts';
 import {
   type AllowedImageMime,
   getTenantListingImagesMetaMap,
@@ -463,7 +468,7 @@ router.get('/webapp/:slug/bootstrap', async (req, res) => {
       tiers,
       guarantors,
       channel,
-      hamyonStatus: getHamyonConfigStatus(),
+      hamyonStatus: await getTenantHamyonStatus(tenant.id),
     });
   } catch (error) {
     console.error('WebApp bootstrap error:', error);
@@ -918,8 +923,6 @@ router.post('/webapp/:slug/listings', async (req, res) => {
         paymentType: 'LISTING_PAYMENT',
         baseAmountUzs: serverFeeUzs,
         listingId: out.listing.id,
-        fallbackCardNumber: settings?.cardNumber || '',
-        fallbackCardHolder: settings?.cardHolder || '',
         orderPrefix: 'ORD',
       });
       broadcastToTenant(tenant.id, 'listing:created', {
@@ -1116,8 +1119,6 @@ router.post('/webapp/:slug/topup', async (req, res) => {
       userId: user.id,
       paymentType: 'BALANCE_TOPUP',
       baseAmountUzs: amount,
-      fallbackCardNumber: settings?.cardNumber || '',
-      fallbackCardHolder: settings?.cardHolder || '',
       orderPrefix: 'TOP',
     });
     res.status(out.ok ? 201 : 502).json({
@@ -1137,7 +1138,15 @@ router.post('/webapp/:slug/topup', async (req, res) => {
   }
 });
 
-function serializeWebAppOrder(order: typeof paymentOrders.$inferSelect) {
+function serializeWebAppOrder(
+  order: typeof paymentOrders.$inferSelect,
+  tenantCard?: { cardNumber: string; cardHolder: string } | null,
+) {
+  // Strictly scoped to this order's tenant — never exposes shopKey, IV, auth tag, or placeholder cards.
+  const orderCardNumber = safeCardNumberOrEmpty(order.cardNumber);
+  const orderCardHolder = safeCardHolderOrEmpty(order.cardHolder);
+  const resolvedCardNumber = orderCardNumber || safeCardNumberOrEmpty(tenantCard?.cardNumber);
+  const resolvedCardHolder = orderCardHolder || safeCardHolderOrEmpty(tenantCard?.cardHolder);
   return {
     id: order.id,
     listingId: order.listingId ?? null,
@@ -1150,8 +1159,8 @@ function serializeWebAppOrder(order: typeof paymentOrders.$inferSelect) {
     paymentAdjustmentUzs: order.paymentAdjustmentUzs || 0,
     uniqueAmountUzs: order.uniqueAmountUzs,
     currency: order.currency || 'UZS',
-    cardNumber: order.cardNumber || '',
-    cardHolder: order.cardHolder || '',
+    cardNumber: resolvedCardNumber,
+    cardHolder: resolvedCardHolder,
     status: order.status,
     providerStatus: order.providerStatus || null,
     cancelReason: order.cancelReason || null,
@@ -1268,13 +1277,14 @@ router.post('/webapp/:slug/payments/ensure-listing-order', async (req, res) => {
           'Oldingi to‘lovni bekor qilish so‘rovi hali tasdiqlanmagan. Holatni tekshiring.',
         ACTIVE_ORDER: 'Faol to‘lov buyurtmasi ochildi.',
       };
+      const tenantHamyon = await getTenantHamyonConfig(tenant.id);
       return {
         status: 200,
         body: {
           ok: true,
           reused: true,
           reuseReason: blocking.reason,
-          order: serializeWebAppOrder(blocking.order),
+          order: serializeWebAppOrder(blocking.order, tenantHamyon),
           listing: listingSummary,
           message: msgMap[blocking.reason],
           serverNow: new Date().toISOString(),
@@ -1331,16 +1341,15 @@ router.post('/webapp/:slug/payments/ensure-listing-order', async (req, res) => {
         paymentType: 'LISTING_PAYMENT',
         baseAmountUzs: serverFeeUzs,
         listingId: listing.id,
-        fallbackCardNumber: settings?.cardNumber || '',
-        fallbackCardHolder: settings?.cardHolder || '',
         orderPrefix: 'ORD',
       });
+      const tenantHamyon = await getTenantHamyonConfig(tenant.id);
       return {
         status: created.ok ? 201 : 502,
         body: {
           ok: created.ok,
           reused: false,
-          order: serializeWebAppOrder(created.order),
+          order: serializeWebAppOrder(created.order, tenantHamyon),
           listing: listingSummary,
           providerMode: created.providerMode,
           message: created.message,
@@ -1395,9 +1404,12 @@ router.get('/webapp/:slug/payments/:orderId', async (req, res) => {
     res.status(404).json({ error: 'Buyurtma topilmadi.' });
     return;
   }
-  const listing = await loadListingSummaryForOrder(tenant.id, ctx.user.id, order.listingId);
+  const [listing, tenantHamyon] = await Promise.all([
+    loadListingSummaryForOrder(tenant.id, ctx.user.id, order.listingId),
+    getTenantHamyonConfig(tenant.id),
+  ]);
   res.json({
-    order: serializeWebAppOrder(order),
+    order: serializeWebAppOrder(order, tenantHamyon),
     listing,
     serverNow: new Date().toISOString(),
   });
@@ -1426,9 +1438,12 @@ router.post('/webapp/:slug/payments/:orderId/check', async (req, res) => {
   }
 
   const out = await PaymentOrchestrator.checkOrderStatus(order);
-  const listing = await loadListingSummaryForOrder(tenant.id, ctx.user.id, out.order.listingId);
+  const [listing, tenantHamyon] = await Promise.all([
+    loadListingSummaryForOrder(tenant.id, ctx.user.id, out.order.listingId),
+    getTenantHamyonConfig(tenant.id),
+  ]);
   res.json({
-    order: serializeWebAppOrder(out.order),
+    order: serializeWebAppOrder(out.order, tenantHamyon),
     listing,
     verified: out.verified,
     message: out.message,
@@ -1459,11 +1474,14 @@ router.post('/webapp/:slug/payments/:orderId/cancel', async (req, res) => {
   }
 
   const out = await PaymentOrchestrator.cancelOrder(order, 'merchant');
-  const listing = await loadListingSummaryForOrder(tenant.id, ctx.user.id, out.order.listingId);
+  const [listing, tenantHamyon] = await Promise.all([
+    loadListingSummaryForOrder(tenant.id, ctx.user.id, out.order.listingId),
+    getTenantHamyonConfig(tenant.id),
+  ]);
   res.json({
     ok: out.ok,
     status: out.status,
-    order: serializeWebAppOrder(out.order),
+    order: serializeWebAppOrder(out.order, tenantHamyon),
     listing,
     message: out.message,
     serverNow: new Date().toISOString(),

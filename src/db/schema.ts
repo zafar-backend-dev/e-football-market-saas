@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -226,8 +227,8 @@ export const tenantSettings = pgTable('tenant_settings', {
   channelVerifiedAt: timestamp('channel_verified_at'),
   autoPublish: boolean('auto_publish').notNull().default(false),
   moderationRequired: boolean('moderation_required').notNull().default(true),
-  cardNumber: text('card_number').notNull().default('8600 0000 0000 0000'),
-  cardHolder: text('card_holder').notNull().default('KARTA EGASI'),
+  cardNumber: text('card_number').notNull().default(''),
+  cardHolder: text('card_holder').notNull().default(''),
   bankName: text('bank_name').notNull().default('Uzcard / Humo'),
   paymentInstructions: text('payment_instructions').notNull().default('Ko‘rsatilgan aniq summani 5 daqiqa ichida kartaga o‘tkazing.'),
   paymentNote: text('payment_note').notNull().default('To‘lovni tasdiqlash uchun “To‘lov qildim” tugmasini bosing.'),
@@ -714,7 +715,15 @@ export const integrationSettings = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
-  (table) => [index('integration_settings_type_idx').on(table.integrationType, table.tenantId)],
+  (table) => [
+    index('integration_settings_type_idx').on(table.integrationType, table.tenantId),
+    uniqueIndex('integration_settings_tenant_type_uniq')
+      .on(table.integrationType, table.tenantId)
+      .where(sql`${table.tenantId} IS NOT NULL`),
+    uniqueIndex('integration_settings_global_type_uniq')
+      .on(table.integrationType)
+      .where(sql`${table.tenantId} IS NULL`),
+  ],
 );
 
 export const configurationAuditLogs = pgTable(

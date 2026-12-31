@@ -1342,8 +1342,6 @@ async function createTopupOrderInChat(params: {
       userId,
       paymentType: 'BALANCE_TOPUP',
       baseAmountUzs: amount,
-      fallbackCardNumber: settings?.cardNumber || '',
-      fallbackCardHolder: settings?.cardHolder || '',
       orderPrefix: 'TOP',
     });
     await setUserFsm(tenantId, userId, null, null);
@@ -1515,8 +1513,6 @@ async function payListingWithHamyon(params: {
       paymentType: 'LISTING_PAYMENT',
       baseAmountUzs: feeUzs,
       listingId: listing.id,
-      fallbackCardNumber: settings?.cardNumber || '',
-      fallbackCardHolder: settings?.cardHolder || '',
       orderPrefix: 'ORD',
     });
     await setUserFsm(tenantId, user.id, null, null);

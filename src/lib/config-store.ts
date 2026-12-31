@@ -363,9 +363,22 @@ export async function ensureSystemSettingsSeeded(): Promise<void> {
       .onConflictDoNothing({ target: systemSettings.settingKey });
   }
 
-  // 3. Ensure global HAMYON_API integration row exists (disabled, NOT_CONFIGURED)
+  // 3. Per-tenant HAMYON_API migration guard:
+  //    Ensure global HAMYON_API row (tenant_id IS NULL) exists only as a disabled historical marker
+  //    and NEVER re-enables or deletes it or its encrypted credentials.
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS integration_settings_tenant_type_uniq
+      ON integration_settings (integration_type, tenant_id)
+      WHERE tenant_id IS NOT NULL
+  `).catch(() => {});
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS integration_settings_global_type_uniq
+      ON integration_settings (integration_type)
+      WHERE tenant_id IS NULL
+  `).catch(() => {});
+
   const existingHamyon = await db
-    .select({ id: integrationSettings.id })
+    .select({ id: integrationSettings.id, isEnabled: integrationSettings.isEnabled, connectionStatus: integrationSettings.connectionStatus })
     .from(integrationSettings)
     .where(and(eq(integrationSettings.integrationType, 'HAMYON_API'), isNull(integrationSettings.tenantId)))
     .limit(1);
@@ -377,13 +390,26 @@ export async function ensureSystemSettingsSeeded(): Promise<void> {
       baseUrl: '',
       encryptedCredentials: '',
       metadata: {
+        shopId: '',
         merchantId: '',
+        prepareUrl: '',
+        completeUrl: '',
         callbackUrl: '',
-        verifyPath: '/transactions/verify',
+        verifyPath: '/payment/status',
+        globalDisabled: true,
       },
       isEnabled: false,
-      connectionStatus: 'NOT_CONFIGURED',
+      connectionStatus: 'DISABLED',
     });
+  } else if (existingHamyon[0]!.isEnabled || existingHamyon[0]!.connectionStatus === 'CONNECTED') {
+    await db
+      .update(integrationSettings)
+      .set({
+        isEnabled: false,
+        connectionStatus: existingHamyon[0]!.connectionStatus === 'CONNECTED' ? 'DISABLED' : existingHamyon[0]!.connectionStatus,
+        updatedAt: new Date(),
+      })
+      .where(eq(integrationSettings.id, existingHamyon[0]!.id));
   }
 }
 
@@ -410,40 +436,24 @@ export async function reloadConfigFromDb(): Promise<{ ok: boolean; error?: strin
       nextSettings.set(row.settingKey, check.normalized);
     }
 
-    const [hamyonRow] = await db
-      .select()
-      .from(integrationSettings)
-      .where(and(eq(integrationSettings.integrationType, 'HAMYON_API'), isNull(integrationSettings.tenantId)))
-      .limit(1);
-
-    const creds = hamyonRow ? parseDecryptedCredentials(hamyonRow.encryptedCredentials) : { apiKey: '', apiSecret: '' };
-    const meta = (hamyonRow?.metadata && typeof hamyonRow.metadata === 'object' ? hamyonRow.metadata : {}) as {
-      shopId?: string;
-      merchantId?: string;
-      prepareUrl?: string;
-      completeUrl?: string;
-      callbackUrl?: string;
-      verifyPath?: string;
-    };
-    const resolvedShopId = (meta.shopId || meta.merchantId || '').trim();
-    const resolvedShopKey = (creds.apiKey || creds.apiSecret || '').trim();
-
+    // Global HAMYON_API is permanently disabled; never hydrate global credentials into runtime snapshot.
+    // All Hamyon operations resolve strictly per-tenant via getTenantHamyonConfig(tenantId).
     const nextHamyon: HamyonRuntimeCredentials = {
-      integrationId: hamyonRow?.id ?? null,
-      baseUrl: (hamyonRow?.baseUrl || '').replace(/\/+$/, ''),
-      shopId: resolvedShopId,
-      shopKey: resolvedShopKey,
-      prepareUrl: (meta.prepareUrl || '').trim(),
-      completeUrl: (meta.completeUrl || meta.callbackUrl || '').trim(),
-      apiKey: resolvedShopKey,
-      apiSecret: creds.apiSecret,
-      merchantId: resolvedShopId,
-      callbackUrl: (meta.completeUrl || meta.callbackUrl || '').trim(),
-      verifyPath: meta.verifyPath || '/payment/status',
-      isEnabled: Boolean(hamyonRow?.isEnabled),
-      connectionStatus: hamyonRow?.connectionStatus || 'NOT_CONFIGURED',
-      lastVerifiedAt: hamyonRow?.lastVerifiedAt ?? null,
-      lastError: hamyonRow?.lastError ?? null,
+      integrationId: null,
+      baseUrl: '',
+      shopId: '',
+      shopKey: '',
+      prepareUrl: '',
+      completeUrl: '',
+      apiKey: '',
+      apiSecret: '',
+      merchantId: '',
+      callbackUrl: '',
+      verifyPath: '/payment/status',
+      isEnabled: false,
+      connectionStatus: 'DISABLED',
+      lastVerifiedAt: null,
+      lastError: 'Global Hamyon API faolsizlantirilgan. Har bir tenant alohida sozlanadi.',
     };
 
     const nextSnapshot: RuntimeConfigSnapshot = {

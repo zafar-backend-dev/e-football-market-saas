@@ -22,7 +22,7 @@ import {
   webhookLogs,
 } from '../db/schema.ts';
 import { decryptSecret, isSafeUrl } from '../lib/crypto.ts';
-import { getHamyonConfigStatus } from '../lib/payments.ts';
+import { getTenantHamyonStatus } from '../lib/payments.ts';
 import {
   getTenantListingImagesMetaMap,
   loadListingImageBinariesForTelegram,
@@ -954,7 +954,7 @@ router.get('/payments', async (req: AuthedRequest, res) => {
     const users = await db.select().from(tenantUsers).where(eq(tenantUsers.tenantId, tenantId));
 
     res.json({
-      hamyonStatus: getHamyonConfigStatus(),
+      hamyonStatus: await getTenantHamyonStatus(tenantId),
       orders: orders.map((o) => {
         const u = users.find((x) => x.id === o.userId);
         return {
@@ -1000,7 +1000,7 @@ router.get('/payment-statistics', async (req: AuthedRequest, res) => {
       failedCount: failed.length,
       totalRevenueUzs,
       todayRevenueUzs,
-      hamyonStatus: getHamyonConfigStatus(),
+      hamyonStatus: await getTenantHamyonStatus(tenantId),
     });
   } catch (error) {
     console.error('Payment statistics error:', error);
