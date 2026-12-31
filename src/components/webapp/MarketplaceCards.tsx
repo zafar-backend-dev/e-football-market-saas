@@ -11,6 +11,8 @@ import {
 import { ImageWithFallback } from '../ui.tsx';
 import { getExchangeBadgeLabel } from '../../lib/exchange.ts';
 import { formatShortDate, formatUzs } from '../../lib/format.ts';
+import { getListingTypeToken, WEBAPP_HELP_COPY } from './webapp-tokens.ts';
+import { WebAppHelpButton } from './WebAppHelpButton.tsx';
 
 export type MarketplaceTabKey = 'home' | 'add' | 'mine' | 'balance' | 'admins' | 'prices' | 'payment';
 export type MarketplaceFilterType = 'ALL' | 'SELL' | 'BUY';
@@ -87,68 +89,74 @@ export function MarketplaceCategoryFilter({
   const isAllActive = filterType === 'ALL' && !onlyExchange;
 
   return (
-    <div
-      role="group"
-      aria-label="Kategoriyalar bo‘yicha filtrlash"
-      className="flex flex-wrap items-center gap-1.5 sm:gap-2 py-0.5"
-    >
-      <button
-        type="button"
-        aria-pressed={isAllActive}
-        onClick={() => {
-          onSelectFilterType('ALL');
-          if (onlyExchange) onToggleExchange();
-        }}
-        className={`h-9 sm:h-10 min-w-0 shrink-0 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
-          isAllActive
-            ? 'bg-slate-900 text-white shadow-sm dark:bg-white dark:text-slate-950'
-            : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white'
-        }`}
-      >
-        Barchasi
-      </button>
+    <div className="flex items-center gap-2 min-w-0">
+      <div className="wa-scroll-fade-x flex-1 min-w-0">
+        <div
+          role="group"
+          aria-label="Kategoriyalar bo‘yicha filtrlash"
+          className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory pr-8 py-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={isAllActive}
+            onClick={() => {
+              onSelectFilterType('ALL');
+              if (onlyExchange) onToggleExchange();
+            }}
+            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+              isAllActive ? 'wa-chip-active shadow-sm shadow-emerald-600/20' : 'wa-chip'
+            }`}
+          >
+            Barchasi
+          </button>
 
-      <button
-        type="button"
-        aria-pressed={filterType === 'SELL'}
-        onClick={() => onSelectFilterType(filterType === 'SELL' ? 'ALL' : 'SELL')}
-        className={`h-9 sm:h-10 min-w-0 shrink-0 inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
-          filterType === 'SELL'
-            ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20 dark:bg-emerald-500 dark:text-slate-950'
-            : 'border border-slate-200 bg-white text-slate-600 hover:border-emerald-500/40 hover:text-emerald-700 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-emerald-500/40 dark:hover:text-emerald-300'
-        }`}
-      >
-        <Gamepad2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        Sotish
-      </button>
+          <button
+            type="button"
+            aria-pressed={filterType === 'SELL'}
+            onClick={() => onSelectFilterType(filterType === 'SELL' ? 'ALL' : 'SELL')}
+            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+              filterType === 'SELL' ? 'wa-chip-active shadow-sm shadow-emerald-600/20' : 'wa-chip'
+            }`}
+          >
+            <Gamepad2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Sotish
+          </button>
 
-      <button
-        type="button"
-        aria-pressed={filterType === 'BUY'}
-        onClick={() => onSelectFilterType(filterType === 'BUY' ? 'ALL' : 'BUY')}
-        className={`h-9 sm:h-10 min-w-0 shrink-0 inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
-          filterType === 'BUY'
-            ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20 dark:bg-blue-500 dark:text-white'
-            : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-500/40 hover:text-blue-700 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300'
-        }`}
-      >
-        <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        Sotib olish
-      </button>
+          <button
+            type="button"
+            aria-pressed={filterType === 'BUY'}
+            onClick={() => onSelectFilterType(filterType === 'BUY' ? 'ALL' : 'BUY')}
+            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/45 ${
+              filterType === 'BUY' ? 'wa-chip-buy-active shadow-sm shadow-blue-600/20' : 'wa-chip'
+            }`}
+          >
+            <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Sotib olish
+          </button>
 
-      <button
-        type="button"
-        aria-pressed={onlyExchange}
-        onClick={onToggleExchange}
-        className={`h-9 sm:h-10 min-w-0 shrink-0 inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
-          onlyExchange
-            ? 'bg-emerald-500/15 border border-emerald-500 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-            : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white'
-        }`}
-      >
-        <Repeat className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        Obmen bor
-      </button>
+          <span
+            aria-hidden="true"
+            className="h-5 w-px shrink-0 bg-slate-200 dark:bg-white/12 mx-0.5"
+          />
+
+          <button
+            type="button"
+            aria-pressed={onlyExchange}
+            onClick={onToggleExchange}
+            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+              onlyExchange ? 'wa-chip-exchange-active' : 'wa-chip'
+            }`}
+          >
+            <Repeat className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Obmen bor
+          </button>
+        </div>
+      </div>
+
+      <WebAppHelpButton
+        title={WEBAPP_HELP_COPY.marketFilters.title}
+        description={WEBAPP_HELP_COPY.marketFilters.description}
+      />
     </div>
   );
 }
@@ -159,7 +167,8 @@ interface MarketplaceListingCardProps {
 }
 
 export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCardProps) {
-  const isBuy = item.type === 'BUY';
+  const typeMeta = getListingTypeToken(item.type);
+  const isBuy = typeMeta.isBuy;
   const hasImages = !isBuy && item.images.length > 0;
   const displayTitle = isBuy ? item.description || item.title : item.title;
   const exchangeBadge = getExchangeBadgeLabel(item, item.type);
@@ -169,24 +178,24 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
     <button
       type="button"
       onClick={() => onClick(item)}
-      className="wa-card wa-card-interactive group w-full text-left overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+      className="wa-card wa-card-interactive wa-animate-in group w-full text-left overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
     >
-      {/* Media Area: full 16:10 for SELL cards with photos; compact header for BUY cards without images */}
+      {/* Media Area: 16:10 for SELL cards; compact token-styled placeholder for BUY cards */}
       <div
-        className={`relative w-full overflow-hidden bg-slate-100 dark:bg-[#111C30] shrink-0 ${
-          isBuy ? 'h-28 sm:h-32' : 'aspect-[16/10]'
+        className={`relative w-full overflow-hidden shrink-0 ${
+          isBuy ? `h-28 sm:h-32 ${typeMeta.placeholderClass}` : `aspect-[16/10] ${typeMeta.placeholderClass}`
         }`}
       >
         {isBuy ? (
-          <div className="relative h-full w-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-blue-50 via-sky-50 to-slate-100 dark:from-[#0c1d3d] dark:via-[#0f2247] dark:to-[#0a1428] px-4 py-3 text-center">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/15 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 transition-transform duration-200 group-hover:scale-105">
+          <div className="relative h-full w-full flex flex-col items-center justify-center gap-1.5 px-4 py-3 text-center">
+            <div className="wa-placeholder-buy-icon flex h-10 w-10 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105">
               <ShoppingBag className="h-5 w-5" aria-hidden="true" />
             </div>
-            <p className="font-display text-xs font-semibold text-blue-800 dark:text-blue-200">
+            <p className="wa-placeholder-buy-text font-display text-xs font-semibold">
               Akkaunt sotib olinadi
             </p>
             {item.teamStrength ? (
-              <p className="font-mono text-[11px] font-medium tabular-nums text-blue-600/80 dark:text-blue-300/80">
+              <p className="wa-placeholder-buy-subtext font-mono text-[11px] font-medium tabular-nums">
                 OVR ≥ {item.teamStrength}
               </p>
             ) : null}
@@ -198,34 +207,32 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
               alt={item.title}
               className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.035]"
             />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/60 via-slate-950/15 to-transparent" />
           </>
         )}
 
-        {/* Glassmorphism Type Badge */}
+        {/* Theme-aware Type Badge (--wa-type-*) */}
         <span
-          className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none text-white ${
-            isBuy ? 'bg-blue-950/65' : 'bg-black/55'
-          }`}
+          className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${typeMeta.badgeClass}`}
         >
           {isBuy ? (
-            <ShoppingBag className="h-3 w-3 text-blue-300" aria-hidden="true" />
+            <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
           ) : (
-            <Gamepad2 className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+            <Gamepad2 className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}
-          {isBuy ? 'Sotib olish' : 'Sotish'}
+          {typeMeta.label}
         </span>
 
         {/* OVR quiet tag on SELL media */}
         {!isBuy && item.teamStrength ? (
-          <span className="absolute top-2.5 right-2.5 rounded-full bg-black/55 backdrop-blur-md px-2 py-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-white">
+          <span className="absolute top-2.5 right-2.5 rounded-full bg-slate-950/70 backdrop-blur-md px-2 py-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-white">
             OVR {item.teamStrength}
           </span>
         ) : null}
 
         {/* Real Image Count */}
         {!isBuy && item.images.length > 0 && (
-          <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-black/60 backdrop-blur-md px-2 py-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-white">
+          <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-slate-950/72 backdrop-blur-md px-2 py-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-white">
             <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
             {item.images.length}
           </span>
@@ -234,11 +241,11 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
 
       {/* Card Body */}
       <div className="p-3.5 sm:p-4 flex-1 flex flex-col gap-2.5 min-w-0">
-        <h3 className="font-display text-sm sm:text-[15px] font-semibold leading-snug text-slate-900 dark:text-[#F8FAFC] line-clamp-2 min-h-[2.5rem]">
+        <h3 className="font-display text-sm sm:text-[15px] font-semibold leading-snug text-slate-900 dark:text-slate-50 line-clamp-2 min-h-[2.5rem]">
           {displayTitle}
         </h3>
 
-        <p className="font-mono text-base sm:text-lg font-extrabold tracking-tight tabular-nums text-emerald-600 dark:text-[#10B981]">
+        <p className="font-mono text-base sm:text-lg font-extrabold tracking-tight tabular-nums text-emerald-700 dark:text-emerald-400">
           {isBuy
             ? `Budjet: ${formatUzs(item.priceUzs)}`
             : item.exchangeOnly
@@ -349,7 +356,7 @@ export function MarketplaceBottomNavigation({
   return (
     <nav
       aria-label="Asosiy navigatsiya"
-      className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200/80 dark:border-[#1E293B] bg-white/88 dark:bg-[#070B14]/88 backdrop-blur-xl pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] md:hidden"
+      className="wa-nav-surface fixed bottom-0 inset-x-0 z-30 backdrop-blur-xl pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] md:hidden"
     >
       <div className="grid grid-cols-6 h-16 max-w-2xl mx-auto px-1">
         {items.map(({ key, label, Icon, badgeCount }) => {
@@ -360,22 +367,24 @@ export function MarketplaceBottomNavigation({
               type="button"
               onClick={() => onSelect(key)}
               aria-current={active ? 'page' : undefined}
-              className={`relative flex flex-col items-center justify-center min-h-[44px] gap-1 text-[10px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/40 ${
-                active
-                  ? 'text-emerald-600 dark:text-[#10B981]'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-[#64748B] dark:hover:text-slate-300'
+              className={`relative flex flex-col items-center justify-center min-h-[44px] gap-0.5 text-[10px] whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/45 ${
+                active ? 'wa-nav-active font-bold' : 'wa-nav-inactive font-medium hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-6 rounded-full bg-emerald-500"
+                  className="wa-nav-indicator absolute top-0 left-1/2 -translate-x-1/2 h-[3px] w-7 rounded-b-full"
                 />
               )}
-              <span className="relative flex items-center justify-center">
-                <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.3 : 1.9} />
+              <span
+                className={`relative flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
+                  active ? 'wa-nav-active-icon' : ''
+                }`}
+              >
+                <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.35 : 1.9} />
                 {typeof badgeCount === 'number' && badgeCount > 0 && (
-                  <span className="absolute -top-1 -right-2 min-w-[14px] h-3.5 px-1 rounded-full bg-emerald-600 text-[9px] font-mono font-bold leading-none text-white flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-4 px-1 rounded-full bg-emerald-600 text-[9px] font-mono font-bold leading-none text-white flex items-center justify-center tabular-nums shadow-sm">
                     {badgeCount > 9 ? '9+' : badgeCount}
                   </span>
                 )}

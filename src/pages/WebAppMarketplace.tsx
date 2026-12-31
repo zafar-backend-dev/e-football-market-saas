@@ -13,7 +13,6 @@ import {
   FolderOpen,
   Gamepad2,
   Home,
-  Images,
   Loader2,
   Moon,
   Pencil,
@@ -60,6 +59,9 @@ import {
   PaymentSummaryCard,
 } from '../components/webapp/ListingEditorComponents.tsx';
 import { MediaLightbox } from '../components/webapp/MediaLightbox.tsx';
+import { MyListingCard } from '../components/webapp/MyListingCard.tsx';
+import { WebAppHelpButton } from '../components/webapp/WebAppHelpButton.tsx';
+import { WEBAPP_HELP_COPY } from '../components/webapp/webapp-tokens.ts';
 import {
   getExchangeBadgeLabel,
   normalizeExchangeState,
@@ -73,7 +75,6 @@ import {
 import {
   formatDateTime,
   formatUzs,
-  LISTING_STATUS_LABEL,
   PAYMENT_STATUS_LABEL,
   statusTextColor,
 } from '../lib/format.ts';
@@ -1755,59 +1756,75 @@ export default function WebAppMarketplace() {
         {/* TAB 1: HOME / CATALOG — Premium Gaming Marketplace */}
         {tab === 'home' && (
           <div className="space-y-5">
-            {/* Compact Hero Showcase */}
-            <div className="relative overflow-hidden rounded-[22px] bg-[#070B14] h-40 sm:h-52 border border-slate-200/40 dark:border-[#1E293B]">
-              <ImageWithFallback
-                src={bootstrap?.settings?.bannerUrl || '/src/assets/images/efootball_squad_hero_1798723394821.jpg'}
-                alt="eFootball Marketplace"
-                className="h-full w-full object-cover opacity-60"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/20 flex flex-col justify-end p-5 sm:p-7">
+            {/* Dual-Theme Hero Banner (banner-light.webp / banner-dark.webp via CSS :root/.dark) */}
+            <div className="wa-hero-banner relative overflow-hidden rounded-[22px] h-44 sm:h-52">
+              {bootstrap?.settings?.bannerUrl && (
+                <ImageWithFallback
+                  src={bootstrap.settings.bannerUrl}
+                  alt=""
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              )}
+              <div className="wa-hero-banner-overlay absolute inset-0 flex flex-col justify-end p-5 sm:p-7">
                 <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div className="space-y-1 max-w-xl">
+                  <div className="space-y-1 max-w-xl min-w-0">
                     {bootstrap?.bot?.botUsername && (
-                      <p className="font-mono text-xs text-emerald-300/90">@{bootstrap.bot.botUsername}</p>
+                      <p className="wa-hero-banner-handle font-mono text-xs font-semibold">
+                        @{bootstrap.bot.botUsername}
+                      </p>
                     )}
-                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                    <h1 className="wa-hero-banner-title font-display text-2xl sm:text-3xl font-bold tracking-tight">
                       {bootstrap?.settings?.marketplaceTitle || 'eFootball Market'}
                     </h1>
                     {bootstrap?.settings?.botDescription && (
-                      <p className="text-xs sm:text-sm text-slate-200/90 line-clamp-2">
+                      <p className="wa-hero-banner-subtext text-xs sm:text-sm line-clamp-2">
                         {bootstrap.settings.botDescription}
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setTab('add')}
-                    className="hidden sm:inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition-all hover:bg-emerald-400 active:scale-[0.98] whitespace-nowrap shrink-0"
-                  >
-                    <PlusCircle className="h-4 w-4" aria-hidden="true" />
-                    E’lon joylash
-                  </button>
+                  <div className="hidden sm:flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setTab('add')}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/20 transition-colors hover:bg-emerald-500 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400 whitespace-nowrap shrink-0"
+                    >
+                      <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                      E’lon joylash
+                    </button>
+                    <WebAppHelpButton
+                      title={WEBAPP_HELP_COPY.heroCta.title}
+                      description={WEBAPP_HELP_COPY.heroCta.description}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Bozor Header + Search + Single-Line Category Chips */}
+            {/* Bozor Header + Search + Single-Line Scrollable Category Chips */}
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-baseline gap-2.5 min-w-0">
-                  <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
-                    Bozor
-                  </h2>
-                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-[#94A3B8]">
-                    {listingsLoading && listings.length === 0
-                      ? 'Yuklanmoqda...'
-                      : `${listingsTotal} ta e’lon`}
-                  </span>
+              <div className="flex items-center justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
+                      Bozor
+                    </h2>
+                    <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                      {listingsLoading && listings.length === 0
+                        ? 'Yuklanmoqda...'
+                        : `${listingsTotal} ta e’lon`}
+                    </span>
+                  </div>
+                  <WebAppHelpButton
+                    title={WEBAPP_HELP_COPY.marketHeader.title}
+                    description={WEBAPP_HELP_COPY.marketHeader.description}
+                  />
                 </div>
                 <button
                   type="button"
                   onClick={() => setTab('add')}
-                  className="sm:hidden inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 whitespace-nowrap shrink-0"
+                  className="sm:hidden inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950 whitespace-nowrap shrink-0"
                 >
-                  <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                   Yangi e’lon
                 </button>
               </div>
@@ -2314,172 +2331,117 @@ export default function WebAppMarketplace() {
           </div>
         )}
 
-        {/* TAB 3: MY LISTINGS */}
+        {/* TAB 3: MY LISTINGS — Redesigned Marketplace Cards (NO uploader inside card) */}
         {tab === 'mine' && meData?.authenticated && (
           <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight">Mening e’lonlarim</h2>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 py-0.5">
-                {(
-                  [
-                    ['ALL', 'Hammasi'],
-                    ['PENDING', 'Tekshiruvda'],
-                    ['ACTIVE', 'Faol'],
-                    ['WAITING_PAY', 'To‘lov kutilmoqda'],
-                    ['CLOSED', 'Yakunlangan'],
-                  ] as const
-                ).map(([k, label]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setMineFilter(k)}
-                    className={`h-9 shrink-0 rounded-full px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                      mineFilter === k
-                        ? 'bg-emerald-600 text-white dark:bg-[#10B981] dark:text-slate-950'
-                        : 'bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-[#1E293B] text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white'
-                    }`}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
+                      Mening e’lonlarim
+                    </h2>
+                    <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                      {filteredMyListings.length} ta
+                    </span>
+                  </div>
+                  <WebAppHelpButton
+                    title={WEBAPP_HELP_COPY.mineHeader.title}
+                    description={WEBAPP_HELP_COPY.mineHeader.description}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('add')}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950 whitespace-nowrap shrink-0"
+                >
+                  <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  E’lon berish
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="wa-scroll-fade-x flex-1 min-w-0">
+                  <div
+                    role="tablist"
+                    aria-label="Mening e’lonlarim holatlari"
+                    className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory pr-8 py-0.5 scroll-px-2"
                   >
-                    {label}
-                  </button>
-                ))}
+                    {(
+                      [
+                        ['ALL', 'Hammasi'],
+                        ['PENDING', 'Tekshiruvda'],
+                        ['ACTIVE', 'Faol'],
+                        ['WAITING_PAY', 'To‘lov kutilmoqda'],
+                        ['CLOSED', 'Yakunlangan'],
+                      ] as const
+                    ).map(([k, label]) => {
+                      const active = mineFilter === k;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setMineFilter(k)}
+                          className={`snap-start min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+                            active ? 'wa-chip-active shadow-sm shadow-emerald-600/20' : 'wa-chip'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <WebAppHelpButton
+                  title={WEBAPP_HELP_COPY.mineTabs.title}
+                  description={WEBAPP_HELP_COPY.mineTabs.description}
+                />
               </div>
             </div>
 
             {filteredMyListings.length === 0 ? (
               <div className="wa-card p-6 sm:p-10">
-                <EmptyState title="Sizda ushbu bo‘limda e’lon topilmadi" description="Yangi e’lon joylashtirib savdoni boshlang." />
+                <EmptyState
+                  title="Sizda ushbu bo‘limda e’lon topilmadi"
+                  description="Yangi e’lon joylashtirib savdoni boshlang."
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => setTab('add')}
+                      className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950"
+                    >
+                      <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                      E’lon berish
+                    </button>
+                  }
+                />
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                {filteredMyListings.map((l) => {
-                  const canEdit = EDITABLE_STATUSES.has(l.status);
-                  const canCancel = CANCELLABLE_STATUSES.has(l.status);
-                  const isHighlighted = highlightListingId !== null && l.id === highlightListingId;
-                  return (
-                    <div
-                      key={l.id}
-                      className={`wa-card overflow-hidden flex flex-col transition-shadow ${
-                        isHighlighted ? 'border-emerald-500 ring-2 ring-emerald-500/40' : ''
-                      }`}
-                    >
-                      {l.type === 'BUY' ? (
-                        <div className="px-4 py-3 flex items-center justify-between gap-2 bg-sky-50/70 dark:bg-sky-950/25 border-b border-sky-100 dark:border-sky-900/40">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300">
-                            <ShoppingCart className="h-3.5 w-3.5" /> Sotib olish
-                          </span>
-                          {isHighlighted && (
-                            <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white">
-                              To‘lov uchun tanlangan
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="relative h-36 w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
-                          <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-full w-full object-cover" />
-                          {isHighlighted && (
-                            <span className="absolute top-2 left-2 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white">
-                              To‘lov uchun tanlangan
-                            </span>
-                          )}
-                          {l.images.length > 1 && (
-                            <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                              <Images className="h-3 w-3" /> {l.images.length}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      <div className="p-4 flex-1 flex flex-col gap-2">
-                        <p className={`text-xs font-medium ${statusTextColor(l.status)}`}>
-                          {l.type === 'BUY' && l.status === 'SOLD'
-                            ? 'Yakunlangan'
-                            : LISTING_STATUS_LABEL[l.status] || l.status}{' '}
-                          · {l.listingCode}
-                        </p>
-                        <h3 className="font-semibold text-sm line-clamp-2">
-                          {l.type === 'BUY' ? l.description || l.title : l.title}
-                        </h3>
-                        <p className="font-mono text-sm font-bold tabular-nums">
-                          {l.type === 'BUY'
-                            ? `Budjet: ${formatUzs(l.priceUzs)}`
-                            : l.exchangeOnly
-                              ? 'Faqat obmen'
-                              : formatUzs(l.priceUzs)}
-                        </p>
-                        {(canEdit || canCancel || l.status === 'ACTIVE' || l.status === 'READY_TO_SUBMIT' || l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
-                          <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
-                            {l.status === 'READY_TO_SUBMIT' && (
-                              <button
-                                type="button"
-                                disabled={listingActionBusyId === l.id || confirmSubmitting}
-                                onClick={() => setConfirmListing(l)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                              >
-                                <CheckCircle2 className="h-3 w-3" /> Tasdiqlash (Moderatsiyaga yuborish)
-                              </button>
-                            )}
-                            {l.status === 'ACTIVE' && (
-                              <button
-                                type="button"
-                                disabled={listingActionBusyId === l.id}
-                                onClick={() => void handleMarkListingSold(l)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                              >
-                                <CheckCircle2 className="h-3 w-3" />{' '}
-                                {l.type === 'BUY' ? 'Yakunlandi' : 'Sotildi'}
-                              </button>
-                            )}
-                            {(l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
-                              <>
-                                {typeof l.feeUzs === 'number' && (meData?.balanceUzs ?? 0) >= l.feeUzs ? (
-                                  <button
-                                    type="button"
-                                    disabled={listingActionBusyId === l.id}
-                                    onClick={() => void handlePayListingFromBalance(l)}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                                  >
-                                    <Wallet className="h-3 w-3" /> Balansdan to‘lash ({formatUzs(l.feeUzs)})
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={paymentLoading}
-                                    onClick={() => {
-                                      setTab('payment');
-                                      void ensureListingPaymentOrder(l.id);
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
-                                  >
-                                    <CreditCard className="h-3 w-3" /> To‘lov qilish
-                                  </button>
-                                )}
-                              </>
-                            )}
-                            {canEdit && (
-                              <button
-                                type="button"
-                                disabled={listingActionBusyId === l.id}
-                                onClick={() => openEditListing(l)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
-                              >
-                                <Pencil className="h-3 w-3" /> Tahrirlash
-                              </button>
-                            )}
-                            {canCancel && (
-                              <button
-                                type="button"
-                                disabled={listingActionBusyId === l.id}
-                                onClick={() => void handleCancelListing(l)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 dark:border-rose-900/60 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                              >
-                                <Trash2 className="h-3 w-3" /> Bekor qilish
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                {filteredMyListings.map((l) => (
+                  <MyListingCard
+                    key={l.id}
+                    listing={l}
+                    balanceUzs={meData?.balanceUzs ?? 0}
+                    isHighlighted={highlightListingId !== null && l.id === highlightListingId}
+                    canEdit={EDITABLE_STATUSES.has(l.status)}
+                    canCancel={CANCELLABLE_STATUSES.has(l.status)}
+                    busy={listingActionBusyId === l.id}
+                    confirmSubmitting={confirmSubmitting}
+                    paymentLoading={paymentLoading}
+                    onConfirmSubmit={() => setConfirmListing(l)}
+                    onMarkSold={() => void handleMarkListingSold(l)}
+                    onPayFromBalance={() => void handlePayListingFromBalance(l)}
+                    onPayOrder={() => {
+                      setTab('payment');
+                      void ensureListingPaymentOrder(l.id);
+                    }}
+                    onEdit={() => openEditListing(l)}
+                    onCancel={() => void handleCancelListing(l)}
+                  />
+                ))}
               </div>
             )}
           </div>

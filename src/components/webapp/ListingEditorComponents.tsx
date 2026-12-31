@@ -11,6 +11,7 @@ import {
 import { ImageWithFallback } from '../ui.tsx';
 import { getExchangeBadgeLabel } from '../../lib/exchange.ts';
 import { formatUzs } from '../../lib/format.ts';
+import { getListingTypeToken } from './webapp-tokens.ts';
 
 interface ListingTypeSelectorProps {
   value: 'SELL' | 'BUY';
@@ -227,23 +228,24 @@ export function LiveListingPreviewCard({
   username,
   onOpenPreviewMedia,
 }: LiveListingPreviewCardProps) {
-  const isBuy = type === 'BUY';
+  const typeMeta = getListingTypeToken(type);
+  const isBuy = typeMeta.isBuy;
   const exchangeBadge = getExchangeBadgeLabel({ exchangeAllowed, exchangeOnly }, type);
 
   return (
     <div className="wa-card overflow-hidden">
       {/* Media Header */}
-      <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-[#111C30]">
+      <div className={`relative aspect-[16/10] w-full overflow-hidden ${typeMeta.placeholderClass}`}>
         {isBuy ? (
-          <div className="h-full w-full flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-blue-50 via-sky-50 to-slate-100 dark:from-[#0c1d3d] dark:via-[#0f2247] dark:to-[#0a1428] px-4 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400">
+          <div className="h-full w-full flex flex-col items-center justify-center gap-2 px-4 text-center">
+            <div className="wa-placeholder-buy-icon flex h-12 w-12 items-center justify-center rounded-2xl">
               <ShoppingBag className="h-6 w-6" aria-hidden="true" />
             </div>
-            <p className="font-display text-xs font-semibold text-blue-800 dark:text-blue-200">
+            <p className="wa-placeholder-buy-text font-display text-xs font-semibold">
               Akkaunt sotib olinadi
             </p>
             {teamStrength.trim() && (
-              <p className="font-mono text-[11px] font-medium tabular-nums text-blue-600/80 dark:text-blue-300/80">
+              <p className="wa-placeholder-buy-subtext font-mono text-[11px] font-medium tabular-nums">
                 OVR ≥ {teamStrength.trim()}
               </p>
             )}
@@ -260,30 +262,28 @@ export function LiveListingPreviewCard({
               alt={title || 'E’lon rasmi'}
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/65 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-950/65 to-transparent" />
           </button>
         ) : (
-          <div className="h-full w-full flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-100 via-slate-50 to-emerald-50/70 dark:from-[#0a1222] dark:via-[#111C30] dark:to-emerald-950/35 px-4 text-center">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 dark:border-[#1E293B] bg-white/80 dark:bg-[#0F172A] text-slate-400 dark:text-slate-500">
+          <div className="h-full w-full flex flex-col items-center justify-center gap-2 px-4 text-center">
+            <span className="wa-placeholder-sell-icon flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200/80 dark:border-white/10">
               <ImageIcon className="h-5 w-5" aria-hidden="true" />
             </span>
-            <span className="text-xs font-medium text-slate-500 dark:text-[#94A3B8]">
+            <span className="wa-placeholder-sell-text text-xs font-medium">
               Asosiy rasm bu yerda ko‘rinadi
             </span>
           </div>
         )}
 
         <span
-          className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none text-white ${
-            isBuy ? 'bg-blue-950/65' : 'bg-black/55'
-          }`}
+          className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${typeMeta.badgeClass}`}
         >
           {isBuy ? (
-            <ShoppingBag className="h-3 w-3 text-blue-300" aria-hidden="true" />
+            <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
           ) : (
-            <Gamepad2 className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+            <Gamepad2 className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}
-          {isBuy ? 'Sotib olish' : 'Sotish'}
+          {typeMeta.label}
         </span>
 
         {!isBuy && teamStrength.trim() && (

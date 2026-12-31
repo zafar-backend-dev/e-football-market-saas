@@ -65,3 +65,9 @@ Ushbu fayl ushbu loyihada ishlaydigan barcha AI agentlar va dasturchilar uchun *
     - Bo‘sh qiymat bilan saqlash mavjud tokenni o‘chirmaydi; tozalash faqat Super Admin `DELETE /api/v1/super-admin/settings/platform.media_storage_bot_token` orqali bajariladi.
     - Private Channel Bridge yuklash boshida `getMediaStorageBotToken` orqali bitta token tanlaydi (`platform` → `tenant` fallback) va `sendPhoto`/`sendAnimation`/`sendDocument`, `getFile`, `downloadFile` bosqichlarining barchasida o‘zgartirmasdan o‘sha tokenni ishlatadi.
     - Self-healing avval Storage Bot tokeni bilan urinadi; muvaffaqiyatsiz bo‘lsa eski media mosligi uchun faqat egasi bo‘lgan tenant bot tokeni bilan 1 marta fallback qiladi (boshqa tenant tokeni hech qachon ishlatilmaydi).
+15. **WebApp Light/Dark Dual Banner va «Mening e’lonlarim» UI standarti (`v2.29.0` / `ADR-035`)**:
+    - Hero banner ikki alohida WebP assetdan (`public/assets/webapp/banner-light.webp` va `banner-dark.webp`, 1280×640, <200 KB) CSS `:root` / `.dark` `--wa-banner-image` + `--wa-banner-overlay` orqali almashtiriladi (brauzer faqat faol mavzu rasmini yuklaydi).
+    - **«Mening e’lonlarim»** kartasida (`MyListingCard.tsx`) rasm yuklovchi (uploader) ko‘rsatilmaydi — uploader faqat **Tahrirlash** modalida (`ServerImageUploader`) joylashadi. Kartada faqat cover rasm (`aspect-[16/10]` yoki `BUY` placeholder), holat chipi, tur yorlig‘i, real rasm soni, narx (`tabular-nums`) va `min-h-[44px]` touch targetli amallar chiqadi.
+    - Holat/tur/chip/placeholder/nav/tugma ranglari markazlashtirilgan `--wa-*` CSS tokenlaridan (`src/index.css`, `src/components/webapp/webapp-tokens.ts`) olinadi; kartalarda raw hex kodlar ishlatilmaydi.
+    - Telegram WebApp `HelpProvider` tashqarisida ishlagani uchun interaktiv elementlarda sibling `WebAppHelpButton` (`?`) ishlatiladi (nested `<button>` va `<form>` yo‘q).
+
