@@ -1220,7 +1220,11 @@ export default function WebAppMarketplace() {
   );
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(7rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))] md:pb-10">
+    <div
+      className={`min-h-screen overflow-x-hidden text-slate-900 dark:text-slate-100 pb-[calc(7rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))] md:pb-10 ${
+        tab === 'payment' ? 'bg-slate-50 dark:bg-[#0f172a]' : 'bg-slate-50 dark:bg-slate-950'
+      }`}
+    >
       {/* Compact Sticky Top Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-slate-950/85 backdrop-blur-md pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]">
         <div className="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
@@ -2239,6 +2243,7 @@ export default function WebAppMarketplace() {
         {/* DEDICATED PREMIUM PAYMENT VIEW (direct entry via ?tab=payment or order triggers) */}
         {tab === 'payment' && authStatus === 'authenticated' && (
           <PaymentExperience
+            tenantName={bootstrap?.tenant?.name || bootstrap?.settings?.marketplaceTitle || ''}
             order={activeOrder}
             listing={paymentListing}
             serverNowIso={paymentServerNow}

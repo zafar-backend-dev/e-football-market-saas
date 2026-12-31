@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   Check,
   CheckCircle2,
-  Clock,
   Copy,
-  CreditCard,
   Loader2,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   XCircle,
 } from 'lucide-react';
 import { formatDateTime, formatUzs } from '../lib/format.ts';
@@ -78,48 +76,34 @@ function formatCardGroups(raw: string): string {
   return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
 }
 
+function detectCardNetwork(cardDigits: string): 'Uzcard' | 'Humo' | 'CARD' {
+  if (cardDigits.startsWith('8600') || cardDigits.startsWith('5614')) return 'Uzcard';
+  if (cardDigits.startsWith('9860')) return 'Humo';
+  return 'CARD';
+}
+
 function formatPlainSpacedUzs(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
   return `${safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so‘m`;
 }
 
-function mapStatusToLabel(status: string): string {
-  switch (status) {
-    case 'PAID':
-      return 'Tasdiqlandi';
-    case 'CANCELLED':
-      return 'Bekor qilindi';
-    case 'EXPIRED':
-      return 'Muddati tugadi';
-    case 'RECONCILIATION_REQUIRED':
-      return 'Tekshiruvda';
-    case 'CANCEL_REQUESTED':
-      return 'Bekor so‘ralgan';
-    case 'FAILED':
-      return 'Xatolik';
-    case 'PREPARE':
-      return 'Tayyorlanmoqda';
-    case 'VERIFYING':
-      return 'Tekshirilmoqda';
-    default:
-      return 'Kutilmoqda';
-  }
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = String(safe % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
 }
 
-function mapStatusBadgeClass(status: string): string {
+function mapWaitingText(status: string): string {
   switch (status) {
-    case 'PAID':
-      return 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40';
-    case 'CANCELLED':
-    case 'FAILED':
-      return 'bg-rose-500/20 text-rose-200 border border-rose-400/40';
-    case 'EXPIRED':
-      return 'bg-slate-500/25 text-slate-200 border border-slate-400/40';
-    case 'RECONCILIATION_REQUIRED':
     case 'CANCEL_REQUESTED':
-      return 'bg-sky-500/20 text-sky-200 border border-sky-400/40';
+      return 'Bekor qilish tekshirilmoqda...';
+    case 'VERIFYING':
+      return 'To‘lov tekshirilmoqda...';
+    case 'PREPARE':
+      return 'To‘lov tayyorlanmoqda...';
     default:
-      return 'bg-amber-500/20 text-amber-200 border border-amber-400/40';
+      return 'To‘lovni kutyapmiz...';
   }
 }
 
@@ -158,7 +142,53 @@ function triggerHaptic(type: 'light' | 'success' | 'warning' | 'error') {
   else hf.notificationOccurred?.(type);
 }
 
+/**
+ * Decorative geometric star/lattice watermark SVG placed safely behind card content.
+ */
+function CardGeometricPattern() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 200 200"
+      fill="none"
+      className="pointer-events-none select-none absolute -bottom-10 -right-10 h-44 w-44 opacity-20"
+    >
+      <g stroke="currentColor" strokeWidth="1.2">
+        <circle cx="100" cy="100" r="82" />
+        <circle cx="100" cy="100" r="62" />
+        <circle cx="100" cy="100" r="40" />
+        <rect x="42" y="42" width="116" height="116" rx="4" />
+        <rect
+          x="42"
+          y="42"
+          width="116"
+          height="116"
+          rx="4"
+          transform="rotate(45 100 100)"
+        />
+        <rect
+          x="58"
+          y="58"
+          width="84"
+          height="84"
+          rx="2"
+          transform="rotate(22.5 100 100)"
+        />
+        <rect
+          x="58"
+          y="58"
+          width="84"
+          height="84"
+          rx="2"
+          transform="rotate(67.5 100 100)"
+        />
+      </g>
+    </svg>
+  );
+}
+
 interface PaymentExperienceProps {
+  tenantName?: string;
   order: PaymentOrderView | null;
   listing: PaymentListingSummary | null;
   serverNowIso: string | null;
@@ -199,6 +229,7 @@ interface PaymentExperienceProps {
 }
 
 export function PaymentExperience({
+  tenantName,
   order,
   listing,
   serverNowIso,
@@ -486,14 +517,47 @@ export function PaymentExperience({
     }
   }, [onRetryPayment]);
 
+  const resolvedTenantName = (tenantName || '').trim();
+  const headerBrand = resolvedTenantName || 'To‘lov';
+
+  const renderHeader = () => (
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-700/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-400">
+          <ShieldCheck className="h-5 w-5" />
+        </div>
+        <span className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+          {headerBrand}
+        </span>
+      </div>
+      {/* Visual language indicator (no i18n backend yet — UZ is active) */}
+      <div
+        aria-label="Til: UZ"
+        className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-white dark:bg-[#1e293b] border border-slate-200/60 dark:border-slate-700/50 px-2 py-1 text-[11px] font-semibold tracking-wide select-none shadow-sm"
+      >
+        <span className="text-blue-700 dark:text-blue-400">UZ</span>
+        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">|</span>
+        <span className="text-slate-400 dark:text-slate-500">RU</span>
+        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">|</span>
+        <span className="text-slate-400 dark:text-slate-500">EN</span>
+      </div>
+    </div>
+  );
+
   // 1. LOADING STATE
   if (uiState === 'loading') {
     return (
-      <div className="max-w-lg mx-auto space-y-4 animate-pulse" aria-busy="true">
-        <div className="h-44 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80" />
-        <div className="h-36 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80" />
-        <div className="h-20 rounded-xl bg-slate-200/80 dark:bg-slate-800/80" />
-        <div className="h-12 rounded-xl bg-slate-200/80 dark:bg-slate-800/80" />
+      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100" aria-busy="true">
+        {renderHeader()}
+        <div className="space-y-4 animate-pulse">
+          <div className="space-y-2 py-2">
+            <div className="h-3.5 w-36 rounded bg-slate-200 dark:bg-slate-800" />
+            <div className="h-9 w-48 rounded-lg bg-slate-200 dark:bg-slate-800" />
+          </div>
+          <div className="h-44 rounded-2xl bg-slate-200 dark:bg-slate-800" />
+          <div className="h-24 rounded-2xl bg-slate-200 dark:bg-slate-800" />
+          <div className="h-20 rounded-xl bg-slate-200 dark:bg-slate-800" />
+        </div>
       </div>
     );
   }
@@ -501,35 +565,38 @@ export function PaymentExperience({
   // 2. ERROR / NOT FOUND STATE
   if (uiState === 'error' || !order) {
     return (
-      <div className="max-w-lg mx-auto rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-slate-900 p-6 text-center space-y-4">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
-          <XCircle className="h-6 w-6" />
-        </div>
-        <div className="space-y-1.5">
-          <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-            To‘lov sahifasi ochilmadi
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            {errorMessage || 'To‘lov buyurtmasi topilmadi yoki sizga tegishli emas.'}
-          </p>
-        </div>
-        <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
-          {onReload && (
+      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+        {renderHeader()}
+        <div className="rounded-2xl border border-slate-200/60 dark:border-slate-700/50 bg-white dark:bg-[#1e293b] shadow-sm p-6 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
+            <XCircle className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+              To‘lov sahifasi ochilmadi
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              {errorMessage || 'To‘lov buyurtmasi topilmadi yoki sizga tegishli emas.'}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+            {onReload && (
+              <button
+                type="button"
+                onClick={onReload}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 dark:bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 dark:hover:bg-blue-500 active:scale-[0.99] transition"
+              >
+                <RefreshCw className="h-4 w-4" /> Qayta urinish
+              </button>
+            )}
             <button
               type="button"
-              onClick={onReload}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 active:scale-[0.99] transition"
+              onClick={onDoneNavigate}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             >
-              <RefreshCw className="h-4 w-4" /> Qayta urinish
+              <ArrowLeft className="h-4 w-4" /> Orqaga
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onDoneNavigate}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
-          >
-            <ArrowLeft className="h-4 w-4" /> Orqaga
-          </button>
+          </div>
         </div>
       </div>
     );
@@ -537,25 +604,20 @@ export function PaymentExperience({
 
   const displayPaymentId = order.paymentId || order.providerTxId || null;
   const rawCard = (order.cardNumber || '').trim();
-  const hasRealCard = rawCard.replace(/\D/g, '').length >= 8;
+  const cardDigitsOnly = rawCard.replace(/\D/g, '');
+  const hasRealCard = cardDigitsOnly.length >= 8;
   const formattedCard = hasRealCard ? formatCardGroups(rawCard) : '';
-  const cardDigitsOnly = hasRealCard ? rawCard.replace(/\D/g, '') : '';
+  const cardNetwork = hasRealCard ? detectCardNetwork(cardDigitsOnly) : 'CARD';
   const hasCardHolder = Boolean((order.cardHolder || '').trim());
+  const providerLabel = (order.providerName || '').trim() || 'HAMYON';
   const adjustment = Number(order.paymentAdjustmentUzs || 0);
   const baseAmount =
     typeof order.baseAmountUzs === 'number' && order.baseAmountUzs > 0
       ? order.baseAmountUzs
       : Math.max(0, order.uniqueAmountUzs - adjustment);
+  const amountIntegerString = String(Math.round(order.uniqueAmountUzs));
 
-  const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
-  const ss = String(remainingSec % 60).padStart(2, '0');
   const progressPct = Math.max(0, Math.min(100, (remainingSec / totalWindowSec) * 100));
-  const timerTone =
-    remainingSec <= 30
-      ? { text: 'text-rose-600 dark:text-rose-400', bar: 'bg-rose-500', border: 'border-rose-500/40' }
-      : remainingSec <= 90
-        ? { text: 'text-amber-600 dark:text-amber-400', bar: 'bg-amber-500', border: 'border-amber-500/40' }
-        : { text: 'text-emerald-700 dark:text-emerald-400', bar: 'bg-emerald-500', border: 'border-emerald-500/30' };
 
   // 3. PAID SUCCESS SCREEN (strictly backend-verified!)
   if (isPaid) {
@@ -571,35 +633,40 @@ export function PaymentExperience({
           : 'To‘lovingiz qabul qilindi.';
 
     return (
-      <div className="max-w-lg mx-auto space-y-4">
-        <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 p-6 text-center text-white shadow-lg space-y-4">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 ring-4 ring-emerald-500/20 text-emerald-300 shadow-[0_0_28px_rgba(16,185,129,0.35)]">
-            <CheckCircle2 className="h-9 w-9" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="font-display text-xl font-bold tracking-tight">
-              To‘lov muvaffaqiyatli tasdiqlandi!
-            </h2>
-            <p className="text-sm text-emerald-100/85 leading-relaxed">{successDesc}</p>
-          </div>
-          <div className="pt-2 border-t border-white/10">
-            <p className="text-[11px] text-emerald-200/70">Tasdiqlangan summa</p>
-            <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white mt-0.5">
-              {formatPlainSpacedUzs(order.uniqueAmountUzs)}
-            </p>
+      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+        {renderHeader()}
+
+        <div className="rounded-2xl p-6 bg-gradient-to-br from-[#1d4ed8] via-[#1e40af] to-[#172554] text-white shadow-lg relative overflow-hidden text-center space-y-4">
+          <CardGeometricPattern />
+          <div className="relative z-10 space-y-4">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-white/15 ring-4 ring-white/10 text-emerald-300">
+              <CheckCircle2 className="h-9 w-9" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="font-display text-xl font-bold tracking-tight">
+                To‘lov tasdiqlandi!
+              </h2>
+              <p className="text-sm text-blue-100/90 leading-relaxed">{successDesc}</p>
+            </div>
+            <div className="pt-3 border-t border-white/15">
+              <p className="text-xs text-blue-100/75">Tasdiqlangan summa</p>
+              <p className="text-3xl font-extrabold tabular-nums text-white mt-0.5">
+                {formatPlainSpacedUzs(order.uniqueAmountUzs)}
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5 text-xs sm:text-sm">
+        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200/60 dark:border-slate-700/50 space-y-2.5 text-xs sm:text-sm">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Buyurtma raqami</span>
+            <span className="text-slate-500 dark:text-slate-400">Buyurtma №</span>
             <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 select-all">
               {order.orderCode}
             </span>
           </div>
           {displayPaymentId && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">Payment ID</span>
+              <span className="text-slate-500 dark:text-slate-400">Payment ID</span>
               <span className="font-mono text-slate-700 dark:text-slate-300 truncate max-w-[180px] select-all">
                 {displayPaymentId}
               </span>
@@ -607,7 +674,7 @@ export function PaymentExperience({
           )}
           {listing && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">E’lon</span>
+              <span className="text-slate-500 dark:text-slate-400">E’lon</span>
               <span className="font-mono text-slate-700 dark:text-slate-300">
                 {listing.listingCode}
               </span>
@@ -615,7 +682,7 @@ export function PaymentExperience({
           )}
           {order.paidAt && (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">Tasdiqlangan vaqt</span>
+              <span className="text-slate-500 dark:text-slate-400">Tasdiqlangan vaqt</span>
               <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">
                 {formatDateTime(order.paidAt)}
               </span>
@@ -626,315 +693,243 @@ export function PaymentExperience({
         <button
           type="button"
           onClick={onDoneNavigate}
-          className="w-full min-h-[48px] rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-500 active:scale-[0.99] transition"
+          className="w-full min-h-[48px] rounded-xl bg-blue-700 dark:bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-600 dark:hover:bg-blue-500 active:scale-[0.99] transition shadow-sm"
         >
           {order.paymentType === 'BALANCE_TOPUP' ? 'Balansga qaytish' : 'Mening e’lonlarimga o‘tish'}
         </button>
+
+        <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            Bu sahifa hech qachon karta ma’lumotlaringiz yoki SMS kodni so‘ramaydi.
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-lg mx-auto space-y-4">
-      {/* Compact Top Navigation Line (non-destructive back to list) */}
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onDoneNavigate}
-          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition whitespace-nowrap"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          {order.paymentType === 'BALANCE_TOPUP' ? 'Balans' : 'Mening e’lonlarim'}
-        </button>
-        <span className="font-mono text-[11px] text-slate-500 tabular-nums truncate">
-          {order.orderCode}
-        </span>
-      </div>
+    <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+      {/* 1. COMPACT HEADER */}
+      {renderHeader()}
 
-      {/* 1. PREMIUM VISUAL BANK CARD */}
-      <div className="rounded-2xl p-5 bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 border border-emerald-500/30 shadow-lg text-white space-y-5 overflow-hidden">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-emerald-300">
-              <CreditCard className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="font-display text-sm font-bold tracking-wide leading-tight">HAMYON</p>
-              <p className="text-[11px] text-emerald-100/70 leading-tight">To‘lov kartasi</p>
-            </div>
-          </div>
-          <span
-            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${mapStatusBadgeClass(order.status)}`}
-          >
-            {mapStatusToLabel(order.status)}
-          </span>
+      {/* 2. ORDER & PAYABLE AMOUNT (BEFORE BANK CARD) */}
+      <div className="space-y-2.5">
+        <div className="space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <p>
+            {resolvedTenantName ? `${resolvedTenantName} uchun to‘lov` : 'To‘lov tafsilotlari'}
+          </p>
+          <p className="tabular-nums">
+            Buyurtma №{' '}
+            <button
+              type="button"
+              onClick={() => void runCopy('order', order.orderCode, 'Buyurtma raqami nusxalandi')}
+              className="font-mono font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 transition"
+            >
+              {order.orderCode}
+            </button>
+          </p>
         </div>
 
-        {/* Card Number (ONLY real backend/Hamyon number — zero mocks!) */}
-        <div className="space-y-2">
-          {hasRealCard ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-mono text-lg sm:text-xl font-semibold tracking-wider tabular-nums text-white break-all select-all">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <p className="text-3xl font-extrabold tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
+            {formatPlainSpacedUzs(order.uniqueAmountUzs)}
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              void runCopy(
+                'amount',
+                amountIntegerString,
+                `Summa nusxalandi: ${amountIntegerString}`,
+              )
+            }
+            className="min-h-[40px] shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-[#1e293b] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/50 shadow-sm px-3.5 py-1.5 text-sm font-medium text-slate-800 dark:text-slate-100 active:scale-[0.98] transition whitespace-nowrap"
+          >
+            {copiedField === 'amount' ? (
+              <>
+                <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                Nusxalandi ✓
+              </>
+            ) : (
+              <>
+                <Copy className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                Nusxalash
+              </>
+            )}
+          </button>
+        </div>
+
+        {adjustment > 0 && (
+          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            Asosiy summa: {formatUzs(baseAmount)} · Qo‘shimcha: +{adjustment} so‘m
+          </p>
+        )}
+
+        <p className="text-xs font-medium text-amber-700 dark:text-amber-400 leading-relaxed">
+          Aynan shu summani o‘tkazing — aks holda to‘lov o‘zi tasdiqlanmaydi.
+        </p>
+      </div>
+
+      {/* 3. PREMIUM BLUE BANK CARD */}
+      <div className="rounded-2xl p-6 bg-gradient-to-br from-[#1d4ed8] via-[#1e40af] to-[#172554] text-white shadow-lg relative overflow-hidden">
+        <CardGeometricPattern />
+        <div className="relative z-10 space-y-6">
+          {/* Top row: provider / bank name & BIN-detected network */}
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-display text-sm font-bold tracking-wide truncate">
+              {providerLabel}
+            </span>
+            <span className="shrink-0 font-display text-xs font-bold tracking-wider text-blue-100">
+              {cardNetwork}
+            </span>
+          </div>
+
+          {/* Center: 4-digit grouped REAL card number */}
+          <div className="min-h-[32px] flex items-center">
+            {hasRealCard ? (
+              <p className="text-[17px] min-[360px]:text-xl sm:text-2xl font-bold font-mono tracking-wider tabular-nums text-white select-all leading-tight break-words">
                 {formattedCard}
               </p>
+            ) : (
+              <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
+                Karta raqami provayderdan olinmadi. To‘lov rekvizitlari tayyor bo‘lganda shu yerda ko‘rsatiladi.
+              </p>
+            )}
+          </div>
+
+          {/* Bottom row: uppercase card holder & copy button */}
+          <div className="flex items-end justify-between gap-3 pt-1">
+            <div className="min-w-0">
+              <p className="text-xs uppercase tracking-wider opacity-90 truncate">
+                {hasCardHolder ? order.cardHolder.trim().toUpperCase() : 'MA’LUMOT MAVJUD EMAS'}
+              </p>
+            </div>
+            {hasRealCard && (
               <button
                 type="button"
                 onClick={() =>
                   void runCopy('card', cardDigitsOnly, 'Karta raqami nusxalandi')
                 }
-                className="min-h-[38px] shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 px-3 py-1.5 text-xs font-medium text-white transition active:scale-[0.98] whitespace-nowrap"
+                className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 bg-white/20 hover:bg-white/30 backdrop-blur-sm rounded-lg px-3.5 py-1.5 text-sm font-medium text-white active:scale-[0.98] transition whitespace-nowrap"
               >
                 {copiedField === 'card' ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-300" /> Nusxalandi ✓
+                    <Check className="h-3.5 w-3.5 text-emerald-200" />
+                    Nusxalandi ✓
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" /> Nusxalash
+                    <Copy className="h-3.5 w-3.5" />
+                    Nusxalash
                   </>
                 )}
               </button>
-            </div>
-          ) : (
-            <p className="text-xs text-emerald-100/75 leading-relaxed">
-              Karta raqami provayderdan olinmadi. To‘lov rekvizitlari tayyor bo‘lganda shu yerda ko‘rsatiladi.
-            </p>
-          )}
-        </div>
-
-        {/* Card Holder */}
-        <div className="pt-2 border-t border-white/10 flex items-end justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[10px] tracking-wider text-emerald-100/60">KARTA EGASI</p>
-            <p className="text-sm font-medium text-white truncate">
-              {hasCardHolder ? order.cardHolder.trim() : 'Ma’lumot mavjud emas'}
-            </p>
+            )}
           </div>
-          {listing && (
-            <span className="shrink-0 font-mono text-[11px] text-emerald-200/80">
-              {listing.listingCode}
+        </div>
+      </div>
+
+      {/* 4. REMAINING TIME & STATUS CARD (WHEN OPEN) */}
+      {isOpen && (
+        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200/60 dark:border-slate-700/50 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
+              Qolgan vaqt
             </span>
-          )}
-        </div>
-      </div>
+            <span className="text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+              {formatCountdown(remainingSec)}
+            </span>
+          </div>
 
-      {/* 2. EXACT PAYABLE AMOUNT HERO CARD */}
-      <div className="rounded-2xl border border-emerald-500/40 bg-slate-900 text-white p-5 shadow-[0_0_24px_rgba(16,185,129,0.12)] space-y-3.5">
-        <div className="text-center space-y-1">
-          <p className="text-xs font-medium text-emerald-300/90">
-            O‘tkazilishi kerak bo‘lgan ANIQ summa
-          </p>
-          <p className="font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-white break-words">
-            {formatPlainSpacedUzs(order.uniqueAmountUzs)}
-          </p>
-          {adjustment > 0 && (
-            <p className="text-[11px] text-slate-300 leading-snug pt-0.5">
-              Asosiy summa: {formatUzs(baseAmount)}
-              <span aria-hidden="true"> · </span>
-              Anti-collision qo‘shimcha: <span className="font-mono font-semibold text-emerald-300">+{adjustment} so‘m</span>
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() =>
-            void runCopy(
-              'amount',
-              String(order.uniqueAmountUzs),
-              `Aniq summa nusxalandi: ${order.uniqueAmountUzs}`,
-            )
-          }
-          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/40 px-4 py-2.5 text-sm font-semibold text-emerald-200 transition active:scale-[0.99] whitespace-nowrap"
-        >
-          {copiedField === 'amount' ? (
-            <>
-              <Check className="h-4 w-4 text-emerald-300" /> Nusxalandi ✓
-            </>
-          ) : (
-            <>
-              <Copy className="h-4 w-4" /> Summani nusxalash
-            </>
-          )}
-        </button>
-      </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+            <div
+              className="h-full rounded-full bg-blue-700 dark:bg-blue-500 transition-all duration-700"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
 
-      {/* 3. STRICT WARNING BANNER */}
-      <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-3.5 flex items-start gap-3">
-        <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-        <div className="space-y-1 text-xs leading-relaxed">
-          <p className="font-bold text-amber-800 dark:text-amber-300">
-            Muhim: Aynan shu summani yuboring!
-          </p>
-          <p className="text-amber-900/90 dark:text-amber-100/85">
-            Ko‘rsatilgan miqdordan <strong>kam ham, ko‘p ham</strong> yubormang. Tizim to‘lovni faqat aynan shu{' '}
-            <strong className="font-mono tabular-nums">{formatPlainSpacedUzs(order.uniqueAmountUzs)}</strong>{' '}
-            summa orqali avtomatik aniqlaydi va tasdiqlaydi.
-          </p>
+          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-700 dark:text-blue-400 shrink-0" />
+            <span>{mapWaitingText(order.status)}</span>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* 4. RECONCILIATION / CANCELLED / EXPIRED CALLOUT */}
+      {/* SPECIAL STATUS CALLOUTS */}
       {isReconciling && (
-        <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 flex items-start gap-3 text-xs text-sky-900 dark:text-sky-100 leading-relaxed">
+        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-sky-300/70 dark:border-sky-500/40 flex items-start gap-3 text-xs sm:text-sm text-sky-900 dark:text-sky-100 leading-relaxed">
           <ShieldAlert className="h-5 w-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
           <p>
-            <strong>To‘lov holati qo‘shimcha tekshiruvga yuborildi.</strong> Iltimos, qayta to‘lov qilmang.
+            <strong>To‘lov qo‘shimcha tekshiruvga yuborildi.</strong> Iltimos, qayta to‘lov qilmang — natija tekshirilmoqda.
           </p>
         </div>
       )}
 
       {(isCancelled || isExpired || isFailed) && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 flex items-start gap-3 text-xs text-rose-900 dark:text-rose-100 leading-relaxed">
+        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-rose-300/70 dark:border-rose-500/40 flex items-start gap-3 text-xs sm:text-sm text-rose-800 dark:text-rose-200 leading-relaxed">
           <XCircle className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
           <p>
             {isCancelled
-              ? 'To‘lov bekor qilingan.'
+              ? 'To‘lov bekor qilingan. Zarur bo‘lsa yangi to‘lov buyurtmasi yaratishingiz mumkin.'
               : isExpired
-                ? 'To‘lov muddati tugagan.'
+                ? 'To‘lov muddati tugagan. Yangi to‘lov buyurtmasi yarating.'
                 : order.lastError || 'To‘lov yaratishda xatolik yuz berdi.'}
           </p>
-        </div>
-      )}
-
-      {/* 5. LIVE 5-MINUTE COUNTDOWN TIMER + PROGRESS BAR */}
-      {isOpen && (
-        <div className={`rounded-xl border ${timerTone.border} bg-white dark:bg-slate-900 p-3.5 space-y-2`}>
-          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-            <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
-              <Clock className={`h-4 w-4 shrink-0 ${timerTone.text}`} />
-              To‘lov muddati:
-            </span>
-            <span className={`font-mono text-base font-bold tabular-nums ${timerTone.text}`}>
-              {mm}:{ss}
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-            <div
-              className={`h-full rounded-full transition-all duration-700 ${timerTone.bar}`}
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
         </div>
       )}
 
       {/* Dynamic check/cancel feedback */}
       {statusFeedback && (
         <div
-          className={`rounded-xl border p-3 text-xs leading-relaxed ${
+          className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
             statusFeedback.tone === 'error'
-              ? 'border-rose-300 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+              ? 'border-rose-300/80 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
               : statusFeedback.tone === 'warning'
-                ? 'border-amber-300 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                ? 'border-amber-300/80 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
                 : statusFeedback.tone === 'success'
-                  ? 'border-emerald-300 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
-                  : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  ? 'border-emerald-300/80 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-200/80 dark:border-slate-700/60 bg-white dark:bg-[#1e293b] text-slate-700 dark:text-slate-300'
           }`}
         >
           {statusFeedback.text}
         </div>
       )}
 
-      {/* 6. ORDER DETAILS CARD */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-slate-500">Buyurtma raqami</span>
-          <button
-            type="button"
-            onClick={() => void runCopy('order', order.orderCode, 'Buyurtma raqami nusxalandi')}
-            className="inline-flex items-center gap-1.5 font-mono font-semibold text-slate-900 dark:text-slate-100 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
-          >
-            <span className="truncate max-w-[160px]">{order.orderCode}</span>
-            {copiedField === 'order' ? (
-              <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-            ) : (
-              <Copy className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            )}
-          </button>
-        </div>
-
-        {displayPaymentId && (
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Payment ID</span>
-            <button
-              type="button"
-              onClick={() => void runCopy('pid', displayPaymentId, 'Payment ID nusxalandi')}
-              className="inline-flex items-center gap-1.5 font-mono text-slate-700 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
-            >
-              <span className="truncate max-w-[160px]">{displayPaymentId}</span>
-              {copiedField === 'pid' ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-              ) : (
-                <Copy className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-              )}
-            </button>
-          </div>
-        )}
-
-        {listing && (
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">E’lon</span>
-            <span className="font-mono text-slate-700 dark:text-slate-300 truncate max-w-[180px]">
-              {listing.listingCode}
-            </span>
-          </div>
-        )}
-
-        {order.createdAt && (
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Yaratilgan sana</span>
-            <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">
-              {formatDateTime(order.createdAt)}
-            </span>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-slate-500">Muddati</span>
-          <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">
-            {formatDateTime(order.expiresAt)}
-          </span>
-        </div>
-      </div>
-
-      {/* Show real server error if present and not redundant */}
-      {order.lastError && !isFailed && !isReconciling && (
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 px-1 leading-relaxed">
-          {order.lastError}
-        </p>
+      {/* 5. THREE-STEP INSTRUCTIONS */}
+      {isOpen && (
+        <ol className="space-y-3 px-0.5">
+          {[
+            'Karta raqami va summani nusxalang.',
+            'Bank ilovangizda shu kartaga aynan shu summani o‘tkazing.',
+            'Sahifani yopmang — to‘lov o‘zi tasdiqlanadi.',
+          ].map((stepText, idx) => (
+            <li key={idx} className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-300 leading-snug">
+              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-700 dark:bg-blue-500 text-xs font-bold text-white tabular-nums">
+                {idx + 1}
+              </span>
+              <span>{stepText}</span>
+            </li>
+          ))}
+        </ol>
       )}
 
-      {/* 7. ACTION BUTTONS */}
+      {/* 6. SECONDARY ACTION BUTTONS */}
       <div className="space-y-2.5 pt-1">
         {(isOpen || isReconciling) && (
           <button
             type="button"
             disabled={checking || cancelling}
             onClick={() => void handleCheck(false)}
-            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 active:scale-[0.99] transition shadow-sm"
+            className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60 active:scale-[0.99] transition"
           >
             {checking ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" /> Tekshirilmoqda...
               </>
             ) : (
-              '✅ To‘lovni tekshirish'
-            )}
-          </button>
-        )}
-
-        {canCancel && (
-          <button
-            type="button"
-            disabled={cancelling || checking}
-            onClick={() => void handleCancel()}
-            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-300 dark:hover:border-rose-800 disabled:opacity-60 transition"
-          >
-            {cancelling ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" /> Bekor qilinmoqda...
+                <RefreshCw className="h-4 w-4" /> To‘lovni tekshirish
               </>
-            ) : (
-              'Bekor qilish'
             )}
           </button>
         )}
@@ -944,7 +939,7 @@ export function PaymentExperience({
             type="button"
             disabled={retrying}
             onClick={() => void handleRetry()}
-            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 active:scale-[0.99] transition"
+            className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60 active:scale-[0.99] transition"
           >
             {retrying ? (
               <>
@@ -957,6 +952,70 @@ export function PaymentExperience({
             )}
           </button>
         )}
+
+        <div className="flex items-center gap-2.5">
+          {canCancel && (
+            <button
+              type="button"
+              disabled={cancelling || checking}
+              onClick={() => void handleCancel()}
+              className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1e293b] px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-300 dark:hover:border-rose-800 disabled:opacity-60 transition"
+            >
+              {cancelling ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Bekor qilinmoqda...
+                </>
+              ) : (
+                'Bekor qilish'
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDoneNavigate}
+            className={`${canCancel ? 'shrink-0' : 'w-full'} min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition whitespace-nowrap`}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {order.paymentType === 'BALANCE_TOPUP' ? 'Balans' : 'Orqaga'}
+          </button>
+        </div>
+      </div>
+
+      {/* Quiet metadata footer line (Payment ID & Listing) */}
+      {(displayPaymentId || listing) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 px-0.5">
+          {displayPaymentId && (
+            <button
+              type="button"
+              onClick={() => void runCopy('pid', displayPaymentId, 'Payment ID nusxalandi')}
+              className="inline-flex items-center gap-1 font-mono hover:text-blue-700 dark:hover:text-blue-400 transition max-w-full"
+            >
+              <span className="truncate max-w-[180px]">ID: {displayPaymentId}</span>
+              {copiedField === 'pid' ? (
+                <Check className="h-3 w-3 text-emerald-500 shrink-0" />
+              ) : (
+                <Copy className="h-3 w-3 shrink-0 opacity-70" />
+              )}
+            </button>
+          )}
+          {listing && (
+            <span className="font-mono tabular-nums">{listing.listingCode}</span>
+          )}
+        </div>
+      )}
+
+      {/* Show real server error if present and not redundant */}
+      {order.lastError && !isFailed && !isReconciling && (
+        <p className="text-xs text-slate-500 dark:text-slate-400 px-0.5 leading-relaxed">
+          {order.lastError}
+        </p>
+      )}
+
+      {/* 7. SECURITY NOTE */}
+      <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">
+        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+          Bu sahifa hech qachon karta ma’lumotlaringiz yoki SMS kodni so‘ramaydi.
+        </p>
       </div>
     </div>
   );
