@@ -8,6 +8,7 @@ import {
   CreditCard,
   Edit3,
   ExternalLink,
+  Images,
   Layers,
   LayoutDashboard,
   Loader2,
@@ -63,6 +64,11 @@ import {
 import { HelpProvider } from '../contexts/HelpContext.tsx';
 import HelpButton, { ColLabel } from '../components/HelpButton.tsx';
 import AiChatDrawer from '../components/AiChatDrawer.tsx';
+import {
+  ListingImageGallery,
+  ServerImageUploader,
+  type ListingImageItem,
+} from '../components/ImageUploader.tsx';
 
 const NAV_ITEMS = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard, helpKey: 'ca.nav.dashboard' },
@@ -418,6 +424,7 @@ interface ListingRow {
   ownerName: string;
   ownerUsername: string | null;
   images: string[];
+  imageItems?: ListingImageItem[];
   createdAt: string;
 }
 
@@ -649,11 +656,19 @@ function ListingsView({
                 <tr key={l.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
-                      <ImageWithFallback
-                        src={l.images[0] || ''}
-                        alt={l.title}
-                        className="h-11 w-14 rounded-md object-cover shrink-0"
-                      />
+                      <div className="relative h-11 w-14 rounded-md overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-800">
+                        <ImageWithFallback
+                          src={l.images[0] || ''}
+                          alt={l.title}
+                          className="h-full w-full object-cover"
+                        />
+                        {l.images.length > 1 && (
+                          <span className="absolute bottom-0.5 right-0.5 inline-flex items-center gap-0.5 rounded bg-slate-950/80 px-1 py-0.2 text-[9px] font-mono font-semibold text-white">
+                            <Images className="h-2.5 w-2.5" />
+                            {l.images.length}
+                          </span>
+                        )}
+                      </div>
                       <div className="min-w-0">
                         <p className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[240px]">{l.title}</p>
                         <p className="font-mono text-xs text-slate-500">
@@ -713,11 +728,50 @@ function ListingsView({
       >
         {selected && (
           <div className="space-y-4">
-            <ImageWithFallback
-              src={selected.images[0] || ''}
-              alt={selected.title}
-              className="w-full h-56 rounded-lg object-cover"
-            />
+            <ListingImageGallery images={selected.images} alt={selected.title} className="h-60" />
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <span>Rasmlarni boshqarish (yuklash / tartiblash / o‘chirish)</span>
+                <HelpButton
+                  page="E’lonlar"
+                  section="Moderatsiya oynasi"
+                  elementType="INPUT"
+                  field="E’lon rasmlari"
+                  fieldKey="ca_list_images_manage"
+                  description="E’lonning haqiqiy rasmlarini (1–8 ta) ko‘rish, yangisini qo‘shish, o‘chirish va asosiy rasm tartibini o‘zgartirish imkonini beradi. Kanalga barcha rasmlar albom qilib yuboriladi."
+                />
+              </div>
+              <ServerImageUploader
+                listingId={selected.id}
+                items={
+                  selected.imageItems ||
+                  selected.images.map((url, idx) => ({
+                    id: idx,
+                    url,
+                    mimeType: 'image/jpeg',
+                    fileName: null,
+                    fileSize: 0,
+                    sortOrder: idx,
+                    isBinary: false,
+                  }))
+                }
+                fetchFn={authFetch}
+                onChange={(nextItems) => {
+                  const urls = nextItems.map((i) => i.url);
+                  setSelected((prev) =>
+                    prev ? { ...prev, imageItems: nextItems, images: urls } : null,
+                  );
+                  setRows((prev) =>
+                    prev.map((row) =>
+                      row.id === selected.id
+                        ? { ...row, imageItems: nextItems, images: urls }
+                        : row,
+                    ),
+                  );
+                }}
+                onNotify={(msg, type) => toast(msg, type || 'info')}
+              />
+            </div>
             <div className="grid grid-cols-2 gap-3 text-xs border-y border-slate-100 dark:border-slate-800 py-3">
               <div><span className="text-slate-500">Narx:</span> <span className="font-mono font-semibold">{selected.exchangeOnly ? 'Faqat obmen' : formatUzs(selected.priceUzs)}</span></div>
               <div><span className="text-slate-500">E’lon to‘lovi:</span> <span className="font-mono">{formatUzs(selected.feeUzs)}</span></div>
@@ -912,6 +966,51 @@ function ListingsView({
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
             />
           </div>
+          {selected && (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <span>Rasmlarni tahrirlash (1–8 ta)</span>
+                <HelpButton
+                  page="E’lonlar"
+                  section="E’lonni tahrirlash"
+                  elementType="INPUT"
+                  field="E’lon rasmlari"
+                  fieldKey="ca_edit_images"
+                  description="Haqiqiy JPEG, PNG, WebP yoki GIF rasmlarni yuklash, o‘chirish va tartiblash."
+                />
+              </div>
+              <ServerImageUploader
+                listingId={selected.id}
+                items={
+                  selected.imageItems ||
+                  selected.images.map((url, idx) => ({
+                    id: idx,
+                    url,
+                    mimeType: 'image/jpeg',
+                    fileName: null,
+                    fileSize: 0,
+                    sortOrder: idx,
+                    isBinary: false,
+                  }))
+                }
+                fetchFn={authFetch}
+                onChange={(nextItems) => {
+                  const urls = nextItems.map((i) => i.url);
+                  setSelected((prev) =>
+                    prev ? { ...prev, imageItems: nextItems, images: urls } : null,
+                  );
+                  setRows((prev) =>
+                    prev.map((row) =>
+                      row.id === selected.id
+                        ? { ...row, imageItems: nextItems, images: urls }
+                        : row,
+                    ),
+                  );
+                }}
+                onNotify={(msg, type) => toast(msg, type || 'info')}
+              />
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEditModalOpen(false)} className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs">Bekor qilish</button>
             <button type="submit" disabled={editSaving} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">

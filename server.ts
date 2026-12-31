@@ -9,6 +9,7 @@ import setupRoutes from './src/routes/setup.ts';
 import superAdminRoutes from './src/routes/super-admin.ts';
 import clientAdminRoutes from './src/routes/client-admin.ts';
 import webappRoutes from './src/routes/webapp.ts';
+import mediaRoutes from './src/routes/media.ts';
 import paymentsRoutes from './src/routes/payments.ts';
 import aiAssistantRoutes from './src/routes/ai-assistant.ts';
 import {
@@ -20,6 +21,7 @@ import {
 } from './src/lib/config-store.ts';
 import { ensureAiIntegrationSeeded, reloadAiSettingsFromDb } from './src/lib/ai-assistant.ts';
 import { TelegramMenuButtonService } from './src/lib/telegram-menu-button.ts';
+import { sweepStaleMediaGroupBuffers } from './src/lib/telegram-bot-engine.ts';
 import { attachWebSocketServer } from './src/lib/ws.ts';
 
 dotenv.config();
@@ -75,6 +77,7 @@ async function startServer() {
   app.use('/api/v1/admin', clientAdminRoutes);
   app.use('/api/v1/ai-assistant', aiAssistantRoutes);
   app.use('/api/v1', paymentsRoutes);
+  app.use('/api/v1', mediaRoutes);
   app.use('/api/v1', webappRoutes);
 
   // Unknown API route returns JSON 404
@@ -142,6 +145,11 @@ async function startServer() {
         void TelegramMenuButtonService.syncAllActiveBots().catch((err) => {
           console.warn('MenuButton startup sync warning:', err instanceof Error ? err.message : err);
         });
+        // Sweep any orphaned Telegram Media Group buffers left by a prior restart
+        void sweepStaleMediaGroupBuffers();
+        setInterval(() => {
+          void sweepStaleMediaGroupBuffers();
+        }, 15_000);
       } catch (err) {
         console.warn('Non-fatal config bootstrap warning:', err instanceof Error ? err.message : err);
       }

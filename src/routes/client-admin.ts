@@ -24,6 +24,10 @@ import {
 import { decryptSecret, isSafeUrl } from '../lib/crypto.ts';
 import { getHamyonConfigStatus } from '../lib/payments.ts';
 import {
+  getTenantListingImagesMetaMap,
+  loadListingImageBinariesForTelegram,
+} from '../lib/image-storage.ts';
+import {
   buildDynamicListingPostHtml,
   buildTelegramProfileUrl,
   escapeHtml,
@@ -33,8 +37,10 @@ import {
   normalizeTelegramUsername,
   stripLeadingAt,
   telegramCheckChannelPermission,
+  telegramSendMediaGroupBinary,
   telegramSendMessage,
   telegramSendPhoto,
+  telegramSendPhotoBinary,
 } from '../lib/telegram.ts';
 import { broadcastToTenant } from '../lib/ws.ts';
 import { type AuthedRequest, requireAdminAuth, requireClientTenant } from '../middleware/auth.ts';
@@ -178,19 +184,20 @@ router.get('/listings', async (req: AuthedRequest, res) => {
       )
       .orderBy(desc(listings.createdAt));
 
-    const imgs = await db.select().from(listingImages).where(eq(listingImages.tenantId, tenantId));
+    const imageMap = await getTenantListingImagesMetaMap(tenantId, true);
     const users = await db.select().from(tenantUsers).where(eq(tenantUsers.tenantId, tenantId));
 
     const enriched = rows
       .map((l) => {
         const owner = users.find((u) => u.id === l.userId);
-        const images = imgs.filter((im) => im.listingId === l.id).map((im) => im.url);
+        const imageItems = imageMap.get(l.id) || [];
         return {
           ...l,
           ownerName: owner ? `${owner.firstName} ${owner.lastName || ''}`.trim() : 'Noma’lum',
           ownerUsername: owner?.username || null,
           ownerTelegramId: owner?.telegramId || null,
-          images,
+          images: imageItems.map((im) => im.url),
+          imageItems,
         };
       })
       .filter((l) => {
@@ -411,7 +418,16 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
       return;
     }
 
-    // Step 8: Build dynamic HTML post from DB only (zero hardcoded usernames)
+    // Step 8: Fetch owner info & build dynamic HTML post from DB only (zero hardcoded usernames)
+    const [ownerRow] = await db
+      .select({
+        telegramId: tenantUsers.telegramId,
+        username: tenantUsers.username,
+      })
+      .from(tenantUsers)
+      .where(and(eq(tenantUsers.id, listing.userId), eq(tenantUsers.tenantId, tenantId)))
+      .limit(1);
+
     const postHtml = buildDynamicListingPostHtml({
       listingCode: listing.listingCode,
       type: listing.type,
@@ -423,6 +439,7 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
       gameCenterLinked: listing.gameCenterLinked,
       teamStrength: listing.teamStrength,
       description: listing.description,
+      ownerUsername: ownerRow?.username || null,
       footerText: settings?.listingFooterText || '',
       botUsername: bot.botUsername,
       guarantors: activeGuarantors.map((g) => ({
@@ -432,13 +449,26 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
       })),
     });
 
-    // Step 9: Fetch primary image and publish via Telegram Bot API
-    const imgs = await db
-      .select()
-      .from(listingImages)
-      .where(and(eq(listingImages.listingId, listingId), eq(listingImages.tenantId, tenantId)))
-      .orderBy(asc(listingImages.sortOrder), asc(listingImages.id));
-    const sent = await telegramSendPhoto(token, targetChannelId, imgs[0]?.url, postHtml);
+    // Step 9: Load real BYTEA images (1 -> sendPhoto multipart, 2-8 -> sendMediaGroup multipart)
+    const binaryImages = await loadListingImageBinariesForTelegram(tenantId, listingId);
+    let sent: { ok: boolean; messageId?: string; error?: string; errorCode?: string };
+    if (binaryImages.length === 1) {
+      sent = await telegramSendPhotoBinary(token, targetChannelId, binaryImages[0]!, postHtml);
+    } else if (binaryImages.length >= 2) {
+      sent = await telegramSendMediaGroupBinary(
+        token,
+        targetChannelId,
+        binaryImages.slice(0, 8),
+        postHtml,
+      );
+    } else {
+      const imgs = await db
+        .select({ url: listingImages.url })
+        .from(listingImages)
+        .where(and(eq(listingImages.listingId, listingId), eq(listingImages.tenantId, tenantId)))
+        .orderBy(asc(listingImages.sortOrder), asc(listingImages.id));
+      sent = await telegramSendPhoto(token, targetChannelId, imgs[0]?.url, postHtml);
+    }
 
     if (!sent.ok || !sent.messageId) {
       const errMsg = sent.error || 'Telegram API vaqtincha ishlamayapti.';
@@ -505,19 +535,14 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
     });
 
     // Step 11: Best-effort owner notification
-    const [owner] = await db
-      .select({ telegramId: tenantUsers.telegramId })
-      .from(tenantUsers)
-      .where(and(eq(tenantUsers.id, listing.userId), eq(tenantUsers.tenantId, tenantId)))
-      .limit(1);
-    if (owner?.telegramId) {
+    if (ownerRow?.telegramId) {
       const chHandle = stripLeadingAt(settings?.channelUsername || '');
       const linkLine = chHandle
         ? `\nPost havolasi: https://t.me/${escapeHtml(chHandle)}/${escapeHtml(sent.messageId)}`
         : '';
       await telegramSendMessage(
         token,
-        owner.telegramId,
+        ownerRow.telegramId,
         `<b>Tabriklaymiz!</b> #${escapeHtml(listing.listingCode)} e’loningiz tasdiqlandi va kanalga joylashtirildi.${linkLine}`,
       ).catch(() => {});
     }

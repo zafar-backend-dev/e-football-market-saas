@@ -120,12 +120,13 @@ export function isPublicHttpImageUrl(url?: string | null): boolean {
   }
 }
 
-export function buildDynamicListingPostHtml(input: DynamicListingPostInput): string {
+export function buildDynamicListingPostHtml(input: DynamicListingPostInput & { ownerUsername?: string | null }): string {
   const headerType = input.type === 'BUY' ? 'SOTIB OLINADI' : 'SOTILADI';
   const priceLine = input.exchangeOnly
     ? 'Faqat obmen'
     : `${Math.max(0, Number(input.priceUzs) || 0).toLocaleString('uz-UZ')} so‘m`;
   const cleanBot = stripLeadingAt(input.botUsername || '');
+  const cleanOwner = stripLeadingAt(input.ownerUsername || '');
 
   const lines: string[] = [
     `<b>${headerType} · #${escapeHtml(input.listingCode)}</b>`,
@@ -143,7 +144,11 @@ export function buildDynamicListingPostHtml(input: DynamicListingPostInput): str
 
   const desc = (input.description || '').trim();
   if (desc) {
-    lines.push('', escapeHtml(desc));
+    lines.push('', escapeHtml(desc.slice(0, 380)));
+  }
+
+  if (cleanOwner) {
+    lines.push('', `<b>E’lon egasi:</b> <a href="https://t.me/${escapeHtml(cleanOwner)}">@${escapeHtml(cleanOwner)}</a>`);
   }
 
   const activeGuarantors = input.guarantors.filter((g) => Boolean(stripLeadingAt(g.telegramUsername)));
@@ -641,4 +646,313 @@ export async function telegramSendPhoto(
 
   const textRes = await telegramSendMessage(botToken, chatId, caption, replyMarkup, fetchImpl);
   return { ...textRes, usedFallbackText: Boolean(photoUrl) };
+}
+
+export interface TelegramBinaryImageInput {
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+}
+
+export interface TelegramGetFileResult {
+  ok: boolean;
+  filePath?: string;
+  fileSize?: number;
+  error?: string;
+}
+
+export interface TelegramDownloadFileResult {
+  ok: boolean;
+  buffer?: Buffer;
+  error?: string;
+}
+
+function scrubBotToken(text: string, botToken: string): string {
+  if (!text) return '';
+  let out = text;
+  if (botToken) out = out.split(botToken).join('[REDACTED]');
+  return out.replace(/\d{6,}:[A-Za-z0-9_-]{25,}/g, '[REDACTED]');
+}
+
+function truncateTelegramCaptionHtml(html: string, maxLen = 1024): string {
+  if (html.length <= maxLen) return html;
+  const plain = html.replace(/<[^>]+>/g, '');
+  if (plain.length <= maxLen - 3) return escapeHtml(plain).slice(0, maxLen);
+  return `${escapeHtml(plain.slice(0, maxLen - 20))}...`;
+}
+
+export async function telegramAnswerCallbackQuery(
+  botToken: string,
+  callbackQueryId: string,
+  text?: string,
+  showAlert = false,
+  fetchImpl?: TelegramFetchFn,
+): Promise<{ ok: boolean; error?: string }> {
+  const payload: Record<string, unknown> = {
+    callback_query_id: callbackQueryId,
+    show_alert: showAlert,
+  };
+  if (text) payload['text'] = text.slice(0, 190);
+  const resp = await telegramRequest(botToken, 'answerCallbackQuery', payload, fetchImpl);
+  return { ok: Boolean(resp.ok), error: resp.ok ? undefined : scrubBotToken(resp.description || '', botToken) };
+}
+
+export async function telegramEditMessageText(
+  botToken: string,
+  chatId: string | number,
+  messageId: number | string,
+  text: string,
+  replyMarkup?: Record<string, unknown>,
+  fetchImpl?: TelegramFetchFn,
+): Promise<TelegramPostResult> {
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    message_id: Number(messageId),
+    text,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  };
+  if (replyMarkup) payload['reply_markup'] = replyMarkup;
+  const resp = await telegramRequest<{ message_id: number }>(
+    botToken,
+    'editMessageText',
+    payload,
+    fetchImpl,
+  );
+  if (!resp.ok) {
+    const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    return {
+      ok: false,
+      errorCode: code,
+      error: scrubBotToken(mapPostErrorToUzbek(code, resp.description), botToken),
+    };
+  }
+  return { ok: true, messageId: String(resp.result?.message_id ?? messageId) };
+}
+
+export async function telegramGetFile(
+  botToken: string,
+  fileId: string,
+  fetchImpl?: TelegramFetchFn,
+): Promise<TelegramGetFileResult> {
+  const cleanId = fileId.trim();
+  if (!cleanId) return { ok: false, error: 'file_id bo‘sh.' };
+  const resp = await telegramRequest<{ file_id: string; file_size?: number; file_path?: string }>(
+    botToken,
+    'getFile',
+    { file_id: cleanId },
+    fetchImpl,
+  );
+  if (!resp.ok || !resp.result?.file_path) {
+    return {
+      ok: false,
+      error: scrubBotToken(resp.description || 'Telegram getFile xatosi.', botToken),
+    };
+  }
+  return {
+    ok: true,
+    filePath: resp.result.file_path,
+    fileSize: resp.result.file_size,
+  };
+}
+
+/**
+ * Downloads real binary bytes from Telegram File API with timeout, retry, and strict size guard.
+ * Never logs or exposes BOT_TOKEN or file URL.
+ */
+export async function telegramDownloadFile(
+  botToken: string,
+  filePath: string,
+  options: { maxBytes?: number; timeoutMs?: number; retries?: number; fetchImpl?: typeof fetch } = {},
+): Promise<TelegramDownloadFileResult> {
+  const cleanPath = filePath.trim().replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..')) {
+    return { ok: false, error: 'Telegram file_path noto‘g‘ri.' };
+  }
+  const maxBytes = options.maxBytes ?? 5 * 1024 * 1024;
+  const timeoutMs = options.timeoutMs ?? 12_000;
+  const retries = options.retries ?? 2;
+  const doFetch = options.fetchImpl || fetch;
+  const apiBase = getTelegramApiBase();
+  const url = `${apiBase}/file/bot${botToken}/${cleanPath}`;
+
+  let lastError = 'Rasmni yuklab bo‘lmadi.';
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await doFetch(url, { method: 'GET', signal: controller.signal });
+      if (!res.ok) {
+        lastError = `Telegram fayl yuklash xatosi (${res.status}).`;
+        if (attempt < retries && res.status >= 500) {
+          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+          continue;
+        }
+        return { ok: false, error: scrubBotToken(lastError, botToken) };
+      }
+      const declaredLen = Number(res.headers.get('content-length') || 0);
+      if (declaredLen > maxBytes) {
+        return { ok: false, error: 'Rasm hajmi ruxsat etilgan limitdan katta.' };
+      }
+      const ab = await res.arrayBuffer();
+      const buffer = Buffer.from(ab);
+      if (buffer.length === 0) {
+        return { ok: false, error: 'Yuklangan fayl bo‘sh.' };
+      }
+      if (buffer.length > maxBytes) {
+        return { ok: false, error: 'Rasm hajmi ruxsat etilgan limitdan katta.' };
+      }
+      return { ok: true, buffer };
+    } catch (err) {
+      lastError = scrubBotToken(err instanceof Error ? err.message : 'Tarmoq xatoligi', botToken);
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        continue;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { ok: false, error: scrubBotToken(lastError, botToken) };
+}
+
+async function telegramMultipartRequest<T>(
+  botToken: string,
+  method: string,
+  formData: FormData,
+  fetchImpl?: typeof fetch,
+  timeoutMs = 20_000,
+): Promise<{ ok: boolean; result?: T; description?: string; networkError?: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const doFetch = fetchImpl || fetch;
+  const apiBase = getTelegramApiBase();
+  try {
+    const res = await doFetch(`${apiBase}/bot${botToken}/${method}`, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
+    const data = (await res.json()) as { ok: boolean; result?: T; description?: string };
+    return data;
+  } catch (error) {
+    return {
+      ok: false,
+      networkError: true,
+      description: scrubBotToken(
+        error instanceof Error ? error.message : 'Telegram API vaqtincha ishlamayapti.',
+        botToken,
+      ),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Uploads a single binary image directly to Telegram Bot API via multipart/form-data.
+ * Respects 1024-char caption limit: if HTML caption exceeds 1024 chars, sends photo with short header
+ * or safely truncates caption.
+ */
+export async function telegramSendPhotoBinary(
+  botToken: string,
+  chatId: string,
+  image: TelegramBinaryImageInput,
+  caption: string,
+  replyMarkup?: Record<string, unknown>,
+  fetchImpl?: typeof fetch,
+): Promise<TelegramPostResult> {
+  const safeCaption = truncateTelegramCaptionHtml(caption, 1024);
+  const fd = new FormData();
+  fd.append('chat_id', chatId);
+  fd.append('caption', safeCaption);
+  fd.append('parse_mode', 'HTML');
+  if (replyMarkup) {
+    fd.append('reply_markup', JSON.stringify(replyMarkup));
+  }
+  const bytes = new Uint8Array(image.buffer);
+  const blob = new Blob([bytes], { type: image.mimeType || 'image/jpeg' });
+  fd.append('photo', blob, image.fileName || 'photo.jpg');
+
+  const resp = await telegramMultipartRequest<{ message_id: number }>(
+    botToken,
+    'sendPhoto',
+    fd,
+    fetchImpl,
+  );
+  if (!resp.ok || !resp.result) {
+    const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    return {
+      ok: false,
+      errorCode: code,
+      error: scrubBotToken(mapPostErrorToUzbek(code, resp.description), botToken),
+    };
+  }
+  return { ok: true, messageId: String(resp.result.message_id) };
+}
+
+/**
+ * Uploads 2–8 binary images directly as a single Telegram Media Group (album) via multipart/form-data.
+ * Per Telegram API spec, caption & parse_mode are attached ONLY to the first media item.
+ */
+export async function telegramSendMediaGroupBinary(
+  botToken: string,
+  chatId: string,
+  images: TelegramBinaryImageInput[],
+  caption: string,
+  fetchImpl?: typeof fetch,
+): Promise<TelegramPostResult & { messageIds?: string[] }> {
+  if (images.length === 0) {
+    return telegramSendMessage(botToken, chatId, caption);
+  }
+  if (images.length === 1) {
+    return telegramSendPhotoBinary(botToken, chatId, images[0]!, caption, undefined, fetchImpl);
+  }
+
+  const bounded = images.slice(0, 8);
+  const safeCaption = truncateTelegramCaptionHtml(caption, 1024);
+  const fd = new FormData();
+  fd.append('chat_id', chatId);
+
+  const media: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < bounded.length; i++) {
+    const img = bounded[i]!;
+    const attachName = `photo_${i}`;
+    const bytes = new Uint8Array(img.buffer);
+    const blob = new Blob([bytes], { type: img.mimeType || 'image/jpeg' });
+    fd.append(attachName, blob, img.fileName || `photo_${i}.jpg`);
+
+    const item: Record<string, unknown> = {
+      type: 'photo',
+      media: `attach://${attachName}`,
+    };
+    if (i === 0 && safeCaption) {
+      item['caption'] = safeCaption;
+      item['parse_mode'] = 'HTML';
+    }
+    media.push(item);
+  }
+  fd.append('media', JSON.stringify(media));
+
+  const resp = await telegramMultipartRequest<Array<{ message_id: number }>>(
+    botToken,
+    'sendMediaGroup',
+    fd,
+    fetchImpl,
+    25_000,
+  );
+  if (!resp.ok || !Array.isArray(resp.result) || resp.result.length === 0) {
+    const code = resp.networkError ? 'TELEGRAM_API_ERROR' : classifyTelegramError(resp.description);
+    return {
+      ok: false,
+      errorCode: code,
+      error: scrubBotToken(mapPostErrorToUzbek(code, resp.description), botToken),
+    };
+  }
+  const messageIds = resp.result.map((m) => String(m.message_id));
+  return {
+    ok: true,
+    messageId: messageIds[0],
+    messageIds,
+  };
 }

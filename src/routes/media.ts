@@ -1,0 +1,493 @@
+import { Router, type Request, type Response } from 'express';
+import { and, eq, gte, isNull } from 'drizzle-orm';
+import { z } from 'zod';
+import { db } from '../db/index.ts';
+import {
+  authSessions,
+  listingImages,
+  listings,
+  telegramBots,
+  tenants,
+  tenantUsers,
+  webappSessions,
+} from '../db/schema.ts';
+import { decryptSecret, sha256Hex, verifyAccessToken, verifyTelegramInitData } from '../lib/crypto.ts';
+import {
+  countListingImages,
+  deleteListingImageById,
+  getListingImagesMeta,
+  MAX_LISTING_IMAGE_BYTES,
+  MAX_LISTING_IMAGES,
+  reorderListingImages,
+  saveListingImageBinary,
+  validateImageBuffer,
+  verifyImageAccessToken,
+} from '../lib/image-storage.ts';
+import { readMultipartRequest } from '../lib/multipart.ts';
+import { isValidBotTokenFormat } from '../lib/telegram.ts';
+import { parseCookieHeader } from '../middleware/auth.ts';
+import { broadcastToTenant } from '../lib/ws.ts';
+
+const router = Router();
+const WEBAPP_COOKIE_NAME = 'efm_webapp_sid';
+
+interface ResolvedCaller {
+  kind: 'SUPER_ADMIN' | 'CLIENT_ADMIN' | 'WEBAPP_USER';
+  tenantId: number | null;
+  userId: number;
+}
+
+async function resolveMediaCaller(req: Request, expectedTenantId?: number): Promise<ResolvedCaller | null> {
+  // 1. Admin Bearer JWT (Super Admin or Client Admin)
+  const authHeader = String(req.headers.authorization || '');
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    const claims = verifyAccessToken(token);
+    if (claims) {
+      const [sess] = await db
+        .select({ id: authSessions.id })
+        .from(authSessions)
+        .where(and(eq(authSessions.id, claims.session_id), isNull(authSessions.revokedAt)))
+        .limit(1);
+      if (sess) {
+        if (claims.role === 'SUPER_ADMIN') {
+          return { kind: 'SUPER_ADMIN', tenantId: null, userId: claims.sub };
+        }
+        if (claims.role === 'CLIENT_ADMIN' && claims.tenant_id) {
+          if (expectedTenantId && claims.tenant_id !== expectedTenantId) return null;
+          return { kind: 'CLIENT_ADMIN', tenantId: claims.tenant_id, userId: claims.sub };
+        }
+      }
+    }
+  }
+
+  // 2. WebApp session cookie or X-WebApp-Session header
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const rawSessionToken = String(req.headers['x-webapp-session'] || cookies[WEBAPP_COOKIE_NAME] || '').trim();
+  if (rawSessionToken) {
+    const tokenHash = sha256Hex(rawSessionToken);
+    const conds = [
+      eq(webappSessions.sessionTokenHash, tokenHash),
+      isNull(webappSessions.revokedAt),
+      gte(webappSessions.expiresAt, new Date()),
+    ];
+    if (expectedTenantId) conds.push(eq(webappSessions.tenantId, expectedTenantId));
+    const [sess] = await db
+      .select()
+      .from(webappSessions)
+      .where(and(...conds))
+      .limit(1);
+    if (sess) {
+      const [u] = await db
+        .select({ id: tenantUsers.id, status: tenantUsers.status })
+        .from(tenantUsers)
+        .where(and(eq(tenantUsers.id, sess.userId), eq(tenantUsers.tenantId, sess.tenantId)))
+        .limit(1);
+      if (u && u.status !== 'BLOCKED') {
+        return { kind: 'WEBAPP_USER', tenantId: sess.tenantId, userId: u.id };
+      }
+    }
+  }
+
+  // 3. Cryptographic Telegram initData header (when expectedTenantId is known)
+  const initData = String(req.headers['x-telegram-init-data'] || '').trim();
+  if (initData && expectedTenantId) {
+    const [bot] = await db
+      .select()
+      .from(telegramBots)
+      .where(eq(telegramBots.tenantId, expectedTenantId))
+      .limit(1);
+    if (bot?.encryptedToken) {
+      try {
+        const token = decryptSecret(bot.encryptedToken);
+        if (isValidBotTokenFormat(token)) {
+          const verified = verifyTelegramInitData(initData, token);
+          if (verified) {
+            const [u] = await db
+              .select({ id: tenantUsers.id, status: tenantUsers.status })
+              .from(tenantUsers)
+              .where(and(eq(tenantUsers.tenantId, expectedTenantId), eq(tenantUsers.telegramId, verified.id)))
+              .limit(1);
+            if (u && u.status !== 'BLOCKED') {
+              return { kind: 'WEBAPP_USER', tenantId: expectedTenantId, userId: u.id };
+            }
+          }
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return null;
+}
+
+function canMutateListing(caller: ResolvedCaller, listing: typeof listings.$inferSelect): boolean {
+  if (caller.kind === 'SUPER_ADMIN') return true;
+  if (caller.kind === 'CLIENT_ADMIN') return caller.tenantId === listing.tenantId;
+  if (caller.kind === 'WEBAPP_USER') {
+    return (
+      caller.tenantId === listing.tenantId &&
+      caller.userId === listing.userId &&
+      ['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'REJECTED'].includes(listing.status)
+    );
+  }
+  return false;
+}
+
+function canViewPrivateListing(caller: ResolvedCaller, listing: typeof listings.$inferSelect): boolean {
+  if (caller.kind === 'SUPER_ADMIN') return true;
+  if (caller.kind === 'CLIENT_ADMIN') return caller.tenantId === listing.tenantId;
+  if (caller.kind === 'WEBAPP_USER') {
+    return caller.tenantId === listing.tenantId && caller.userId === listing.userId;
+  }
+  return false;
+}
+
+async function handleUploadListingImages(req: Request, res: Response, listingId: number) {
+  const [listing] = await db
+    .select()
+    .from(listings)
+    .where(eq(listings.id, listingId))
+    .limit(1);
+  if (!listing) {
+    res.status(404).json({ error: 'E’lon topilmadi.' });
+    return;
+  }
+
+  const caller = await resolveMediaCaller(req, listing.tenantId);
+  if (!caller || !canMutateListing(caller, listing)) {
+    res.status(403).json({ error: 'Bu e’longa rasm yuklash uchun ruxsat yo‘q.' });
+    return;
+  }
+
+  const existingCount = await countListingImages(listing.tenantId, listing.id);
+  const remainingSlots = MAX_LISTING_IMAGES - existingCount;
+  if (remainingSlots <= 0) {
+    res.status(400).json({
+      error: `Maksimal ${MAX_LISTING_IMAGES} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`,
+      code: 'MAX_IMAGES_REACHED',
+    });
+    return;
+  }
+
+  let filesToProcess: Array<{ buffer: Buffer; mimeType: string; fileName: string }> = [];
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
+
+  try {
+    if (ct.includes('multipart/form-data')) {
+      const parsed = await readMultipartRequest(req, {
+        maxFiles: MAX_LISTING_IMAGES,
+        maxFileBytes: MAX_LISTING_IMAGE_BYTES,
+        maxTotalBytes: MAX_LISTING_IMAGES * MAX_LISTING_IMAGE_BYTES + 2 * 1024 * 1024,
+      });
+      filesToProcess = parsed.files.map((f) => ({
+        buffer: f.buffer,
+        mimeType: f.mimeType,
+        fileName: f.fileName,
+      }));
+    } else {
+      res.status(400).json({
+        error: 'Rasmlarni multipart/form-data formatida yuklang.',
+      });
+      return;
+    }
+  } catch (err) {
+    const code = err instanceof Error ? err.message : '';
+    if (code === 'TOO_MANY_FILES') {
+      res.status(400).json({
+        error: `Maksimal ${MAX_LISTING_IMAGES} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`,
+      });
+      return;
+    }
+    if (code === 'FILE_TOO_LARGE' || code === 'PAYLOAD_TOO_LARGE') {
+      res.status(413).json({
+        error: `Rasm hajmi limitdan oshdi (har bir rasm maks ${Math.round(MAX_LISTING_IMAGE_BYTES / (1024 * 1024))} MB).`,
+      });
+      return;
+    }
+    res.status(400).json({ error: 'Rasm fayllarini o‘qib bo‘lmadi.' });
+    return;
+  }
+
+  if (filesToProcess.length === 0) {
+    res.status(400).json({ error: 'Kamida 1 ta rasm faylini tanlang.' });
+    return;
+  }
+
+  const acceptedFiles = filesToProcess.slice(0, remainingSlots);
+  const droppedCount = filesToProcess.length - acceptedFiles.length;
+  const validated = [];
+  const rejectedErrors: string[] = [];
+
+  for (const f of acceptedFiles) {
+    const check = validateImageBuffer(f.buffer, f.mimeType, f.fileName);
+    if (!check.ok) {
+      rejectedErrors.push(`${f.fileName}: ${check.error}`);
+    } else {
+      validated.push(check);
+    }
+  }
+
+  if (validated.length === 0) {
+    res.status(400).json({
+      error: rejectedErrors[0] || 'Hech bir rasm validatsiyadan o‘tmadi.',
+      rejectedErrors,
+    });
+    return;
+  }
+
+  const [bot] = await db
+    .select({ id: telegramBots.id })
+    .from(telegramBots)
+    .where(eq(telegramBots.tenantId, listing.tenantId))
+    .limit(1);
+
+  const saved = [];
+  for (let i = 0; i < validated.length; i++) {
+    const img = validated[i]!;
+    const meta = await saveListingImageBinary({
+      tenantId: listing.tenantId,
+      botId: bot?.id ?? null,
+      listingId: listing.id,
+      buffer: img.buffer,
+      mimeType: img.mimeType,
+      fileName: img.fileName,
+      sortOrder: existingCount + i,
+    });
+    saved.push(meta);
+  }
+
+  const images = await getListingImagesMeta(listing.tenantId, listing.id, true);
+  broadcastToTenant(listing.tenantId, 'listing:updated', { listingId: listing.id, status: listing.status }, true);
+
+  res.status(201).json({
+    ok: true,
+    addedCount: saved.length,
+    droppedCount,
+    warning:
+      droppedCount > 0
+        ? `Maksimal ${MAX_LISTING_IMAGES} ta rasm qabul qilinadi. ${droppedCount} ta ortiqcha rasm qo‘shilmadi.`
+        : rejectedErrors.length > 0
+          ? rejectedErrors.join(' ')
+          : null,
+    images,
+  });
+}
+
+// ==================== PUBLIC / UNIFIED IMAGE ENDPOINTS ====================
+
+// Upload images (1–8 real image files -> PostgreSQL BYTEA)
+router.post('/listings/:listingId/images', async (req, res) => {
+  const listingId = Number(req.params['listingId']);
+  if (!Number.isInteger(listingId) || listingId <= 0) {
+    res.status(400).json({ error: 'E’lon ID noto‘g‘ri.' });
+    return;
+  }
+  await handleUploadListingImages(req, res, listingId);
+});
+
+// List image metadata for a listing (strict tenant & visibility check)
+router.get('/listings/:listingId/images', async (req, res) => {
+  const listingId = Number(req.params['listingId']);
+  if (!Number.isInteger(listingId) || listingId <= 0) {
+    res.status(400).json({ error: 'E’lon ID noto‘g‘ri.' });
+    return;
+  }
+  const [listing] = await db
+    .select()
+    .from(listings)
+    .where(eq(listings.id, listingId))
+    .limit(1);
+  if (!listing) {
+    res.status(404).json({ error: 'E’lon topilmadi.' });
+    return;
+  }
+
+  const isPublicActive = listing.status === 'ACTIVE';
+  const caller = await resolveMediaCaller(req, listing.tenantId);
+  if (!isPublicActive && (!caller || !canViewPrivateListing(caller, listing))) {
+    res.status(403).json({ error: 'Ushbu rasmlarni ko‘rish uchun ruxsat yo‘q.' });
+    return;
+  }
+
+  const images = await getListingImagesMeta(listing.tenantId, listing.id, !isPublicActive);
+  res.json({ images });
+});
+
+// Reorder images for a listing
+router.put('/listings/:listingId/images/reorder', async (req, res) => {
+  const listingId = Number(req.params['listingId']);
+  if (!Number.isInteger(listingId) || listingId <= 0) {
+    res.status(400).json({ error: 'E’lon ID noto‘g‘ri.' });
+    return;
+  }
+  const parsed = z.object({ imageIds: z.array(z.number().int().positive()).min(1).max(MAX_LISTING_IMAGES) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Rasmlar tartibi noto‘g‘ri.' });
+    return;
+  }
+
+  const [listing] = await db
+    .select()
+    .from(listings)
+    .where(eq(listings.id, listingId))
+    .limit(1);
+  if (!listing) {
+    res.status(404).json({ error: 'E’lon topilmadi.' });
+    return;
+  }
+
+  const caller = await resolveMediaCaller(req, listing.tenantId);
+  if (!caller || !canMutateListing(caller, listing)) {
+    res.status(403).json({ error: 'Rasmlar tartibini o‘zgartirish uchun ruxsat yo‘q.' });
+    return;
+  }
+
+  const out = await reorderListingImages(listing.tenantId, listing.id, parsed.data.imageIds);
+  if (!out.ok) {
+    res.status(400).json({ error: out.error || 'Tartibni saqlab bo‘lmadi.' });
+    return;
+  }
+  broadcastToTenant(listing.tenantId, 'listing:updated', { listingId: listing.id, status: listing.status }, true);
+  res.json({ ok: true, images: out.images });
+});
+
+// Serve real binary image from PostgreSQL BYTEA with strict tenant isolation & cache headers
+router.get('/listing-images/:imageId', async (req, res) => {
+  const imageId = Number(req.params['imageId']);
+  if (!Number.isInteger(imageId) || imageId <= 0) {
+    res.status(400).json({ error: 'Rasm ID noto‘g‘ri.' });
+    return;
+  }
+
+  const [row] = await db
+    .select({
+      id: listingImages.id,
+      tenantId: listingImages.tenantId,
+      listingId: listingImages.listingId,
+      mimeType: listingImages.mimeType,
+      fileName: listingImages.fileName,
+      fileSize: listingImages.fileSize,
+      imageData: listingImages.imageData,
+      url: listingImages.url,
+    })
+    .from(listingImages)
+    .where(eq(listingImages.id, imageId))
+    .limit(1);
+
+  if (!row) {
+    res.status(404).json({ error: 'Rasm topilmadi.' });
+    return;
+  }
+
+  const [listing] = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.id, row.listingId), eq(listings.tenantId, row.tenantId)))
+    .limit(1);
+  if (!listing) {
+    res.status(404).json({ error: 'E’lon topilmadi.' });
+    return;
+  }
+
+  const [tenant] = await db
+    .select({ status: tenants.status })
+    .from(tenants)
+    .where(eq(tenants.id, row.tenantId))
+    .limit(1);
+
+  const isPublicActive = listing.status === 'ACTIVE' && tenant?.status === 'ACTIVE';
+  if (!isPublicActive) {
+    const expRaw = typeof req.query['exp'] === 'string' ? req.query['exp'] : undefined;
+    const sigRaw = typeof req.query['sig'] === 'string' ? req.query['sig'] : undefined;
+    const sigValid = verifyImageAccessToken(row.id, row.tenantId, expRaw, sigRaw);
+    if (!sigValid) {
+      const caller = await resolveMediaCaller(req, row.tenantId);
+      if (!caller || !canViewPrivateListing(caller, listing)) {
+        res.status(403).json({ error: 'Rasmni ko‘rish uchun ruxsat yo‘q.' });
+        return;
+      }
+    }
+  }
+
+  if (row.imageData && row.imageData.length > 0) {
+    const buf = Buffer.isBuffer(row.imageData) ? row.imageData : Buffer.from(row.imageData);
+    const etag = `"img-${row.id}-${buf.length}"`;
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.setHeader('Content-Type', row.mimeType || 'image/jpeg');
+    res.setHeader('Content-Length', String(buf.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('ETag', etag);
+    res.setHeader(
+      'Cache-Control',
+      isPublicActive ? 'public, max-age=86400, immutable' : 'private, max-age=600',
+    );
+    res.status(200).end(buf);
+    return;
+  }
+
+  // Legacy URL fallback for pre-migration rows only (never exposes Telegram file URLs)
+  if (row.url && (row.url.startsWith('/src/assets/') || /^https?:\/\//i.test(row.url))) {
+    if (!row.url.includes('api.telegram.org/file/')) {
+      res.redirect(302, row.url);
+      return;
+    }
+  }
+
+  res.status(404).json({ error: 'Rasm ma’lumoti topilmadi.' });
+});
+
+// Delete a single image
+router.delete('/listing-images/:imageId', async (req, res) => {
+  const imageId = Number(req.params['imageId']);
+  if (!Number.isInteger(imageId) || imageId <= 0) {
+    res.status(400).json({ error: 'Rasm ID noto‘g‘ri.' });
+    return;
+  }
+
+  const [img] = await db
+    .select({
+      id: listingImages.id,
+      tenantId: listingImages.tenantId,
+      listingId: listingImages.listingId,
+    })
+    .from(listingImages)
+    .where(eq(listingImages.id, imageId))
+    .limit(1);
+  if (!img) {
+    res.status(404).json({ error: 'Rasm topilmadi.' });
+    return;
+  }
+
+  const [listing] = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.id, img.listingId), eq(listings.tenantId, img.tenantId)))
+    .limit(1);
+  if (!listing) {
+    res.status(404).json({ error: 'E’lon topilmadi.' });
+    return;
+  }
+
+  const caller = await resolveMediaCaller(req, img.tenantId);
+  if (!caller || !canMutateListing(caller, listing)) {
+    res.status(403).json({ error: 'Rasmni o‘chirish uchun ruxsat yo‘q.' });
+    return;
+  }
+
+  const del = await deleteListingImageById(img.tenantId, img.id, listing.id);
+  if (!del.ok) {
+    res.status(404).json({ error: 'Rasm topilmadi.' });
+    return;
+  }
+
+  const images = await getListingImagesMeta(img.tenantId, listing.id, true);
+  broadcastToTenant(img.tenantId, 'listing:updated', { listingId: listing.id, status: listing.status }, true);
+  res.json({ ok: true, images });
+});
+
+export default router;

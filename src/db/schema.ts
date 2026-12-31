@@ -1,5 +1,7 @@
 import {
+  bigint,
   boolean,
+  customType,
   index,
   integer,
   jsonb,
@@ -9,6 +11,18 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+  toDriver(value: Buffer): Buffer {
+    return Buffer.isBuffer(value) ? value : Buffer.from(value);
+  },
+  fromDriver(value: Buffer): Buffer {
+    return Buffer.isBuffer(value) ? value : Buffer.from(value);
+  },
+});
 
 // ==================== AUTH & RBAC ====================
 
@@ -434,14 +448,72 @@ export const listingImages = pgTable(
     tenantId: integer('tenant_id')
       .references(() => tenants.id, { onDelete: 'cascade' })
       .notNull(),
+    botId: integer('bot_id').references(() => telegramBots.id, { onDelete: 'set null' }),
     listingId: integer('listing_id')
       .references(() => listings.id, { onDelete: 'cascade' })
       .notNull(),
-    url: text('url').notNull(),
+    url: text('url').notNull().default(''),
+    telegramFileId: text('telegram_file_id'),
+    mimeType: text('mime_type').notNull().default('image/jpeg'),
+    fileName: text('file_name').notNull().default('image.jpg'),
+    fileSize: integer('file_size').notNull().default(0),
+    imageData: bytea('image_data'),
     sortOrder: integer('sort_order').notNull().default(0),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [index('listing_images_listing_idx').on(table.listingId)],
+  (table) => [
+    index('listing_images_listing_idx').on(table.listingId),
+    index('listing_images_tenant_listing_sort_idx').on(table.tenantId, table.listingId, table.sortOrder),
+  ],
+);
+
+// ==================== TELEGRAM UPDATE DEDUP & MEDIA GROUP BUFFER ====================
+
+export const telegramProcessedUpdates = pgTable(
+  'telegram_processed_updates',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .references(() => tenants.id, { onDelete: 'cascade' })
+      .notNull(),
+    botId: integer('bot_id')
+      .references(() => telegramBots.id, { onDelete: 'cascade' })
+      .notNull(),
+    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    eventType: text('event_type').notNull().default('update'),
+    processedAt: timestamp('processed_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('tg_processed_updates_bot_update_uq').on(table.botId, table.updateId),
+    index('tg_processed_updates_processed_idx').on(table.processedAt),
+  ],
+);
+
+export const telegramMediaGroupBuffer = pgTable(
+  'telegram_media_group_buffer',
+  {
+    id: serial('id').primaryKey(),
+    tenantId: integer('tenant_id')
+      .references(() => tenants.id, { onDelete: 'cascade' })
+      .notNull(),
+    botId: integer('bot_id')
+      .references(() => telegramBots.id, { onDelete: 'cascade' })
+      .notNull(),
+    chatId: text('chat_id').notNull(),
+    telegramUserId: text('telegram_user_id').notNull(),
+    mediaGroupId: text('media_group_id').notNull(),
+    telegramMessageId: bigint('telegram_message_id', { mode: 'number' }).notNull(),
+    telegramFileId: text('telegram_file_id').notNull(),
+    fileUniqueId: text('file_unique_id').notNull().default(''),
+    fileSizeHint: integer('file_size_hint').notNull().default(0),
+    status: text('status').notNull().default('BUFFERED'), // BUFFERED | PROCESSING | FLUSHED | FAILED
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    flushedAt: timestamp('flushed_at'),
+  },
+  (table) => [
+    uniqueIndex('tg_media_buf_msg_uq').on(table.botId, table.chatId, table.telegramMessageId),
+    index('tg_media_buf_group_status_idx').on(table.tenantId, table.chatId, table.mediaGroupId, table.status),
+  ],
 );
 
 export const listingStatusHistory = pgTable(

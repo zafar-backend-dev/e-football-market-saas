@@ -6,7 +6,7 @@ import { integrationSettings, systemSettings } from '../db/schema.ts';
 import { HELP_REGISTRY } from './help-registry.ts';
 import { scrubSecretsFromText } from './ai-assistant.ts';
 
-export const KNOWLEDGE_VERSION = 'v2.7.0';
+export const KNOWLEDGE_VERSION = 'v2.8.0';
 export const KNOWLEDGE_LAST_UPDATED = '2026-12-31';
 
 export type KnowledgeCategory = 'ARXITEKTURA' | 'TEXNIK' | 'TARIX' | 'NAZORAT';
@@ -119,21 +119,26 @@ const FILE_PURPOSES: Record<string, { group: string; purpose: string }> = {
   'src/components/HamyonSettingsTab.tsx': { group: 'Super Admin UI', purpose: 'Super Admin → Tizim sozlamalari → Hamyon API tabi: DB-driven Shop ID, maskalangan AES-256-GCM Shop Key (Replace Secret), Base URL, prepare/complete callback URL nusxalash va read-only ulanish testi.' },
   'src/components/HamyonMonitoringPanel.tsx': { group: 'Super Admin UI', purpose: 'Super Admin → Hamyon to‘lovlari sahifasi: KPI kartalar, tenant kesimida tushum, filtrlar, callback tarixi drawer va asosli izohli reconciliation.' },
   'src/components/ProjectKnowledgeCenter.tsx': { group: 'Super Admin UI', purpose: 'Loyiha xotirasi (Project Knowledge Center): 16 bo‘lim, qidiruv, filtr, safe Markdown ko‘rish oynasi, bir bosishda/bo‘laklab nusxalash va eksport.' },
+  'src/components/ImageUploader.tsx': { group: 'UI Komponentlar', purpose: 'Haqiqiy rasm fayllarini yuklash (1–8 ta, lokal FormData + server-synced CRUD/reorder) va ko‘p rasmli galereya (ListingImageGallery).' },
   'src/pages/LoginPage.tsx': { group: 'Sahifalar', purpose: 'Super Admin va Client Admin uchun yagona Login sahifasi (username/parol, parolni ko‘rsatish/yashirish, avtomatik rol yo‘naltirish).' },
   'src/pages/SetupPage.tsx': { group: 'Sahifalar', purpose: 'Birinchi marta ishga tushirishda Super Admin va platformani DB-driven sozlash ustasi.' },
   'src/pages/ForceChangePasswordPage.tsx': { group: 'Sahifalar', purpose: 'mustChangePassword = true bo‘lganda majburiy yangi parol o‘rnatish sahifasi.' },
   'src/pages/SuperAdminLayout.tsx': { group: 'Sahifalar', purpose: 'Obsidian/Indigo mavzudagi Super Admin paneli: Umumiy ko‘rinish, Bot Constructor, Client Adminlar, Tizim sozlamalari, Global shablonlar, Monitoring, Loyiha xotirasi.' },
-  'src/pages/ClientAdminLayout.tsx': { group: 'Sahifalar', purpose: 'Emerald mavzudagi Client Admin paneli: Dashboard, E’lonlar, Narx tariflari, Foydalanuvchilar, To‘lovlar, Telegram sozlamalari, Broadcast, Sozlamalar va profil.' },
-  'src/pages/WebAppMarketplace.tsx': { group: 'Sahifalar', purpose: 'Telegram User WebApp (/webapp/:slug): initData avto-auth, 6 bo‘lim (Bozor, E’lon berish, E’lonlarim, Balans, Adminlar, Narxlar), Telegram SDK BackButton/MainButton/themeParams va xavfsiz brauzer rejimi.' },
+  'src/pages/ClientAdminLayout.tsx': { group: 'Sahifalar', purpose: 'Emerald mavzudagi Client Admin paneli: Dashboard, E’lonlar (+ ko‘p rasmli galereya va ImageUploader), Narx tariflari, Foydalanuvchilar, To‘lovlar, Telegram sozlamalari, Broadcast, Sozlamalar va profil.' },
+  'src/pages/WebAppMarketplace.tsx': { group: 'Sahifalar', purpose: 'Telegram User WebApp (/webapp/:slug): ← login tugmasiz, initData avto-auth, 6 bo‘lim (Bozor, E’lon, Mening, Balans, Admin, Narx), multipart rasm yuklash (1–8) va ko‘p rasmli galereya.' },
   'src/db/index.ts': { group: 'Database', purpose: 'Cloud SQL PostgreSQL connection pool (pg) va Drizzle ORM db instansiyasi.' },
   'src/db/drizzle.config.ts': { group: 'Database', purpose: 'Drizzle Kit migratsiya konfiguratsiyasi (PostgreSQL, public sxema).' },
-  'src/db/schema.ts': { group: 'Database', purpose: 'Barcha 41 ta PostgreSQL jadvalining to‘liq Drizzle ORM sxemasi (shu jumladan webapp_sessions va menu_button_* ustunlari).' },
+  'src/db/schema.ts': { group: 'Database', purpose: 'Barcha 43 ta PostgreSQL jadvalining to‘liq Drizzle ORM sxemasi (listing_images BYTEA, telegram_processed_updates va telegram_media_group_buffer bilan).' },
+  'drizzle/0001_media_bytea_and_bot_fsm.sql': { group: 'Database Migration', purpose: 'Idempotent PostgreSQL migratsiya: listing_images BYTEA ustunlari/indeksi, telegram_processed_updates va telegram_media_group_buffer.' },
   'src/middleware/auth.ts': { group: 'Backend Auth', purpose: 'JWT tekshiruvi, DB sessiya tekshiruvi, CSRF check, login rate limit, tenant spoofing himoyasi, requireRole va requireClientTenant middleware’lari.' },
   'src/lib/crypto.ts': { group: 'Backend Security', purpose: 'scrypt parol hash, AES-256-GCM shifrlash/deshifrlash, HMAC-SHA256 JWT, SHA-256 opaque token hash, qat’iy verifyTelegramInitData va secret maskalash yordamchilari.' },
+  'src/lib/multipart.ts': { group: 'Backend Media', purpose: 'Zero-dependency RFC 7578 multipart/form-data parseri (maxFiles, maxFileBytes, maxTotalBytes limitlari bilan).' },
+  'src/lib/image-storage.ts': { group: 'Backend Media', purpose: 'PostgreSQL BYTEA rasm saqlash, MIME + magic-bytes tekshiruvi (SVG/HTML bloklanadi), HMAC signed URL tokenlari, tartiblash/o‘chirish va Telegram uchun binary loader.' },
   'src/lib/config-store.ts': { group: 'Backend Core', purpose: 'DB-driven konfiguratsiya kesh ombori, 27 ta SETTING_DEFINITIONS, audit log, versiyalash va PostgreSQL LISTEN/NOTIFY sinxronizatsiyasi.' },
   'src/lib/hamyon-engine.ts': { group: 'Backend Integrations', purpose: 'Rasmiy Hamyon API (hamyon-api.uz) Payment Engine: form-urlencoded klient, MD5 constant-time imzo tekshiruvi, pg_advisory_xact_lock anti-collision (+1..+99), atomar fulfillment, prepare/complete callback dedup va reconciliation.' },
   'src/lib/payments.ts': { group: 'Backend Integrations', purpose: 'Hamyon Payment Engine uchun yupqa moslik fasadi (delegates to hamyon-engine.ts).' },
-  'src/lib/telegram.ts': { group: 'Backend Integrations', purpose: 'Telegram Bot API wrapper: getMe, setWebhook, getWebhookInfo, setChatMenuButton/getChatMenuButton (chat_id ixtiyoriy), editMessageReplyMarkup, kanal huquqini tekshirish va dinamik HTML post qurish.' },
+  'src/lib/telegram.ts': { group: 'Backend Integrations', purpose: 'Telegram Bot API wrapper: getMe, setWebhook, getFile, downloadFile (timeout/retry/token scrub), sendPhoto/sendMediaGroup multipart binary, answerCallbackQuery, editMessageText, Menu Button va kanal tekshiruvi.' },
+  'src/lib/telegram-bot-engine.ts': { group: 'Backend Integrations', purpose: 'To‘liq chat-first Telegram Bot FSM dvigateli: 10-bosqichli e’lon yaratish, Media Group DB buffer + 1.25s debounce, update_id dedup, Elonlarim filter/pagination, Hamyon top-up, Adminlar va Narxlar.' },
   'src/lib/telegram-menu-button.ts': { group: 'Backend Integrations', purpose: 'Markazlashtirilgan TelegramMenuButtonService: default va chat-specific setChatMenuButton, verifyMenuButton, ensureMenuButtonOnStart (cooldown bilan), syncAllActiveBots (per-bot izolyatsiya), markOutdatedIfChanged, retry/backoff va token scrubbing.' },
   'src/lib/ws.ts': { group: 'Backend Core', purpose: 'WebSocket server (/ws): JWT va tenantSlug autentifikatsiyasi, 30s heartbeat ping/pong, broadcastToTenant va broadcastToSuperAdmin.' },
   'src/lib/ai-assistant.ts': { group: 'Backend AI', purpose: 'Gemini API (@google/genai Interactions API) integratsiyasi: SSE streaming, thinking_level=minimal optimizatsiyasi, secret scrubbing, role isolation va timeout.' },
@@ -144,10 +149,15 @@ const FILE_PURPOSES: Record<string, { group: string; purpose: string }> = {
   'src/routes/setup.ts': { group: 'API Routes', purpose: '/api/v1/setup — birinchi o‘rnatish holati va boshlang‘ich Super Admin yaratish endpointlari.' },
   'src/routes/auth.ts': { group: 'API Routes', purpose: '/api/v1/auth — bootstrap, claim-super-admin, login, refresh rotation, logout, me, sessions va change-password.' },
   'src/routes/super-admin.ts': { group: 'API Routes', purpose: '/api/v1/super-admin — STRICT SUPER_ADMIN middleware bilan himoyalangan barcha platforma, bot, Menu Button, Hamyon sozlama/monitoring, AI va Knowledge Center endpointlari.' },
-  'src/routes/client-admin.ts': { group: 'API Routes', purpose: '/api/v1/admin — requireClientTenant bilan izolyatsiyalangan e’lonlar, tariflar, foydalanuvchilar, ledger, to‘lovlar, Telegram sozlamalari, garant adminlar va broadcast.' },
+  'src/routes/client-admin.ts': { group: 'API Routes', purpose: '/api/v1/admin — requireClientTenant bilan izolyatsiyalangan e’lonlar, BYTEA multi-image kanalga joylash, tariflar, foydalanuvchilar, ledger, to‘lovlar, Telegram sozlamalari, garant adminlar va broadcast.' },
+  'src/routes/media.ts': { group: 'API Routes', purpose: '/api/v1/listings/:listingId/images va /api/v1/listing-images/:imageId — tenant-izolyatsiyalangan rasm yuklash, ro‘yxat, tartiblash, uzatish (ETag/Cache-Control/nosniff) va o‘chirish.' },
   'src/routes/payments.ts': { group: 'API Routes', purpose: '/api/v1/webhooks/hamyon/* (MD5 imzoli rasmiy prepare/complete callbacklar) va yagona autentifikatsiyalangan /api/v1/payments/* endpointlari.' },
-  'src/routes/webapp.ts': { group: 'API Routes', purpose: '/api/v1/webapp/* va /api/v1/webhooks/telegram/:tenantId — kriptografik Telegram initData auth/sessiyalar, 6 bo‘lim User WebApp API, nol inline web_app tugma, 5 ta Reply Keyboard tugmasi va /start da Menu Button tekshiruvi.' },
+  'src/routes/webapp.ts': { group: 'API Routes', purpose: '/api/v1/webapp/* va /api/v1/webhooks/telegram/:tenantId — kriptografik Telegram initData auth (/api/v1 cookie), multipart e’lon yaratish va chat-first webhook fast-ACK handler.' },
   'src/routes/ai-assistant.ts': { group: 'API Routes', purpose: '/api/v1/ai-assistant — kontekstli AI chat, SSE streaming (/chat/stream) va suhbatlar tarixi API.' },
+  'PROJECT_MASTER.md': { group: 'Standart & Xotira', purpose: 'Loyihaning umumiy arxitektura va modul hujjati.' },
+  'PROGRESS.md': { group: 'Standart & Xotira', purpose: 'Bajarilgan tuzatishlar va joriy test holati jurnali.' },
+  'DECISIONS.md': { group: 'Standart & Xotira', purpose: 'Qabul qilingan arxitektura va xavfsizlik qarorlari (ADR).' },
+  'ROADMAP.md': { group: 'Standart & Xotira', purpose: 'Jonli muhit tekshiruvlari va keyingi rivojlanish bosqichlari.' },
 };
 
 const ROUTE_MOUNTS: Record<string, string> = {
@@ -158,6 +168,7 @@ const ROUTE_MOUNTS: Record<string, string> = {
   'src/routes/ai-assistant.ts': '/api/v1/ai-assistant',
   'src/routes/payments.ts': '/api/v1',
   'src/routes/webapp.ts': '/api/v1',
+  'src/routes/media.ts': '/api/v1',
 };
 
 const TABLE_GROUPS: Record<string, string> = {
@@ -176,13 +187,15 @@ const TABLE_GROUPS: Record<string, string> = {
   tenant_domains: 'Multi-Tenant Core',
   telegram_bots: 'Telegram',
   telegram_channels: 'Telegram',
+  telegram_processed_updates: 'Telegram (FSM & Dedup)',
+  telegram_media_group_buffer: 'Telegram (Media Group)',
   tenant_guarantor_admins: 'Telegram (Dynamic)',
   guarantor_admins: 'Telegram (Legacy)',
   tenant_users: 'Marketplace',
   webapp_sessions: 'Telegram WebApp',
   pricing_tiers: 'Marketplace',
   listings: 'Marketplace',
-  listing_images: 'Marketplace',
+  listing_images: 'Marketplace (BYTEA Media)',
   listing_status_history: 'Marketplace',
   balances: 'Ledger & Payments',
   balance_ledger: 'Ledger & Payments',
@@ -323,7 +336,12 @@ const ENDPOINT_PURPOSES: Record<string, string> = {
   'GET /api/v1/payments/:paymentId': 'Yagona to‘lov tafsilotini olish (tenant izolyatsiyasi bilan).',
   'POST /api/v1/payments/:paymentId/check': 'Hamyon API /payment/status orqali to‘lovni tekshirish.',
   'POST /api/v1/payments/:paymentId/cancel': 'Hamyon API /payment/cancel orqali to‘lovni bekor qilish.',
-  'POST /api/v1/webhooks/telegram/:tenantId': 'Har bir tenant Telegram botining webhook yangilanishlarini qabul qilish.',
+  'POST /api/v1/listings/:listingId/images': 'E’longa 1–8 ta haqiqiy rasm faylini multipart/form-data orqali BYTEA sifatida yuklash (MIME + magic-bytes tekshiruvi bilan).',
+  'GET /api/v1/listings/:listingId/images': 'E’lon rasmlari metadata va xavfsiz URL ro‘yxatini tartiblangan holda qaytarish.',
+  'PUT /api/v1/listings/:listingId/images/reorder': 'E’lon rasmlarining ko‘rsatish tartibini (sort_order) atomar yangilash.',
+  'GET /api/v1/listing-images/:imageId': 'PostgreSQL BYTEA rasmni ETag, Cache-Control, Content-Length va X-Content-Type-Options: nosniff bilan uzatish.',
+  'DELETE /api/v1/listing-images/:imageId': 'E’lon rasmini tenant/egalik tekshiruvi bilan o‘chirish va qolgan tartibni normallashtirish.',
+  'POST /api/v1/webhooks/telegram/:tenantId': 'Har bir tenant Telegram botining webhook yangilanishlarini fast-ACK bilan qabul qilish va telegram-bot-engine ga uzatish.',
 };
 
 let cachedSnapshot: KnowledgeSnapshot | null = null;
@@ -1085,7 +1103,8 @@ ${settingsListMd}`,
 7. **Context-Aware AI Assistant — "Bu nima?" (7)**: Super Admin va Client Admin panellaridagi barcha menyu, ichki tab, jadval ustunlari (\`ColLabel\`), grafik, input, checkbox va modallarga \`?\` tugmalari qo‘shildi; bosilganda darhol \`Qisqa ma’lumot\` + avtomatik SSE streaming AI javobi.
 8. **AI Tezlik Optimizatsiyasi**: \`thinking_level: 'minimal'\`, real SSE streaming (\`/chat/stream\`), 15s timeout, 700 max tokens, 6 ta history turn, qisqa tizim prompti va \`gemini-3.5-flash-lite\` model preseti.
 9. **Project Knowledge Center — 📚 Loyiha xotirasi**: Real kod bazasi skaneri, 16 ta bo‘lim, \`SUPER_ADMIN\` backend himoyasi, qidiruv/filtr, to‘liq/bo‘laklab nusxalash, Markdown/JSON eksport va \`AGENTS.md\` doimiy qoidasi.
-10. **Zero Inline \`web_app\` Buttons + Central \`TelegramMenuButtonService\` (v2.7.0)**: Barcha Telegram bot xabarlaridan inline \`web_app\` tugmalari butunlay olib tashlandi; WebApp faqat chap pastdagi **«Ilovani ochish»** Menu Button orqali ochiladi. 4 ta lifecycle nuqtasida (backend startup, bot yaratish, webhook ulash/qayta ulash/token almashtirish, \`/start\`) avtomatik sinxronizatsiya va \`menu_button_type\`, \`menu_button_status\`, \`menu_button_config_version\` ustunlari joriy etildi.`,
+10. **Zero Inline \`web_app\` Buttons + Central \`TelegramMenuButtonService\` (v2.7.0)**: Barcha Telegram bot xabarlaridan inline \`web_app\` tugmalari butunlay olib tashlandi; WebApp faqat chap pastdagi **«Ilovani ochish»** Menu Button orqali ochiladi. 4 ta lifecycle nuqtasida (backend startup, bot yaratish, webhook ulash/qayta ulash/token almashtirish, \`/start\`) avtomatik sinxronizatsiya va \`menu_button_type\`, \`menu_button_status\`, \`menu_button_config_version\` ustunlari joriy etildi.
+11. **Chat-First Telegram Bot FSM, Media Group Buffering, BYTEA Image Storage & WebApp Nav Fix (v2.8.0)**: WebApp yuqori chap \`←\` tugmasi (/login) butunlay olib tashlandi; \`efm_webapp_sid\` cookie yo‘li \`/api/v1\` ga kengaytirildi. To‘liq chat ichida ishlaydigan 10-bosqichli \`➕ Elon berish\` FSM, \`📁 Elonlarim\` inline filter/pagination, \`💰 Balans\` + Hamyon top-up, \`👮 Adminlar\` va \`💰 Elon narxlari\` qo‘shildi. Haqiqiy rasmlar (1–8 ta, MIME + magic-bytes) PostgreSQL \`listing_images.image_data BYTEA\` ustunida saqlanadi, Media Group albomlari \`telegram_media_group_buffer\` orqali ~1.25s debounce bilan guruhlanadi, kanalga esa 1 rasm \`sendPhoto\` / 2–8 rasm \`sendMediaGroup\` multipart binary orqali joylanadi.`,
     },
     {
       id: 'qarorlar-tarixi',
@@ -1108,7 +1127,9 @@ ${settingsListMd}`,
 - **ADR-006 — Super Admin vs Client Admin vizual ajratish**: Super Admin (Obsidian/Indigo) va Client Admin (Emerald) rang tizimlari adashib ketishni oldini olish uchun ajratildi.
 - **ADR-007 — AI Latency uchun SSE Streaming + \`thinking_level: minimal\`**: Oldingi 4–5 daqiqalik kutishlarni bartaraf etish uchun streaming va qisqa prompt joriy qilindi.
 - **ADR-008 — Doimiy Project Knowledge Center + \`AGENTS.md\`**: Loyiha xotirasi faqat Super Admin uchun yopiq, real koddan skanerlanadi va har bir o‘zgarishda yangilanishi majburiy.
-- **ADR-009 — WebApp faqat Telegram Menu Button orqali ochiladi**: Bot xabarlaridagi barcha inline \`web_app\` tugmalari olib tashlandi; barcha \`setChatMenuButton\` chaqiruvlari markazlashtirilgan \`TelegramMenuButtonService\` orqali webhook holatidan mustaqil boshqariladi.`,
+- **ADR-009 — WebApp faqat Telegram Menu Button orqali ochiladi**: Bot xabarlaridagi barcha inline \`web_app\` tugmalari olib tashlandi; barcha \`setChatMenuButton\` chaqiruvlari markazlashtirilgan \`TelegramMenuButtonService\` orqali webhook holatidan mustaqil boshqariladi.
+- **ADR-010 — Chat-first bot va qat’iy User WebApp / Admin login ajratilishi**: Bot barcha amallarni WebApp’siz chat ichida bajaradi; WebApp’da \`/login\` ga redirect yoki \`←\` tugma bo‘lmaydi.
+- **ADR-011 — Zero-dependency multipart + PostgreSQL BYTEA media saqlash**: Tashqi \`multer\`/S3 qaramliksiz haqiqiy rasmlar \`listing_images.image_data BYTEA\` ga yoziladi, private rasmlar qisqa muddatli HMAC token (\`?exp=...&sig=...\`) orqali uzatiladi.`,
     },
     {
       id: 'xatolar-va-tuzatishlar',
@@ -1129,7 +1150,11 @@ ${settingsListMd}`,
 4. **Nested \`<button>\` HTML ogohlantirishi** → *Sabab*: \`HelpButton\` ba’zi tab tugmalari ichida joylashgandi. *Yechim*: Flex wrapper ichida sibling tugmalarga o‘tkazildi.
 5. **TypeScript \`elementType\` xatosi (\`ClientAdminLayout.tsx\`)** → *Sabab*: \`"STATUS"\` va \`"FIELD"\` ruxsat etilgan enumda yo‘q edi. *Yechim*: \`"STAT"\` ga tuzatildi (\`tsc --noEmit\` 0 xato).
 6. **Cloud SQL \`GEMINI_AI\` eski metadata qolib ketishi** → *Sabab*: \`ensureAiIntegrationSeeded()\` mavjud qatorni qayta yozmasdi. *Yechim*: \`connection_status = 'NOT_CONFIGURED'\` holatidagi qator yangi tezkor qiymatlar bilan yangilandi.
-7. **Skrenshotdagi \`API kalit sozlanmagan\` tushunmovchiligi** → *Tushuntirish*: Bu DB-driven arxitekturaning kutilgan holati; Super Admin → Tizim sozlamalari → AI Assistant da kalit kiritilgach yo‘qoladi.`,
+7. **Skrenshotdagi \`API kalit sozlanmagan\` tushunmovchiligi** → *Tushuntirish*: Bu DB-driven arxitekturaning kutilgan holati; Super Admin → Tizim sozlamalari → AI Assistant da kalit kiritilgach yo‘qoladi.
+8. **WebApp \`←\` tugmasi \`/login\` ga olib borishi** → *Yechim*: \`WebAppMarketplace.tsx\` headeridagi \`<Link to="/login"><ArrowLeft /></Link>\` olib tashlandi; auth xatolarda faqat Telegram bot ichidan qayta ochish yo‘riqnomasi beriladi.
+9. **\`efm_webapp_sid\` cookie \`/api/v1/listing-images/:id\` ga yuborilmasligi** → *Sabab*: Cookie \`path\` faqat \`/api/v1/webapp\` edi. *Yechim*: Cookie \`path\` \`/api/v1\` ga kengaytirildi.
+10. **Telegram bot matnlari foydalanuvchini WebApp’ga majburlashi** → *Yechim*: Barcha majburiy matnlar olib tashlanib, to‘liq chat-first FSM va inline handlerlar (\`src/lib/telegram-bot-engine.ts\`) ulandi.
+11. **Kanalga faqat 1 ta rasm URL yuborilishi** → *Yechim*: \`client-admin.ts\` da \`loadListingImageBinariesForTelegram\` orqali 1 rasm \`telegramSendPhotoBinary\`, 2–8 rasm \`telegramSendMediaGroupBinary\` multipart yuborishga o‘tkazildi.`,
     },
     {
       id: 'tugallanmagan-ishlar',
@@ -1216,6 +1241,14 @@ ${filesTableMd}`,
       contentMarkdown: `# 16. O‘zgarishlar tarixi (Changelog)
 
 ## ${KNOWLEDGE_VERSION} — ${KNOWLEDGE_LAST_UPDATED}
+- **Telegram Bot Chat-First FSM, Media Group Buffering, BYTEA Image Upload & WebApp Navigation Fix**:
+  - WebApp yuqori chap \`←\` (\`/login\`) tugmasi olib tashlandi; ichki navigatsiya faqat 6 bo‘lim orasida ishlaydi; \`efm_webapp_sid\` cookie yo‘li \`/api/v1\` ga o‘zgartirildi.
+  - \`src/lib/telegram-bot-engine.ts\`: barcha majburiy WebApp matnlari olib tashlandi; to‘liq 10-bosqichli \`➕ Elon berish\` FSM (\`🔙 Orqaga\`, \`❌ Bekor qilish\`), \`📁 Elonlarim\` inline filter/pagination (\`🤷‍♂️ Sizda aktiv elon topilmadi!\`), \`💰 Balans\` + Hamyon top-up, \`👮 Adminlar\`, \`💰 Elon narxlari\`, persistent \`telegram_processed_updates\` dedup va \`telegram_media_group_buffer\` (~1.25s debounce, atomar claim, \`message_id\` tartiblash, 8-rasm chegarasi).
+  - \`src/lib/multipart.ts\`, \`src/lib/image-storage.ts\`, \`src/routes/media.ts\`, \`drizzle/0001_media_bytea_and_bot_fsm.sql\`: haqiqiy rasmlarni PostgreSQL \`BYTEA\` da saqlash, MIME + magic-bytes tekshiruvi, SVG/HTML rad etish, HMAC signed URLlar, tartiblash/o‘chirish API.
+  - \`src/components/ImageUploader.tsx\`, \`src/pages/WebAppMarketplace.tsx\`, \`src/pages/ClientAdminLayout.tsx\`: URL kiritish o‘rniga haqiqiy fayl yuklash (1–8 ta, preview/delete/reorder) va ko‘p rasmli galereya (\`ListingImageGallery\`). Kanalga tasdiqlashda \`sendPhoto\` / \`sendMediaGroup\` multipart binary va \`ownerUsername\` qo‘shildi.
+  - *Fayllar*: \`drizzle/0001_media_bytea_and_bot_fsm.sql\`, \`src/db/schema.ts\`, \`src/lib/multipart.ts\`, \`src/lib/image-storage.ts\`, \`src/lib/telegram.ts\`, \`src/lib/telegram-bot-engine.ts\`, \`src/routes/media.ts\`, \`src/routes/webapp.ts\`, \`src/routes/client-admin.ts\`, \`server.ts\`, \`src/components/ImageUploader.tsx\`, \`src/pages/WebAppMarketplace.tsx\`, \`src/pages/ClientAdminLayout.tsx\`, \`AGENTS.md\`, \`src/lib/knowledge-center.ts\`, \`PROJECT_MASTER.md\`, \`PROGRESS.md\`, \`DECISIONS.md\`, \`ROADMAP.md\`.
+
+## v2.7.0 — 2026-12-31
 - **Barcha inline \`web_app\` tugmalari olib tashlandi va markaziy \`TelegramMenuButtonService\` joriy etildi**: Telegram botning barcha xabarlaridan (\`/start\`, \`/help\`, \`➕ Elon berish\`, \`📁 Elonlarim\`, \`👮 Adminlar\`, \`💰 Balans\`, \`💰 Elon narxlari\`) inline \`web_app\` tugmalari butunlay olib tashlandi; oddiy biznes tugmalari (masalan, broadcast \`url:\`) va 3 qatorli Reply Keyboard (5 ta tugma) to‘liq saqlandi. \`src/lib/telegram-menu-button.ts\` servisi yaratildi (retry/backoff, 1.5s rate guard, 60s \`/start\` cooldown, token scrubbing, admin-path va cross-tenant URL himoyasi, per-bot izolyatsiya). \`telegram_bots\` jadvaliga \`menu_button_type\`, \`menu_button_status\`, \`menu_button_config_version\` ustunlari qo‘shildi. \`setChatMenuButton\` barcha 4 ta hayot sikli nuqtasida chaqiriladi: (1) backend startup (\`syncAllActiveBots\`), (2) yangi bot yaratish, (3) webhook ulash/qayta ulash/token almashtirish (webhook holatidan mustaqil), (4) \`/start\` komandasi (\`ensureMenuButtonOnStart\`). *Cheklov*: Telegram Bot API da \`message_id\` saqlanmagan tarixiy eski xabarlarni ommaviy tahrirlab bo‘lmaydi; \`telegramEditMessageReplyMarkup\` yordamchisi qo‘shildi.
 - *Fayllar*: \`src/db/schema.ts\`, \`src/lib/telegram.ts\`, \`src/lib/telegram-menu-button.ts\`, \`src/routes/webapp.ts\`, \`src/routes/super-admin.ts\`, \`server.ts\`, \`src/components/SystemSettingsPanel.tsx\`, \`AGENTS.md\`, \`src/lib/knowledge-center.ts\`.
 

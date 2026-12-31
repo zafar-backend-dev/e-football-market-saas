@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowLeft,
   BadgeDollarSign,
   Calculator,
   Clock,
   ExternalLink,
   FolderOpen,
   Home,
+  Images,
   Loader2,
   Moon,
   Pencil,
@@ -28,6 +28,12 @@ import {
   ToastHost,
   useToasts,
 } from '../components/ui.tsx';
+import {
+  ListingImageGallery,
+  LocalImageUploader,
+  ServerImageUploader,
+  type ListingImageItem,
+} from '../components/ImageUploader.tsx';
 import {
   formatDateTime,
   formatShortDate,
@@ -59,6 +65,7 @@ interface MarketplaceListing {
   ownerName?: string;
   ownerUsername?: string | null;
   images: string[];
+  imageItems?: ListingImageItem[];
   status: string;
   createdAt: string;
 }
@@ -196,12 +203,24 @@ export default function WebAppMarketplace() {
     gameCenterLinked: false,
     teamStrength: '3120',
     description: '',
-    imageUrl: '/src/assets/images/efootball_card_legend_1798723395465.jpg',
     paymentMethod: 'BALANCE' as 'BALANCE' | 'HAMYON',
   });
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
   const formRef = useRef<HTMLFormElement | null>(null);
   const [calculatedFee, setCalculatedFee] = useState<number>(3000);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const first = selectedFiles[0];
+    if (!first) {
+      setPreviewUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(first);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedFiles]);
 
   // My listings filter & edit modal
   const [mineFilter, setMineFilter] = useState<MineFilter>('ALL');
@@ -489,19 +508,41 @@ export default function WebAppMarketplace() {
     e.preventDefault();
     if (!activeSlug) return;
     if (!meData?.authenticated) {
-      push('E’lon joylash uchun ilovani Telegram botidagi “Ilovani ochish” tugmasidan oching.', 'error');
+      push('Telegram autentifikatsiyasi yaroqsiz yoki eskirgan. WebApp ni bot ichidan qayta oching.', 'error');
+      return;
+    }
+    if (selectedFiles.length === 0) {
+      push('Kamida 1 ta haqiqiy rasm yuklang (1–8 ta).', 'error');
+      return;
+    }
+    if (selectedFiles.length > 8) {
+      push('⚠️ Maksimal 8 ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.', 'error');
       return;
     }
     setSubmitting(true);
     try {
+      const formData = new FormData();
+      formData.append('type', form.type);
+      formData.append('title', form.title);
+      formData.append('price', form.exchangeOnly ? '0' : form.price);
+      formData.append('exchangeAllowed', String(form.exchangeAllowed));
+      formData.append('exchangeOnly', String(form.exchangeOnly));
+      formData.append('googleLinked', String(form.googleLinked));
+      formData.append('gameCenterLinked', String(form.gameCenterLinked));
+      if (form.teamStrength.trim()) {
+        formData.append('teamStrength', form.teamStrength.trim());
+      }
+      formData.append('description', form.description);
+      formData.append('paymentMethod', form.paymentMethod);
+      for (const file of selectedFiles) {
+        formData.append('images', file);
+      }
+
       const res = await fetch(`/api/v1/webapp/${activeSlug}/listings`, {
         method: 'POST',
         credentials: 'include',
-        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          ...form,
-          teamStrength: Number(form.teamStrength) || undefined,
-        }),
+        headers: buildAuthHeaders(),
+        body: formData,
       });
       const d = (await res.json()) as {
         error?: string;
@@ -514,6 +555,8 @@ export default function WebAppMarketplace() {
         return;
       }
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+      setSelectedFiles([]);
+      setForm((prev) => ({ ...prev, title: '', price: '', description: '' }));
       if (d.duplicate) {
         push('E’loningiz allaqachon qabul qilingan (dublikat oldi olindi).', 'info');
       } else if (d.paymentOrder) {
@@ -697,11 +740,11 @@ export default function WebAppMarketplace() {
       </div>
       <div className="space-y-1.5">
         <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-          Telegram orqali oching
+          Telegram autentifikatsiyasi talab qilinadi
         </h2>
         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
           {authError ||
-            'Shaxsiy bo‘limlar (e’lon berish, e’lonlarim va balans) hech qanday login va parolsiz, faqat Telegram botdagi «Ilovani ochish» tugmasi orqali avtomatik ishlaydi.'}
+            'Shaxsiy bo‘limlar (e’lon berish, e’lonlarim va balans) faqat Telegram ichidan tekshirilgan initData orqali ishlaydi. WebApp ni Telegram botdan qayta oching yoki barcha amallarni to‘g‘ridan-to‘g‘ri bot chatida bajaring.'}
         </p>
       </div>
       {botLink && (
@@ -739,9 +782,6 @@ export default function WebAppMarketplace() {
       <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto h-full px-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <Link to="/login" className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0" title="Admin kirish">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
             <div className="min-w-0">
               <span className="block font-display text-sm font-bold truncate leading-tight">
                 {bootstrap?.settings?.marketplaceTitle || 'eFootball Marketplace'}
@@ -809,7 +849,7 @@ export default function WebAppMarketplace() {
         {showBrowserNotice && tab === 'home' && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
             <span>
-              Siz katalog ko‘rish rejimidasiz. E’lon berish, e’lonlaringiz va balans uchun Telegram botdagi <strong>«Ilovani ochish»</strong> tugmasidan foydalaning.
+              Siz ommaviy katalog ko‘rish rejimidasiz. E’lon berish va balansni boshqarishni Telegram bot chatida yoki tekshirilgan WebApp sessiyasida bajarishingiz mumkin.
             </span>
             {botLink && (
               <a
@@ -920,12 +960,17 @@ export default function WebAppMarketplace() {
                     onClick={() => setSelectedListing(item)}
                     className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden hover:border-emerald-500/60 transition-colors"
                   >
-                    <div className="aspect-[4/3] overflow-hidden bg-slate-100 dark:bg-slate-800">
+                    <div className="relative aspect-[4/3] overflow-hidden bg-slate-100 dark:bg-slate-800">
                       <ImageWithFallback
                         src={item.images[0] || ''}
                         alt={item.title}
                         className="h-full w-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                       />
+                      {item.images.length > 1 && (
+                        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          <Images className="h-3 w-3" /> {item.images.length}
+                        </span>
+                      )}
                     </div>
                     <div className="p-4 space-y-2">
                       <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1027,15 +1072,12 @@ export default function WebAppMarketplace() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium mb-1">Rasm havolasi (ixtiyoriy)</label>
-                  <input
-                    value={form.imageUrl}
-                    onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-                    placeholder="https://... yoki /src/assets/..."
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono"
-                  />
-                </div>
+                <LocalImageUploader
+                  files={selectedFiles}
+                  onChange={setSelectedFiles}
+                  disabled={submitting}
+                  onWarning={(msg) => push(msg, 'info')}
+                />
 
                 <div className="flex flex-wrap gap-4 text-xs">
                   <label className="inline-flex items-center gap-2 cursor-pointer">
@@ -1116,7 +1158,20 @@ export default function WebAppMarketplace() {
               <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 text-xs font-semibold text-slate-500">
                 E’lon ko‘rinishi (Preview)
               </div>
-              <ImageWithFallback src={form.imageUrl} alt="Preview" className="h-44 w-full object-cover bg-slate-100 dark:bg-slate-800" />
+              {previewUrl ? (
+                <div className="relative">
+                  <img src={previewUrl} alt="Preview" className="h-44 w-full object-cover bg-slate-100 dark:bg-slate-800" />
+                  {selectedFiles.length > 1 && (
+                    <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded bg-slate-950/75 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
+                      <Images className="h-3 w-3" /> {selectedFiles.length} ta rasm
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="h-44 w-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-400">
+                  Yuklangan rasm shu yerda ko‘rinadi
+                </div>
+              )}
               <div className="p-4 space-y-2">
                 <p className="text-[11px] text-slate-500">
                   {form.type === 'SELL' ? 'Sotish' : 'Olish'} · Kuch: {form.teamStrength || '—'}
@@ -1175,7 +1230,14 @@ export default function WebAppMarketplace() {
                   const canCancel = CANCELLABLE_STATUSES.has(l.status);
                   return (
                     <div key={l.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col">
-                      <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-36 w-full object-cover" />
+                      <div className="relative h-36 w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                        <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-full w-full object-cover" />
+                        {l.images.length > 1 && (
+                          <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                            <Images className="h-3 w-3" /> {l.images.length}
+                          </span>
+                        )}
+                      </div>
                       <div className="p-4 flex-1 flex flex-col gap-2">
                         <p className={`text-xs font-medium ${statusTextColor(l.status)}`}>
                           {LISTING_STATUS_LABEL[l.status] || l.status} · {l.listingCode}
@@ -1478,7 +1540,7 @@ export default function WebAppMarketplace() {
       >
         {selectedListing && (
           <div className="space-y-4">
-            <ImageWithFallback src={selectedListing.images[0] || ''} alt={selectedListing.title} className="w-full h-56 rounded-lg object-cover" />
+            <ListingImageGallery images={selectedListing.images} alt={selectedListing.title} className="h-60" />
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <span className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                 {selectedListing.exchangeOnly ? 'Faqat obmen' : formatUzs(selectedListing.priceUzs)}
@@ -1574,6 +1636,38 @@ export default function WebAppMarketplace() {
                 value={editDraft.description}
                 onChange={(e) => setEditDraft((p) => ({ ...p, description: e.target.value }))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
+              <ServerImageUploader
+                listingId={editingListing.id}
+                items={
+                  editingListing.imageItems ||
+                  editingListing.images.map((url, idx) => ({
+                    id: idx,
+                    url,
+                    mimeType: 'image/jpeg',
+                    fileName: null,
+                    fileSize: 0,
+                    sortOrder: idx,
+                    isBinary: false,
+                  }))
+                }
+                getHeaders={() => buildAuthHeaders()}
+                onChange={(nextItems) => {
+                  setEditingListing((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          imageItems: nextItems,
+                          images: nextItems.map((i) => i.url),
+                        }
+                      : null,
+                  );
+                  void loadStore();
+                  void loadListings();
+                }}
+                onNotify={(msg, type) => push(msg, type || 'info')}
               />
             </div>
             <div className="flex justify-end gap-2">

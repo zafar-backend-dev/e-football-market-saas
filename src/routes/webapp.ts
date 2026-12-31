@@ -32,12 +32,21 @@ import { getRequestBaseUrl } from '../lib/config-store.ts';
 import { getHamyonConfigStatus } from '../lib/payments.ts';
 import { PaymentOrchestrator } from '../lib/hamyon-engine.ts';
 import {
+  type AllowedImageMime,
+  getTenantListingImagesMetaMap,
+  MAX_LISTING_IMAGE_BYTES,
+  MAX_LISTING_IMAGES,
+  validateImageBuffer,
+} from '../lib/image-storage.ts';
+import { readMultipartRequest } from '../lib/multipart.ts';
+import {
   DEFAULT_MENU_BUTTON_TEXT,
-  escapeHtml,
   isValidBotTokenFormat,
-  telegramSendMessage,
 } from '../lib/telegram.ts';
-import { TelegramMenuButtonService } from '../lib/telegram-menu-button.ts';
+import {
+  processTelegramWebhookUpdate,
+  type TelegramUpdatePayload,
+} from '../lib/telegram-bot-engine.ts';
 import { parseCookieHeader } from '../middleware/auth.ts';
 import { broadcastToTenant } from '../lib/ws.ts';
 import { calculateTenantListingFee } from './client-admin.ts';
@@ -54,7 +63,7 @@ function setWebAppSessionCookie(res: Response, rawToken: string): void {
     sameSite: 'none',
     partitioned: true,
     maxAge: WEBAPP_SESSION_TTL_SECONDS * 1000,
-    path: '/api/v1/webapp',
+    path: '/api/v1',
   });
 }
 
@@ -65,7 +74,7 @@ function clearWebAppSessionCookie(res: Response): void {
     sameSite: 'none',
     partitioned: true,
     maxAge: 0,
-    path: '/api/v1/webapp',
+    path: '/api/v1',
   });
 }
 
@@ -299,7 +308,7 @@ router.post('/webapp/:slug/auth/telegram', async (req, res) => {
   const initData = bodyInitData || String(req.headers['x-telegram-init-data'] || '').trim();
   if (!initData) {
     res.status(401).json({
-      error: 'Telegram initData topilmadi. Ilovani Telegram botidagi “Ilovani ochish” tugmasi orqali oching.',
+      error: 'Telegram initData topilmadi. WebApp ni Telegram bot ichidan qayta oching yoki bot chatidagi tugmalardan foydalaning.',
       code: 'INIT_DATA_MISSING',
     });
     return;
@@ -487,7 +496,7 @@ router.get('/webapp/:slug/listings', async (req, res) => {
       .where(and(eq(listings.tenantId, tenant.id), eq(listings.status, 'ACTIVE')))
       .orderBy(desc(listings.createdAt));
 
-    const imgs = await db.select().from(listingImages).where(eq(listingImages.tenantId, tenant.id));
+    const imageMap = await getTenantListingImagesMetaMap(tenant.id, false);
     const users = await db
       .select({
         id: tenantUsers.id,
@@ -500,11 +509,13 @@ router.get('/webapp/:slug/listings', async (req, res) => {
     let items = rows
       .map((l) => {
         const owner = users.find((u) => u.id === l.userId);
+        const imageItems = imageMap.get(l.id) || [];
         return {
           ...l,
           ownerName: owner?.firstName || 'Sotuvchi',
           ownerUsername: owner?.username || null,
-          images: imgs.filter((im) => im.listingId === l.id).map((im) => im.url),
+          images: imageItems.map((im) => im.url),
+          imageItems,
         };
       })
       .filter((l) => {
@@ -578,7 +589,7 @@ router.get('/webapp/:slug/me', async (req, res) => {
     .from(listings)
     .where(and(eq(listings.tenantId, tenant.id), eq(listings.userId, user.id)))
     .orderBy(desc(listings.createdAt));
-  const imgs = await db.select().from(listingImages).where(eq(listingImages.tenantId, tenant.id));
+  const imageMap = await getTenantListingImagesMetaMap(tenant.id, true);
   const ledger = await db
     .select()
     .from(balanceLedger)
@@ -605,16 +616,20 @@ router.get('/webapp/:slug/me', async (req, res) => {
       languageCode: user.languageCode,
     },
     balanceUzs: bal?.amountUzs ?? 0,
-    listings: myListings.map((l) => ({
-      ...l,
-      images: imgs.filter((im) => im.listingId === l.id).map((im) => im.url),
-    })),
+    listings: myListings.map((l) => {
+      const imageItems = imageMap.get(l.id) || [];
+      return {
+        ...l,
+        images: imageItems.map((im) => im.url),
+        imageItems,
+      };
+    }),
     ledger,
     orders,
   });
 });
 
-// Submit listing from WebApp (shared DB & business logic with chat bot)
+// Submit listing from WebApp (supports multipart/form-data with 1–8 real BYTEA images OR JSON)
 router.post('/webapp/:slug/listings', async (req, res) => {
   const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
   if (!lookup.ok) {
@@ -625,12 +640,83 @@ router.post('/webapp/:slug/listings', async (req, res) => {
   const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
   if (!ctx) {
     res.status(401).json({
-      error: 'Telegram autentifikatsiyasi talab qilinadi. Ilovani botdagi “Ilovani ochish” tugmasidan oching.',
+      error: 'Telegram autentifikatsiyasi yaroqsiz yoki eskirgan. WebApp ni Telegram ichidan qayta oching.',
       code: 'AUTH_REQUIRED',
     });
     return;
   }
   const user = ctx.user;
+
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  const isMultipart = contentType.includes('multipart/form-data');
+
+  let rawPayload: Record<string, unknown> = {};
+  const validatedImages: Array<{
+    buffer: Buffer;
+    mimeType: AllowedImageMime;
+    fileName: string;
+    fileSize: number;
+  }> = [];
+
+  if (isMultipart) {
+    let parsedForm: Awaited<ReturnType<typeof readMultipartRequest>>;
+    try {
+      parsedForm = await readMultipartRequest(req, {
+        maxFiles: MAX_LISTING_IMAGES,
+        maxFileBytes: MAX_LISTING_IMAGE_BYTES,
+        maxTotalBytes: MAX_LISTING_IMAGES * MAX_LISTING_IMAGE_BYTES + 2 * 1024 * 1024,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'MULTIPART_PARSE_ERROR';
+      if (msg === 'TOO_MANY_FILES') {
+        res.status(400).json({ error: `Maksimal ${MAX_LISTING_IMAGES} ta rasm yuklash mumkin.` });
+        return;
+      }
+      if (msg === 'FILE_TOO_LARGE' || msg === 'PAYLOAD_TOO_LARGE') {
+        const mb = Math.round(MAX_LISTING_IMAGE_BYTES / (1024 * 1024));
+        res.status(413).json({ error: `Har bir rasm hajmi maksimal ${mb} MB bo‘lishi mumkin.` });
+        return;
+      }
+      res.status(400).json({ error: 'Yuborilgan fayl ma’lumotlari noto‘g‘ri.' });
+      return;
+    }
+
+    if (parsedForm.files.length === 0) {
+      res.status(400).json({ error: 'Kamida 1 ta haqiqiy rasm yuklash shart (maksimal 8 ta).' });
+      return;
+    }
+
+    for (const file of parsedForm.files) {
+      const check = validateImageBuffer(file.buffer, file.mimeType, file.fileName);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      validatedImages.push({
+        buffer: file.buffer,
+        mimeType: check.mimeType,
+        fileName: check.fileName,
+        fileSize: check.fileSize,
+      });
+    }
+
+    const toBool = (val: string | undefined) => val === 'true' || val === '1' || val === 'on';
+    const rawStrength = parsedForm.fields['teamStrength']?.trim();
+    rawPayload = {
+      type: parsedForm.fields['type'] || 'SELL',
+      title: parsedForm.fields['title'] || '',
+      price: parsedForm.fields['price'] || '0',
+      exchangeAllowed: toBool(parsedForm.fields['exchangeAllowed']),
+      exchangeOnly: toBool(parsedForm.fields['exchangeOnly']),
+      googleLinked: toBool(parsedForm.fields['googleLinked']),
+      gameCenterLinked: toBool(parsedForm.fields['gameCenterLinked']),
+      teamStrength: rawStrength ? Number(rawStrength) : undefined,
+      description: parsedForm.fields['description'] || '',
+      paymentMethod: parsedForm.fields['paymentMethod'] || 'BALANCE',
+    };
+  } else {
+    rawPayload = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  }
 
   const schema = z.object({
     type: z.enum(['SELL', 'BUY']),
@@ -646,7 +732,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
     paymentMethod: z.enum(['BALANCE', 'HAMYON']),
   });
 
-  const parsed = schema.safeParse(req.body);
+  const parsed = schema.safeParse(rawPayload);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'E’lon ma’lumotlari noto‘g‘ri.' });
     return;
@@ -658,7 +744,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
     res.status(400).json({ error: 'Akkaunt narxini to‘g‘ri kiriting.' });
     return;
   }
-  if (d.imageUrl && !isSafeUrl(d.imageUrl)) {
+  if (!isMultipart && d.imageUrl && !isSafeUrl(d.imageUrl)) {
     res.status(400).json({ error: 'Rasm havolasi noto‘g‘ri.' });
     return;
   }
@@ -706,6 +792,42 @@ router.post('/webapp/:slug/listings', async (req, res) => {
     const out = await db.transaction(async (tx) => {
       const listingCode = generateCode('EF');
 
+      const persistImagesForListing = async (listingId: number) => {
+        if (validatedImages.length > 0) {
+          for (let i = 0; i < validatedImages.length; i++) {
+            const img = validatedImages[i]!;
+            const [inserted] = await tx
+              .insert(listingImages)
+              .values({
+                tenantId: tenant.id,
+                botId: bot?.id ?? null,
+                listingId,
+                url: '',
+                mimeType: img.mimeType,
+                fileName: img.fileName,
+                fileSize: img.fileSize,
+                imageData: img.buffer,
+                sortOrder: i,
+              })
+              .returning({ id: listingImages.id });
+            if (inserted) {
+              await tx
+                .update(listingImages)
+                .set({ url: `/api/v1/listing-images/${inserted.id}` })
+                .where(eq(listingImages.id, inserted.id));
+            }
+          }
+        } else if (d.imageUrl) {
+          await tx.insert(listingImages).values({
+            tenantId: tenant.id,
+            botId: bot?.id ?? null,
+            listingId,
+            url: d.imageUrl,
+            sortOrder: 0,
+          });
+        }
+      };
+
       if (d.paymentMethod === 'BALANCE') {
         const [bal] = await tx
           .select()
@@ -741,12 +863,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
           })
           .returning();
 
-        await tx.insert(listingImages).values({
-          tenantId: tenant.id,
-          listingId: listing!.id,
-          url: d.imageUrl || '/src/assets/images/efootball_card_legend_1798723395465.jpg',
-          sortOrder: 0,
-        });
+        await persistImagesForListing(listing!.id);
 
         await tx.insert(balanceLedger).values({
           tenantId: tenant.id,
@@ -789,12 +906,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
         })
         .returning();
 
-      await tx.insert(listingImages).values({
-        tenantId: tenant.id,
-        listingId: listing!.id,
-        url: d.imageUrl || '/src/assets/images/efootball_card_epic_1798723396641.jpg',
-        sortOrder: 0,
-      });
+      await persistImagesForListing(listing!.id);
 
       return { listing, paymentOrder: null, newBalanceUzs: null };
     });
@@ -954,7 +1066,7 @@ router.post('/webapp/:slug/topup', async (req, res) => {
   const ctx = await resolveAuthenticatedWebAppContext(tenant, bot, req);
   if (!ctx) {
     res.status(401).json({
-      error: 'Telegram autentifikatsiyasi talab qilinadi. Ilovani botdagi “Ilovani ochish” tugmasidan oching.',
+      error: 'Telegram autentifikatsiyasi yaroqsiz yoki eskirgan. WebApp ni Telegram ichidan qayta oching.',
       code: 'AUTH_REQUIRED',
     });
     return;
@@ -1087,7 +1199,7 @@ router.post('/webapp/:slug/payments/:orderId/cancel', async (req, res) => {
 });
 
 // ==================== TELEGRAM BOT WEBHOOK ENGINE ====================
-// Runs side-by-side with the User WebApp on the exact same DB & business logic.
+// Chat-first FSM + Media Group buffering + BYTEA image storage + shared DB logic with WebApp.
 router.post('/webhooks/telegram/:tenantId', async (req, res) => {
   const tenantId = Number(req.params['tenantId']);
   if (!Number.isInteger(tenantId) || tenantId <= 0) {
@@ -1124,244 +1236,66 @@ router.post('/webhooks/telegram/:tenantId', async (req, res) => {
       .set({ lastWebhookAt: new Date(), webhookActive: true })
       .where(eq(telegramBots.id, bot.id));
 
-    const update = req.body as {
-      message?: {
-        chat?: { id: number };
-        from?: {
-          id: number;
-          first_name?: string;
-          last_name?: string;
-          username?: string;
-          language_code?: string;
-        };
-        text?: string;
-      };
-    };
+    const update = (req.body && typeof req.body === 'object'
+      ? req.body
+      : {}) as TelegramUpdatePayload;
+    const reqBase = getRequestBaseUrl(req);
 
-    const msg = update?.message;
+    const msg = update.message;
+    const summary = update.callback_query
+      ? `Callback: ${String(update.callback_query.data || '').slice(0, 60)}`
+      : msg?.media_group_id
+        ? `Albom rasm (${String(msg.media_group_id).slice(0, 24)})`
+        : msg?.photo
+          ? `Rasm qabul qilindi (${msg.photo.length} o‘lcham)`
+          : msg?.text
+            ? `Matn: ${msg.text.slice(0, 60)}`
+            : 'Telegram update qabul qilindi';
+
     await db.insert(webhookLogs).values({
       tenantId,
       botId: bot.id,
-      eventType: msg?.text ? 'message' : 'update',
+      eventType: update.callback_query
+        ? 'callback_query'
+        : msg?.media_group_id
+          ? 'media_group_photo'
+          : msg?.photo
+            ? 'photo'
+            : msg?.text
+              ? 'message'
+              : 'update',
       statusCode: 200,
-      payloadSummary: msg?.text ? `Matn: ${msg.text.slice(0, 60)}` : 'Telegram update qabul qilindi',
+      payloadSummary: summary,
     });
 
-    if (msg?.from && msg.chat) {
-      if (bot.status !== 'ACTIVE') {
-        await db.insert(webhookLogs).values({
-          tenantId,
-          botId: bot.id,
-          eventType: 'bot_inactive',
-          statusCode: 200,
-          payloadSummary: `Bot holati ${bot.status} — javob yuborilmadi.`,
-        });
-        res.json({ ok: true });
-        return;
-      }
-
-      const token = decryptSecret(bot.encryptedToken);
-      if (!isValidBotTokenFormat(token)) {
-        const errMsg = 'Bot tokeni shifrdan chiqmadi yoki formati noto‘g‘ri.';
-        await db
-          .update(telegramBots)
-          .set({ lastError: errMsg, updatedAt: new Date() })
-          .where(eq(telegramBots.id, bot.id));
-        await db.insert(webhookLogs).values({
-          tenantId,
-          botId: bot.id,
-          eventType: 'token_error',
-          statusCode: 500,
-          payloadSummary: errMsg,
-          error: errMsg,
-        });
-        res.json({ ok: true });
-        return;
-      }
-
-      if (!bot.isVerifiedLive) {
-        await db
-          .update(telegramBots)
-          .set({ isVerifiedLive: true, lastVerifiedAt: new Date(), updatedAt: new Date() })
-          .where(eq(telegramBots.id, bot.id));
-      }
-
-      const [tenant] = await db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1);
-      const [settings] = await db
-        .select()
-        .from(tenantSettings)
-        .where(eq(tenantSettings.tenantId, tenantId))
-        .limit(1);
-
-      if (!tenant || tenant.status === 'BLOCKED' || tenant.status === 'SUSPENDED') {
-        res.json({ ok: true });
-        return;
-      }
-
-      const text = (msg.text || '').trim();
-      const firstToken = text.split(/\s+/)[0] || '';
-      const cmd = firstToken.toLowerCase().replace(/@[a-z0-9_]+$/i, '');
-      const menuBtnText = bot.menuButtonText || DEFAULT_MENU_BUTTON_TEXT;
-      const chatId = String(msg.chat.id);
-
-      const tgUser = await upsertTelegramTenantUser(tenantId, {
-        id: String(msg.from.id),
-        first_name: msg.from.first_name || 'Foydalanuvchi',
-        last_name: msg.from.last_name,
-        username: msg.from.username,
-        language_code: msg.from.language_code,
-      });
-
-      // Exact preserved Reply Keyboard (chat bot continues working seamlessly alongside WebApp!)
-      const mainKeyboard = {
-        keyboard: [
-          [{ text: '➕ Elon berish' }, { text: '📁 Elonlarim' }],
-          [{ text: '👮 Adminlar' }, { text: '💰 Balans' }],
-          [{ text: '💰 Elon narxlari' }],
-        ],
-        resize_keyboard: true,
-      };
-
-      const sendWithLog = async (
-        body: string,
-        markup?: Record<string, unknown>,
-        fallbackPlainText?: string,
-      ) => {
-        let sendRes = await telegramSendMessage(token, chatId, body, markup);
-        if (!sendRes.ok) {
-          const safeText = escapeHtml(fallbackPlainText || body.replace(/<[^>]+>/g, ''));
-          sendRes = await telegramSendMessage(token, chatId, safeText, mainKeyboard);
-        }
-        if (!sendRes.ok) {
-          const errMsg = sendRes.error || 'Telegram sendMessage xatosi';
-          await db
-            .update(telegramBots)
-            .set({ lastError: errMsg, updatedAt: new Date() })
-            .where(eq(telegramBots.id, bot.id));
-          await db.insert(webhookLogs).values({
-            tenantId,
-            botId: bot.id,
-            eventType: 'send_error',
-            statusCode: 502,
-            payloadSummary: `Javob yuborilmadi (${chatId}): ${errMsg}`,
-            error: errMsg,
-          });
-        } else if (bot.lastError) {
-          await db
-            .update(telegramBots)
-            .set({ lastError: null, updatedAt: new Date() })
-            .where(eq(telegramBots.id, bot.id));
-        }
-      };
-
-      if (cmd === '/start' || cmd === '/help') {
-        await TelegramMenuButtonService.ensureMenuButtonOnStart(bot.id, chatId, {
-          reqBase: getRequestBaseUrl(req),
-        }).catch((err) => {
-          console.warn('[MenuButton] /start check warning:', err instanceof Error ? err.message : err);
-        });
-        const welcomeRaw =
-          settings?.welcomeMessage ||
-          'Assalomu alaykum! eFootball Market botiga xush kelibsiz.';
-        const welcomeHtml =
-          `${escapeHtml(welcomeRaw)}\n\n` +
-          `<i>Tezkor katalog va boshqaruv uchun chap pastdagi <b>${escapeHtml(menuBtnText)}</b> tugmasidan foydalaning.</i>`;
-        await sendWithLog(welcomeHtml, mainKeyboard, welcomeRaw);
-      } else if (text === '👮 Adminlar') {
-        const admins = await db
-          .select()
-          .from(tenantGuarantorAdmins)
-          .where(and(eq(tenantGuarantorAdmins.tenantId, tenantId), eq(tenantGuarantorAdmins.isActive, true)))
-          .orderBy(asc(tenantGuarantorAdmins.sortOrder), asc(tenantGuarantorAdmins.id));
-        const body =
-          admins.length > 0
-            ? admins
-                .map(
-                  (a) =>
-                    `• <a href="${escapeHtml(a.profileUrl)}">${escapeHtml(a.name)}</a> (${escapeHtml(a.telegramUsername)})`,
-                )
-                .join('\n')
-            : 'Garant adminlar mavjud emas.';
-        await sendWithLog(`<b>Rasmiy garant adminlar:</b>\n${body}`, mainKeyboard);
-      } else if (text === '💰 Elon narxlari') {
-        const tiers = await db
-          .select()
-          .from(pricingTiers)
-          .where(and(eq(pricingTiers.tenantId, tenantId), eq(pricingTiers.isActive, true)))
-          .orderBy(asc(pricingTiers.minPriceUzs));
-        const body =
-          tiers.length > 0
-            ? tiers
-                .map(
-                  (t) =>
-                    `• ${t.minPriceUzs.toLocaleString('uz-UZ')} – ${t.maxPriceUzs.toLocaleString('uz-UZ')} so‘m → <b>${t.feeUzs.toLocaleString('uz-UZ')} so‘m</b>`,
-                )
-                .join('\n')
-            : 'Tariflar hali belgilanmagan.';
-        await sendWithLog(`<b>E’lon joylash tariflari:</b>\n${body}`, mainKeyboard);
-      } else if (text === '📁 Elonlarim') {
-        const myListings = tgUser
-          ? await db
-              .select()
-              .from(listings)
-              .where(and(eq(listings.tenantId, tenantId), eq(listings.userId, tgUser.id)))
-              .orderBy(desc(listings.createdAt))
-              .limit(8)
-          : [];
-        const body =
-          myListings.length > 0
-            ? myListings
-                .map((l) => {
-                  const priceLabel = l.exchangeOnly
-                    ? 'Faqat obmen'
-                    : `${l.priceUzs.toLocaleString('uz-UZ')} so‘m`;
-                  return `• <b>${escapeHtml(l.listingCode)}</b> — ${escapeHtml(l.title)} (${escapeHtml(priceLabel)}) [${escapeHtml(l.status)}]`;
-                })
-                .join('\n')
-            : 'Sizda hali e’lonlar mavjud emas.';
-        await sendWithLog(
-          `<b>Mening e’lonlarim:</b>\n${body}\n\n<i>Batafsil ko‘rish va boshqarish uchun chap pastdagi <b>${escapeHtml(menuBtnText)}</b> tugmasini bosing.</i>`,
-          mainKeyboard,
-        );
-      } else if (text === '💰 Balans') {
-        const [bal] = tgUser
-          ? await db
-              .select()
-              .from(balances)
-              .where(and(eq(balances.tenantId, tenantId), eq(balances.userId, tgUser.id)))
-              .limit(1)
-          : [];
-        const recentTx = tgUser
-          ? await db
-              .select()
-              .from(balanceLedger)
-              .where(and(eq(balanceLedger.tenantId, tenantId), eq(balanceLedger.userId, tgUser.id)))
-              .orderBy(desc(balanceLedger.createdAt))
-              .limit(3)
-          : [];
-        const txText =
-          recentTx.length > 0
-            ? `\n\n<b>Oxirgi operatsiyalar:</b>\n` +
-              recentTx
-                .map(
-                  (tx) =>
-                    `• ${tx.amountUzs >= 0 ? '+' : ''}${tx.amountUzs.toLocaleString('uz-UZ')} so‘m — ${escapeHtml(tx.reason)}`,
-                )
-                .join('\n')
-            : '';
-        await sendWithLog(
-          `<b>Joriy balansingiz:</b> ${(bal?.amountUzs ?? 0).toLocaleString('uz-UZ')} so‘m${txText}\n\n<i>Balansni to‘ldirish uchun chap pastdagi <b>${escapeHtml(menuBtnText)}</b> tugmasini bosing.</i>`,
-          mainKeyboard,
-        );
-      } else if (text === '➕ Elon berish') {
-        await sendWithLog(
-          `Yangi e’lon joylash uchun chap pastdagi <b>${escapeHtml(menuBtnText)}</b> tugmasini bosing va ilovani oching.`,
-          mainKeyboard,
-        );
-      }
-    }
-
+    // Fast ACK so Telegram never retries slow photo downloads or debounce timers
     res.json({ ok: true });
+
+    void processTelegramWebhookUpdate({
+      tenantId,
+      bot,
+      update,
+      reqBase,
+    }).catch(async (err) => {
+      const errMsg = err instanceof Error ? err.message : 'Telegram update processing error';
+      console.error('Async Telegram webhook processing error:', errMsg);
+      await db
+        .update(telegramBots)
+        .set({ lastError: errMsg.slice(0, 240), updatedAt: new Date() })
+        .where(eq(telegramBots.id, bot.id))
+        .catch(() => {});
+      await db
+        .insert(webhookLogs)
+        .values({
+          tenantId,
+          botId: bot.id,
+          eventType: 'processing_error',
+          statusCode: 500,
+          payloadSummary: 'Update qayta ishlashda xatolik',
+          error: errMsg.slice(0, 240),
+        })
+        .catch(() => {});
+    });
   } catch (error) {
     console.error('Telegram webhook error:', error);
     res.status(500).json({ error: 'Webhook error' });
