@@ -404,6 +404,15 @@ router.post('/refresh', async (req: AuthedRequest, res) => {
     return;
   }
 
+  if (!process.env['SQL_HOST']) {
+    res.status(503).json({
+      dbAvailable: false,
+      setupStatus: 'DB_UNAVAILABLE',
+      error: 'Ma’lumotlar bazasi bilan ulanish mavjud emas.',
+    });
+    return;
+  }
+
   const tokenHash = sha256Hex(rawToken);
   try {
     const [existingToken] = await db

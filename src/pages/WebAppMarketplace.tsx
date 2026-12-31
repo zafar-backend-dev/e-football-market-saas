@@ -380,7 +380,7 @@ export default function WebAppMarketplace() {
     getUploadHeaders: () => buildAuthHeadersRef.current(),
   });
   const localMedia = localMediaController.items;
-  const previewUrl = localMedia[0]?.localPreview || '';
+  const previewUrl = localMedia[0]?.localPreview || localMedia[0]?.url || '';
   const [addMode, setAddMode] = useState<'edit' | 'preview'>('edit');
   const formRef = useRef<HTMLFormElement | null>(null);
   const submittingRef = useRef(false);
@@ -1018,7 +1018,9 @@ export default function WebAppMarketplace() {
     if (
       !isBuy &&
       localMedia.some(
-        (m) => !m.serverUploadSupported || !isServerAcceptedImageMime(detectMimeTypeFromFile(m.file)),
+        (m) =>
+          !m.serverMediaId &&
+          (!m.serverUploadSupported || !isServerAcceptedImageMime(detectMimeTypeFromFile(m.file))),
       )
     ) {
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
@@ -1121,11 +1123,18 @@ export default function WebAppMarketplace() {
       };
       if (!res.ok) {
         window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('error');
+        const fallbackMsg =
+          res.status === 413
+            ? 'Fayl hajmi 5 MB dan katta.'
+            : res.status === 415
+              ? 'Faqat JPG, PNG, WebP yoki GIF formatdagi rasmlar qabul qilinadi.'
+              : res.status === 503
+                ? 'Media saqlash kanali sozlanmagan yoki bot kanalda admin emas.'
+                : res.status === 400
+                  ? 'Yuborilgan ma’lumot yoki fayl noto‘g‘ri.'
+                  : 'E’lon yuborilmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.';
         push(
-          sanitizeUserPaymentError(
-            d.error,
-            'E’lon yuborilmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
-          ),
+          sanitizeUserPaymentError(d.error, fallbackMsg),
           'error',
         );
         return;
@@ -3112,10 +3121,11 @@ export default function WebAppMarketplace() {
         onClose={() => setPreviewLightboxOpen(false)}
         title={form.title || 'E’lon ko‘rinishi'}
         items={localMedia
-          .filter((item) => Boolean(item.localPreview))
+          .filter((item) => Boolean(item.localPreview || item.url))
           .map((item, idx) => ({
             id: item.id,
-            url: item.localPreview,
+            url: item.localPreview || item.url || '',
+            fallbackUrl: item.localPreview && item.url ? item.url : null,
             alt: item.filename || `Rasm ${idx + 1}`,
             fileName: item.filename,
             mimeType: item.mimeType,

@@ -119,8 +119,42 @@ interface InternalPreviewRecord {
 
 const MAX_IMAGES_DEFAULT = 8;
 const MAX_BYTES_DEFAULT = 5 * 1024 * 1024;
-const UNIVERSAL_IMAGE_ACCEPT =
-  'image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.gif,.avif,.heic,.heif';
+const UNIVERSAL_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif';
+
+function revokeIfBlobUrl(url: string | null | undefined): void {
+  if (url && typeof url === 'string' && url.toLowerCase().startsWith('blob:')) {
+    try {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      // ignore revoke errors
+    }
+  }
+}
+
+export function formatMediaUploadHttpError(
+  status: number,
+  serverError?: string | null,
+  maxFileBytes = MAX_BYTES_DEFAULT,
+): string {
+  const cleaned = typeof serverError === 'string' ? serverError.trim() : '';
+  if (cleaned) return cleaned;
+  const maxMb = Math.round(maxFileBytes / (1024 * 1024));
+  if (status === 413) {
+    return `Fayl hajmi ${maxMb} MB dan katta.`;
+  }
+  if (status === 415) {
+    return 'Faqat JPG, PNG, WebP yoki GIF formatdagi rasmlar qabul qilinadi.';
+  }
+  if (status === 503) {
+    return 'Media saqlash kanali sozlanmagan yoki bot kanalda admin emas.';
+  }
+  if (status === 400) {
+    return 'Yuborilgan fayl noto‘g‘ri yoki o‘qib bo‘lmadi. JPG, PNG, WebP yoki GIF tanlang.';
+  }
+  return 'Serverga yuklab bo‘lmadi. Qayta urinib ko‘ring.';
+}
 
 export function getFileSignature(file: File): string {
   return `${file.name}::${file.size}::${file.lastModified}`;
@@ -367,7 +401,17 @@ async function prepareLocalPreviewData(
   previewStatus: MediaPreviewStatus;
   previewError: string | null;
 }> {
-  const magicMime = await detectFileMagicMime(file);
+  let magicMime: string | null = null;
+  try {
+    magicMime = await detectFileMagicMime(file);
+  } catch (err) {
+    console.warn('[MediaPreview] arrayBuffer magic-byte inspection failed', {
+      fileName: file.name || 'rasm',
+      errorName: (err as { name?: string })?.name || 'Error',
+      error: err instanceof Error ? err.message : String(err),
+    });
+    magicMime = null;
+  }
   if (signal.aborted) throw new DOMException('Bekor qilindi', 'AbortError');
 
   const detectedMime = magicMime || detectMimeTypeFromFile(file);
@@ -382,11 +426,11 @@ async function prepareLocalPreviewData(
       convertedToJpeg: false,
       serverUploadSupported: false,
       previewStatus: 'failed',
-      previewError: 'Faqat haqiqiy JPG, PNG, WebP, GIF, AVIF yoki HEIC/HEIF rasmlari qabul qilinadi.',
+      previewError: 'Faqat JPG, PNG, WebP yoki GIF rasmlari qabul qilinadi.',
     };
   }
 
-  // If magic bytes exist and disagree with a known dangerous non-image type, block strictly
+  // If magic bytes were not readable/present and declared MIME is a non-image type, block strictly
   if (!magicMime && file.type && !isPreviewSupportedImageFile({ type: file.type, name: '' })) {
     return {
       file,
@@ -400,7 +444,37 @@ async function prepareLocalPreviewData(
     };
   }
 
-  const rawDataUrl = await readFileAsDataUrl(file, signal);
+  const serverAccepted = isServerAcceptedImageMime(detectedMime);
+  const needsConversion = isHeicHeifOrAvif(detectedMime, file.name);
+
+  let rawDataUrl = '';
+  try {
+    rawDataUrl = await readFileAsDataUrl(file, signal);
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError' || signal.aborted) {
+      throw new DOMException('Bekor qilindi', 'AbortError');
+    }
+    const errName = (err as { name?: string })?.name || 'ReadError';
+    console.warn('[MediaPreview] FileReader.readAsDataURL failed — keeping original File for upload', {
+      fileName: file.name || 'rasm',
+      mimeType: detectedMime || file.type || '',
+      fileSize: file.size,
+      errorName: errName,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return {
+      file,
+      localPreview: '',
+      mimeType: detectedMime || file.type || 'application/octet-stream',
+      isGif: gif,
+      convertedToJpeg: false,
+      serverUploadSupported: serverAccepted,
+      previewStatus: 'failed',
+      previewError: needsConversion
+        ? 'Bu qurilma HEIC/HEIF/AVIF faylini o‘qib bera olmadi. JPG, PNG, WebP yoki GIF tanlang.'
+        : 'Rasmni ko‘rsatib bo‘lmadi',
+    };
+  }
   if (signal.aborted) throw new DOMException('Bekor qilindi', 'AbortError');
 
   const verifiedDataUrl = ensureVerifiedImageDataUrl(rawDataUrl, magicMime || detectedMime || null);
@@ -411,9 +485,11 @@ async function prepareLocalPreviewData(
       mimeType: detectedMime || file.type || 'application/octet-stream',
       isGif: gif,
       convertedToJpeg: false,
-      serverUploadSupported: false,
+      serverUploadSupported: serverAccepted,
       previewStatus: 'failed',
-      previewError: 'Rasm ma’lumotlarini xavfsiz formatga o‘qib bo‘lmadi.',
+      previewError: serverAccepted
+        ? 'Rasmni ko‘rsatib bo‘lmadi'
+        : 'Rasm ma’lumotlarini xavfsiz formatga o‘qib bo‘lmadi.',
     };
   }
 
@@ -431,8 +507,7 @@ async function prepareLocalPreviewData(
     };
   }
 
-  // HEIC / HEIF / AVIF: try real Canvas JPEG conversion if browser decoder supports it
-  const needsConversion = isHeicHeifOrAvif(detectedMime, file.name);
+  // HEIC / HEIF / AVIF: try real Canvas JPEG conversion only if browser decoder supports it
   if (needsConversion) {
     try {
       const converted = await createCanvasJpegPreview(verifiedDataUrl, 1600, 0.88);
@@ -485,7 +560,7 @@ async function prepareLocalPreviewData(
     mimeType: detectedMime || 'image/jpeg',
     isGif: false,
     convertedToJpeg: false,
-    serverUploadSupported: isServerAcceptedImageMime(detectedMime),
+    serverUploadSupported: serverAccepted,
     previewStatus: 'ready',
     previewError: null,
   };
@@ -547,6 +622,7 @@ export function useLocalMediaPreviewController(
       aborts.clear();
       for (const ctrl of uploadAborts.values()) ctrl.abort();
       uploadAborts.clear();
+      for (const rec of records.values()) revokeIfBlobUrl(rec.localPreview);
       records.clear();
     };
   }, []);
@@ -556,7 +632,8 @@ export function useLocalMediaPreviewController(
       const endpoint = uploadEndpointRef.current;
       if (!endpoint) return;
       const rec = recordsRef.current.get(sig);
-      if (!rec || !rec.serverUploadSupported || rec.previewStatus !== 'ready') return;
+      // Do NOT block upload when local preview failed (e.g. Android NotReadableError on content://)
+      if (!rec || !rec.serverUploadSupported || rec.previewStatus === 'loading') return;
       if (rec.uploadStatus === 'uploading' || rec.serverMediaId) return;
 
       const prevUpload = uploadAbortRef.current.get(sig);
@@ -599,7 +676,7 @@ export function useLocalMediaPreviewController(
             recordsRef.current.set(sig, {
               ...latest,
               uploadStatus: 'failed',
-              uploadError: payload.error || 'Serverga yuklab bo‘lmadi.',
+              uploadError: formatMediaUploadHttpError(res.status, payload.error),
               retryCount: latest.retryCount + 1,
             });
             bump();
@@ -642,37 +719,45 @@ export function useLocalMediaPreviewController(
     (sig: string, originalFile: File, isRetry = false) => {
       const prevAbort = abortRef.current.get(sig);
       if (prevAbort) prevAbort.abort();
-      const prevUploadAbort = uploadAbortRef.current.get(sig);
-      if (prevUploadAbort) {
-        prevUploadAbort.abort();
-        uploadAbortRef.current.delete(sig);
+
+      const existing = recordsRef.current.get(sig);
+      // Preserve active/completed upload when retrying only the local preview
+      const shouldPreserveUpload = Boolean(
+        isRetry && existing && (existing.serverMediaId || existing.uploadStatus === 'uploading'),
+      );
+      if (!shouldPreserveUpload) {
+        const prevUploadAbort = uploadAbortRef.current.get(sig);
+        if (prevUploadAbort) {
+          prevUploadAbort.abort();
+          uploadAbortRef.current.delete(sig);
+        }
       }
 
       const ctrl = new AbortController();
       abortRef.current.set(sig, ctrl);
 
-      const existing = recordsRef.current.get(sig);
       const id = existing?.id || generateClientMediaId('local');
       const detectedMime = detectMimeTypeFromFile(originalFile);
+      const serverAccepted = isServerAcceptedImageMime(detectedMime);
 
       recordsRef.current.set(sig, {
         id,
         sig,
         originalFile,
-        file: originalFile,
+        file: existing?.convertedToJpeg ? existing.file : originalFile,
         localPreview: existing?.localPreview || '',
         mimeType: detectedMime || originalFile.type || 'image/jpeg',
         filename: originalFile.name || 'rasm',
         isGif: isGifFile(originalFile),
         previewStatus: 'loading',
         previewError: null,
-        uploadStatus: 'local-preview',
-        uploadError: null,
-        serverMediaId: isRetry ? null : existing?.serverMediaId ?? null,
-        serverMediaUrl: isRetry ? null : existing?.serverMediaUrl ?? null,
+        uploadStatus: shouldPreserveUpload && existing ? existing.uploadStatus : 'local-preview',
+        uploadError: shouldPreserveUpload && existing ? existing.uploadError : null,
+        serverMediaId: shouldPreserveUpload && existing ? existing.serverMediaId : existing?.serverMediaId ?? null,
+        serverMediaUrl: shouldPreserveUpload && existing ? existing.serverMediaUrl : existing?.serverMediaUrl ?? null,
         retryCount: isRetry ? (existing?.retryCount || 0) + 1 : existing?.retryCount || 0,
-        convertedToJpeg: false,
-        serverUploadSupported: isServerAcceptedImageMime(detectedMime),
+        convertedToJpeg: existing?.convertedToJpeg || false,
+        serverUploadSupported: serverAccepted,
         canvasFallbackTried: isRetry ? false : existing?.canvasFallbackTried || false,
       });
       bump();
@@ -682,20 +767,34 @@ export function useLocalMediaPreviewController(
           if (!mountedRef.current || ctrl.signal.aborted) return;
           const current = recordsRef.current.get(sig);
           if (!current) return;
+          const nextUploadStatus: MediaUploadStatus =
+            !result.serverUploadSupported && !current.serverMediaId
+              ? 'failed'
+              : current.uploadStatus;
           recordsRef.current.set(sig, {
             ...current,
             file: result.file,
-            localPreview: result.localPreview,
+            localPreview: result.localPreview || current.localPreview,
             mimeType: result.mimeType,
             isGif: result.isGif,
             previewStatus: result.previewStatus,
             previewError: result.previewError,
-            uploadStatus: result.previewStatus === 'failed' ? 'failed' : current.uploadStatus,
+            uploadStatus: nextUploadStatus,
+            uploadError:
+              !result.serverUploadSupported && !current.serverMediaId
+                ? result.previewError || 'Bu format serverga yuklash uchun mos emas.'
+                : current.uploadError,
             convertedToJpeg: result.convertedToJpeg,
             serverUploadSupported: result.serverUploadSupported,
           });
           bump();
-          if (result.previewStatus === 'ready' && result.serverUploadSupported && uploadEndpointRef.current) {
+          // Always upload server-accepted Files even if local preview failed (NotReadableError)
+          if (
+            result.serverUploadSupported &&
+            uploadEndpointRef.current &&
+            !current.serverMediaId &&
+            current.uploadStatus !== 'uploading'
+          ) {
             startBackgroundUpload(sig);
           }
         })
@@ -704,18 +803,33 @@ export function useLocalMediaPreviewController(
           if (!mountedRef.current) return;
           const current = recordsRef.current.get(sig);
           if (!current) return;
+          const fallbackMime = detectMimeTypeFromFile(current.originalFile);
+          const canStillUpload = isServerAcceptedImageMime(fallbackMime);
           console.error('[MediaPreview] FileReader preview failed', {
             mediaId: current.id,
             fileName: current.filename,
+            errorName: (err as { name?: string })?.name || 'Error',
             error: err instanceof Error ? err.message : String(err),
           });
           recordsRef.current.set(sig, {
             ...current,
             previewStatus: 'failed',
-            previewError: err instanceof Error ? err.message : 'Rasmni o‘qib bo‘lmadi.',
-            uploadStatus: 'failed',
+            previewError: 'Rasmni ko‘rsatib bo‘lmadi',
+            serverUploadSupported: canStillUpload,
+            uploadStatus: canStillUpload ? current.uploadStatus : 'failed',
+            uploadError: canStillUpload
+              ? current.uploadError
+              : 'Faqat JPG, PNG, WebP yoki GIF formatdagi rasmlar qabul qilinadi.',
           });
           bump();
+          if (
+            canStillUpload &&
+            uploadEndpointRef.current &&
+            !current.serverMediaId &&
+            current.uploadStatus !== 'uploading'
+          ) {
+            startBackgroundUpload(sig);
+          }
         })
         .finally(() => {
           if (abortRef.current.get(sig) === ctrl) {
@@ -749,6 +863,8 @@ export function useLocalMediaPreviewController(
           upCtrl.abort();
           uploadAbortRef.current.delete(sig);
         }
+        const oldRec = recordsRef.current.get(sig);
+        if (oldRec) revokeIfBlobUrl(oldRec.localPreview);
         recordsRef.current.delete(sig);
         removed = true;
       }
@@ -860,8 +976,13 @@ export function useLocalMediaPreviewController(
           serverUploadSupported: isServerAcceptedImageMime(detectedMime),
         };
       }
+      // Do NOT mask uploadStatus with preview failure when the server-accepted File can still upload
       const effectiveStatus: MediaUploadStatus =
-        rec.previewStatus === 'failed' ? 'failed' : rec.uploadStatus;
+        rec.serverMediaId
+          ? 'uploaded'
+          : !rec.serverUploadSupported
+            ? 'failed'
+            : rec.uploadStatus;
       return {
         id: rec.id,
         file: rec.file,
@@ -1152,7 +1273,7 @@ export function LocalImageUploader({
               Fayllarni shu yerga tashlang yoki tanlash uchun bosing
             </p>
             <p className="text-[11px] text-slate-400 dark:text-[#64748B]">
-              JPG, PNG, WebP, GIF, HEIC, AVIF · Maks. {maxMb} MB / fayl
+              JPG, PNG, WebP, GIF · Maks. {maxMb} MB / fayl
             </p>
           </div>
         </button>
@@ -1167,37 +1288,34 @@ export function LocalImageUploader({
           {previews.map((item, idx) => {
             const displaySrc = item.localPreview || item.url || '';
             const fallbackSrc = item.localPreview && item.url ? item.url : null;
+            const showPreviewFallback = !displaySrc && item.previewStatus === 'failed';
             return (
               <div
                 key={item.id}
                 className={`group relative aspect-square overflow-hidden rounded-xl border bg-slate-100 dark:bg-[#111C30] transition-all ${
-                  item.previewStatus === 'failed'
+                  item.uploadStatus === 'failed' || (item.previewStatus === 'failed' && !item.url)
                     ? 'border-rose-500/75 ring-1 ring-rose-500/30'
                     : idx === 0
                       ? 'border-emerald-500/70 ring-1 ring-emerald-500/30'
                       : 'border-slate-200 dark:border-[#1E293B]'
                 }`}
               >
-                {item.previewStatus === 'loading' ? (
+                {item.previewStatus === 'loading' && !displaySrc ? (
                   <div className="h-full w-full flex flex-col items-center justify-center gap-1.5 text-slate-500 dark:text-slate-400">
                     <Loader2 className="h-5 w-5 animate-spin text-emerald-500" aria-hidden="true" />
                     <span className="text-[9px] font-medium">Yuklanmoqda...</span>
                   </div>
-                ) : item.previewStatus === 'failed' || !displaySrc ? (
-                  <div className="h-full w-full flex flex-col items-center justify-center gap-1 p-2 text-center">
-                    <AlertCircle className="h-4 w-4 text-rose-500 shrink-0" aria-hidden="true" />
-                    <span className="text-[9px] leading-tight text-slate-600 dark:text-slate-300 line-clamp-2">
-                      {item.previewError || 'Rasmni ko‘rsatib bo‘lmadi'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleRetryPreview(item.id)}
-                      className="mt-0.5 inline-flex items-center gap-0.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-600"
-                    >
-                      <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
-                      Qayta yuklash
-                    </button>
-                  </div>
+                ) : showPreviewFallback ? (
+                  <ImageWithFallback
+                    src=""
+                    alt={item.previewError || 'Rasmni ko‘rsatib bo‘lmadi'}
+                    mediaId={item.id}
+                    fileName={item.filename}
+                    sourceKind="localPreview"
+                    compact
+                    onRetry={() => handleRetryPreview(item.id)}
+                    className="h-full w-full"
+                  />
                 ) : (
                   <button
                     type="button"
@@ -1254,7 +1372,7 @@ export function LocalImageUploader({
                   </span>
                 )}
 
-                {item.previewStatus === 'ready' && item.uploadStatus === 'uploading' && (
+                {item.uploadStatus === 'uploading' && (
                   <span
                     className="pointer-events-none absolute bottom-8 right-1.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-white backdrop-blur-sm"
                     title="Serverga yuklanmoqda"
@@ -1264,7 +1382,7 @@ export function LocalImageUploader({
                   </span>
                 )}
 
-                {item.previewStatus === 'ready' && item.uploadStatus === 'uploaded' && item.serverMediaId && (
+                {item.uploadStatus === 'uploaded' && item.serverMediaId && (
                   <span
                     className="pointer-events-none absolute bottom-8 right-1.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-black/60"
                     title="Serverda saqlandi"
@@ -1272,7 +1390,7 @@ export function LocalImageUploader({
                   />
                 )}
 
-                {item.previewStatus === 'ready' && item.uploadStatus === 'failed' && item.uploadError && (
+                {item.uploadStatus === 'failed' && item.serverUploadSupported && item.uploadError && (
                   <button
                     type="button"
                     onClick={() => handleRetryUpload(item.id)}
@@ -1328,14 +1446,15 @@ export function LocalImageUploader({
         </div>
       )}
 
-      {previews.some((p) => p.previewStatus === 'ready' && p.uploadStatus === 'failed' && p.uploadError) && (
+      {previews.some((p) => p.uploadStatus === 'failed' && (p.uploadError || p.previewError)) && (
         <div
           role="alert"
           className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2"
         >
           <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-500" aria-hidden="true" />
           <span className="leading-snug">
-            {previews.find((p) => p.previewStatus === 'ready' && p.uploadStatus === 'failed' && p.uploadError)?.uploadError}
+            {previews.find((p) => p.uploadStatus === 'failed' && p.uploadError)?.uploadError ||
+              previews.find((p) => p.uploadStatus === 'failed' && p.previewError)?.previewError}
           </span>
         </div>
       )}
@@ -1477,7 +1596,7 @@ export function ServerImageUploader({
         }
 
         if (!res.ok) {
-          const msg = body.error || 'Yuklab bo‘lmadi.';
+          const msg = formatMediaUploadHttpError(res.status, body.error, maxFileBytes);
           setPendingEntries((prev) =>
             prev.map((p) =>
               p.id === entryId
@@ -1651,22 +1770,34 @@ export function ServerImageUploader({
         .catch((err) => {
           if ((err as { name?: string })?.name === 'AbortError') return;
           if (!mountedRef.current || deletedPendingIdsRef.current.has(id)) return;
-          const msg = err instanceof Error ? err.message : 'Rasmni o‘qib bo‘lmadi.';
+          const fallbackMime = detectMimeTypeFromFile(file);
+          const canUpload = isServerAcceptedImageMime(fallbackMime);
+          console.error('[MediaPreview] ServerImageUploader preview failed', {
+            mediaId: id,
+            fileName: file.name || 'rasm',
+            errorName: (err as { name?: string })?.name || 'Error',
+            error: err instanceof Error ? err.message : String(err),
+          });
           setPendingEntries((prev) =>
             prev.map((p) =>
               p.id === id
                 ? {
                     ...p,
                     previewStatus: 'failed',
-                    previewError: msg,
-                    status: 'failed',
-                    uploadStatus: 'failed',
-                    error: msg,
-                    uploadError: msg,
+                    previewError: 'Rasmni ko‘rsatib bo‘lmadi',
+                    status: canUpload ? 'local-preview' : 'failed',
+                    uploadStatus: canUpload ? 'local-preview' : 'failed',
+                    error: canUpload ? null : 'Faqat JPG, PNG, WebP yoki GIF yuklash mumkin.',
+                    uploadError: canUpload ? null : 'Faqat JPG, PNG, WebP yoki GIF yuklash mumkin.',
                   }
                 : p,
             ),
           );
+          if (canUpload) {
+            void uploadSingleEntry(id, file, null);
+          } else {
+            onNotify?.('Faqat JPG, PNG, WebP yoki GIF yuklash mumkin.', 'error');
+          }
         });
     }
   };
@@ -1715,7 +1846,11 @@ export function ServerImageUploader({
       abortControllersRef.current.delete(entryId);
     }
     inFlightIdsRef.current.delete(entryId);
-    setPendingEntries((prev) => prev.filter((p) => p.id !== entryId));
+    setPendingEntries((prev) => {
+      const target = prev.find((p) => p.id === entryId);
+      if (target) revokeIfBlobUrl(target.localPreview);
+      return prev.filter((p) => p.id !== entryId);
+    });
   };
 
   const handleUploadInput = (e: ChangeEvent<HTMLInputElement>) => {
@@ -1993,6 +2128,16 @@ export function ServerImageUploader({
                     className="h-full w-full object-cover opacity-85"
                   />
                 </button>
+              ) : entry.previewStatus === 'failed' ? (
+                <ImageWithFallback
+                  src=""
+                  alt={entry.previewError || 'Rasmni ko‘rsatib bo‘lmadi'}
+                  mediaId={entry.id}
+                  fileName={entry.filename}
+                  sourceKind="localPreview"
+                  compact
+                  className="h-full w-full"
+                />
               ) : (
                 <div className="h-full w-full flex items-center justify-center">
                   <Loader2 className="h-5 w-5 animate-spin text-emerald-500" aria-hidden="true" />
@@ -2007,15 +2152,15 @@ export function ServerImageUploader({
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 p-1.5 text-center text-white">
                   <AlertCircle className="h-4 w-4 text-rose-400" />
                   <span className="text-[9px] leading-tight line-clamp-2">
-                    {entry.error || 'Rasmni ko‘rsatib bo‘lmadi'}
+                    {entry.error || 'Yuklab bo‘lmadi'}
                   </span>
-                  {entry.previewStatus !== 'failed' && (
+                  {isServerAcceptedImageMime(detectMimeTypeFromFile(entry.file)) && (
                     <button
                       type="button"
                       onClick={() => void uploadSingleEntry(entry.id, entry.file, entry.serverId)}
                       className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500"
                     >
-                      <RotateCcw className="h-2.5 w-2.5" /> Qayta yuklash
+                      <RotateCcw className="h-2.5 w-2.5" /> Qayta
                     </button>
                   )}
                 </div>
