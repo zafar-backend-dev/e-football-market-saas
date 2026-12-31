@@ -76,10 +76,38 @@ function formatCardGroups(raw: string): string {
   return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
 }
 
-function detectCardNetwork(cardDigits: string): 'Uzcard' | 'Humo' | 'CARD' {
+function detectCardNetwork(cardDigits: string): 'Uzcard' | 'Humo' | 'BANK KARTASI' {
   if (cardDigits.startsWith('8600') || cardDigits.startsWith('5614')) return 'Uzcard';
   if (cardDigits.startsWith('9860')) return 'Humo';
-  return 'CARD';
+  return 'BANK KARTASI';
+}
+
+const TECHNICAL_ERROR_PATTERN =
+  /hamyon|provider|provayder|gateway|\bapi\b|anti[\s-]?collision|payment[\s_-]?id|providertxid|tx[\s_-]?id|webhook|stack|sql|fetch|econn|timeout|http\s*\d{3}|\b5\d{2}\b/i;
+
+function neutralizePaymentText(raw: string | null | undefined, fallback: string): string {
+  const cleaned = (raw || '').trim();
+  if (!cleaned || TECHNICAL_ERROR_PATTERN.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
+function closePaymentWindow(): void {
+  try {
+    const wa = window.Telegram?.WebApp as { close?: () => void } | undefined;
+    if (typeof wa?.close === 'function') {
+      wa.close();
+      return;
+    }
+  } catch {
+    // Ignore close errors in restricted WebViews
+  }
+  try {
+    window.close();
+  } catch {
+    // Browser may block closing tabs not opened by script; keep final screen visible
+  }
 }
 
 function formatPlainSpacedUzs(amount: number): string {
@@ -189,6 +217,7 @@ function CardGeometricPattern() {
 
 interface PaymentExperienceProps {
   tenantName?: string;
+  standaloneMode?: boolean;
   order: PaymentOrderView | null;
   listing: PaymentListingSummary | null;
   serverNowIso: string | null;
@@ -230,6 +259,7 @@ interface PaymentExperienceProps {
 
 export function PaymentExperience({
   tenantName,
+  standaloneMode = false,
   order,
   listing,
   serverNowIso,
@@ -251,7 +281,7 @@ export function PaymentExperience({
     tone: 'info' | 'warning' | 'success' | 'error';
     text: string;
   } | null>(null);
-  const [copiedField, setCopiedField] = useState<'card' | 'amount' | 'order' | 'pid' | null>(null);
+  const [copiedField, setCopiedField] = useState<'card' | 'amount' | 'order' | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const actionBusyRef = useRef(false);
   const pollingBusyRef = useRef(false);
@@ -309,7 +339,7 @@ export function PaymentExperience({
   }, [loading, errorMessage, order, isPaid, isReconciling, isCancelled, isExpired, cancelling, checking]);
 
   const runCopy = useCallback(
-    async (field: 'card' | 'amount' | 'order' | 'pid', value: string, toastMessage: string) => {
+    async (field: 'card' | 'amount' | 'order', value: string, toastMessage: string) => {
       if (!value) return;
       const ok = await copyTextSafe(value);
       if (!ok) {
@@ -487,15 +517,18 @@ export function PaymentExperience({
         triggerHaptic('success');
         setStatusFeedback(null);
         onNotify('To‘lov shu orada tushib ulgurgan — tasdiqlandi!', 'success');
-      } else if (res.ok || res.order?.status === 'CANCELLED') {
+      } else if (res.order?.status === 'CANCELLED') {
         triggerHaptic('warning');
-        setStatusFeedback({ tone: 'info', text: res.message || 'To‘lov bekor qilindi.' });
-        onNotify(res.message || 'To‘lov bekor qilindi.', 'info');
+        setStatusFeedback(null);
+        onNotify('To‘lov bekor qilindi.', 'info');
       } else {
         triggerHaptic('warning');
         setStatusFeedback({
           tone: 'warning',
-          text: res.message || 'Bekor qilish tasdiqlanmadi — holat tekshiriladi.',
+          text: neutralizePaymentText(
+            res.message,
+            'Bekor qilish tasdiqlanmadi. Iltimos, to‘lov holatini tekshiring.',
+          ),
         });
       }
     } finally {
@@ -567,7 +600,7 @@ export function PaymentExperience({
     return (
       <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
         {renderHeader()}
-        <div className="rounded-2xl border border-slate-200/60 dark:border-slate-700/50 bg-white dark:bg-[#1e293b] shadow-sm p-6 text-center space-y-4">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-[#1e293b] shadow-sm p-6 text-center space-y-4">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
             <XCircle className="h-6 w-6" />
           </div>
@@ -576,7 +609,10 @@ export function PaymentExperience({
               To‘lov sahifasi ochilmadi
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              {errorMessage || 'To‘lov buyurtmasi topilmadi yoki sizga tegishli emas.'}
+              {neutralizePaymentText(
+                errorMessage,
+                'To‘lovni yaratib bo‘lmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
+              )}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
@@ -589,27 +625,35 @@ export function PaymentExperience({
                 <RefreshCw className="h-4 w-4" /> Qayta urinish
               </button>
             )}
-            <button
-              type="button"
-              onClick={onDoneNavigate}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-            >
-              <ArrowLeft className="h-4 w-4" /> Orqaga
-            </button>
+            {standaloneMode ? (
+              <button
+                type="button"
+                onClick={closePaymentWindow}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                Oynani yopish
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onDoneNavigate}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                <ArrowLeft className="h-4 w-4" /> Orqaga
+              </button>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  const displayPaymentId = order.paymentId || order.providerTxId || null;
   const rawCard = (order.cardNumber || '').trim();
   const cardDigitsOnly = rawCard.replace(/\D/g, '');
   const hasRealCard = cardDigitsOnly.length >= 8;
   const formattedCard = hasRealCard ? formatCardGroups(rawCard) : '';
-  const cardNetwork = hasRealCard ? detectCardNetwork(cardDigitsOnly) : 'CARD';
+  const cardNetwork = hasRealCard ? detectCardNetwork(cardDigitsOnly) : 'BANK KARTASI';
   const hasCardHolder = Boolean((order.cardHolder || '').trim());
-  const providerLabel = (order.providerName || '').trim() || 'HAMYON';
   const adjustment = Number(order.paymentAdjustmentUzs || 0);
   const baseAmount =
     typeof order.baseAmountUzs === 'number' && order.baseAmountUzs > 0
@@ -625,63 +669,46 @@ export function PaymentExperience({
       listing && (listing.status === 'PENDING_MODERATION' || listing.status === 'ACTIVE');
     const successDesc =
       order.paymentType === 'BALANCE_TOPUP'
-        ? `To‘lovingiz qabul qilindi. Balansingizga ${formatPlainSpacedUzs(baseAmount)} qo‘shildi.`
+        ? `Balansingizga ${formatPlainSpacedUzs(baseAmount)} qo‘shildi.`
         : listingInModeration
           ? listing.status === 'ACTIVE'
-            ? 'To‘lovingiz qabul qilindi. E’loningiz marketplace’da faol.'
-            : 'To‘lovingiz qabul qilindi. E’lon moderatsiyaga yuborildi.'
-          : 'To‘lovingiz qabul qilindi.';
+            ? 'E’loningiz bozorda faol holatda joylashtirildi.'
+            : 'E’loningiz tekshiruvga yuborildi.'
+          : 'To‘lovingiz muvaffaqiyatli qabul qilindi.';
 
     return (
       <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
         {renderHeader()}
 
-        <div className="rounded-2xl p-6 bg-gradient-to-br from-[#1d4ed8] via-[#1e40af] to-[#172554] text-white shadow-lg relative overflow-hidden text-center space-y-4">
-          <CardGeometricPattern />
-          <div className="relative z-10 space-y-4">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-white/15 ring-4 ring-white/10 text-emerald-300">
-              <CheckCircle2 className="h-9 w-9" />
-            </div>
-            <div className="space-y-1.5">
-              <h2 className="font-display text-xl font-bold tracking-tight">
-                To‘lov tasdiqlandi!
-              </h2>
-              <p className="text-sm text-blue-100/90 leading-relaxed">{successDesc}</p>
-            </div>
-            <div className="pt-3 border-t border-white/15">
-              <p className="text-xs text-blue-100/75">Tasdiqlangan summa</p>
-              <p className="text-3xl font-extrabold tabular-nums text-white mt-0.5">
-                {formatPlainSpacedUzs(order.uniqueAmountUzs)}
-              </p>
-            </div>
+        <div className="rounded-2xl p-6 bg-white dark:bg-[#1e293b] border border-emerald-200 dark:border-emerald-800/60 shadow-sm text-center space-y-4">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="h-9 w-9" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+              To‘lov tasdiqlandi!
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {successDesc}
+            </p>
           </div>
         </div>
 
-        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200/60 dark:border-slate-700/50 space-y-2.5 text-xs sm:text-sm">
+        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200 dark:border-slate-700/60 space-y-3 text-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="text-slate-500 dark:text-slate-400">Buyurtma №</span>
             <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 select-all">
               {order.orderCode}
             </span>
           </div>
-          {displayPaymentId && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400">Payment ID</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300 truncate max-w-[180px] select-all">
-                {displayPaymentId}
-              </span>
-            </div>
-          )}
-          {listing && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400">E’lon</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300">
-                {listing.listingCode}
-              </span>
-            </div>
-          )}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500 dark:text-slate-400">To‘langan summa</span>
+            <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {formatPlainSpacedUzs(order.uniqueAmountUzs)}
+            </span>
+          </div>
           {order.paidAt && (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-700/50 text-xs">
               <span className="text-slate-500 dark:text-slate-400">Tasdiqlangan vaqt</span>
               <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">
                 {formatDateTime(order.paidAt)}
@@ -690,13 +717,95 @@ export function PaymentExperience({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onDoneNavigate}
-          className="w-full min-h-[48px] rounded-xl bg-blue-700 dark:bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-600 dark:hover:bg-blue-500 active:scale-[0.99] transition shadow-sm"
-        >
-          {order.paymentType === 'BALANCE_TOPUP' ? 'Balansga qaytish' : 'Mening e’lonlarimga o‘tish'}
-        </button>
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={closePaymentWindow}
+            className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-semibold text-white active:scale-[0.99] transition shadow-sm"
+          >
+            Oynani yopish
+          </button>
+          {!standaloneMode && (
+            <button
+              type="button"
+              onClick={onDoneNavigate}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              {order.paymentType === 'BALANCE_TOPUP' ? 'Balansga qaytish' : 'Mening e’lonlarimga o‘tish'}
+            </button>
+          )}
+        </div>
+
+        <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            Bu sahifa hech qachon karta ma’lumotlaringiz yoki SMS kodni so‘ramaydi.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. CANCELLED TERMINAL SCREEN (strictly backend-confirmed!)
+  if (isCancelled) {
+    return (
+      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+        {renderHeader()}
+
+        <div className="rounded-2xl p-6 bg-white dark:bg-[#1e293b] border border-slate-200 dark:border-slate-700/60 shadow-sm text-center space-y-4">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400">
+            <XCircle className="h-9 w-9" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+              To‘lov bekor qilindi
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Buyurtma №{' '}
+              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                {order.orderCode}
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={closePaymentWindow}
+            className="w-full min-h-[48px] rounded-xl bg-blue-700 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 px-5 py-3 text-sm font-semibold text-white active:scale-[0.99] transition shadow-sm"
+          >
+            Oynani yopish
+          </button>
+          {!standaloneMode && canRetry && (
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={() => void handleRetry()}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1e293b] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition"
+            >
+              {retrying ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" /> Yangi buyurtma yaratilmoqda...
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-4 w-4" /> Qayta to‘lov yaratish
+                </>
+              )}
+            </button>
+          )}
+          {!standaloneMode && (
+            <button
+              type="button"
+              onClick={onDoneNavigate}
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              {order.paymentType === 'BALANCE_TOPUP' ? 'Balans' : 'Orqaga'}
+            </button>
+          )}
+        </div>
 
         <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -765,7 +874,7 @@ export function PaymentExperience({
           </p>
         )}
 
-        <p className="text-xs font-medium text-amber-700 dark:text-amber-400 leading-relaxed">
+        <p className="text-xs font-medium text-amber-600 dark:text-amber-400 leading-relaxed">
           Aynan shu summani o‘tkazing — aks holda to‘lov o‘zi tasdiqlanmaydi.
         </p>
       </div>
@@ -774,10 +883,10 @@ export function PaymentExperience({
       <div className="rounded-2xl p-6 bg-gradient-to-br from-[#1d4ed8] via-[#1e40af] to-[#172554] text-white shadow-lg relative overflow-hidden">
         <CardGeometricPattern />
         <div className="relative z-10 space-y-6">
-          {/* Top row: provider / bank name & BIN-detected network */}
+          {/* Top row: tenant name & BIN-detected card network */}
           <div className="flex items-center justify-between gap-3">
             <span className="font-display text-sm font-bold tracking-wide truncate">
-              {providerLabel}
+              {headerBrand}
             </span>
             <span className="shrink-0 font-display text-xs font-bold tracking-wider text-blue-100">
               {cardNetwork}
@@ -792,7 +901,7 @@ export function PaymentExperience({
               </p>
             ) : (
               <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
-                Karta raqami provayderdan olinmadi. To‘lov rekvizitlari tayyor bo‘lganda shu yerda ko‘rsatiladi.
+                To‘lov kartasi tayyorlanmoqda. Iltimos, birozdan so‘ng qayta tekshiring.
               </p>
             )}
           </div>
@@ -831,7 +940,7 @@ export function PaymentExperience({
 
       {/* 4. REMAINING TIME & STATUS CARD (WHEN OPEN) */}
       {isOpen && (
-        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200/60 dark:border-slate-700/50 space-y-3">
+        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200 dark:border-slate-700/60 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
               Qolgan vaqt
@@ -865,15 +974,13 @@ export function PaymentExperience({
         </div>
       )}
 
-      {(isCancelled || isExpired || isFailed) && (
+      {(isExpired || isFailed) && (
         <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-rose-300/70 dark:border-rose-500/40 flex items-start gap-3 text-xs sm:text-sm text-rose-800 dark:text-rose-200 leading-relaxed">
           <XCircle className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
           <p>
-            {isCancelled
-              ? 'To‘lov bekor qilingan. Zarur bo‘lsa yangi to‘lov buyurtmasi yaratishingiz mumkin.'
-              : isExpired
-                ? 'To‘lov muddati tugagan. Yangi to‘lov buyurtmasi yarating.'
-                : order.lastError || 'To‘lov yaratishda xatolik yuz berdi.'}
+            {isExpired
+              ? 'To‘lov muddati tugagan. Yangi to‘lov buyurtmasi yarating.'
+              : 'To‘lovni yaratib bo‘lmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.'}
           </p>
         </div>
       )}
@@ -966,50 +1073,31 @@ export function PaymentExperience({
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> Bekor qilinmoqda...
                 </>
               ) : (
-                'Bekor qilish'
+                'To‘lovni bekor qilish'
               )}
             </button>
           )}
-          <button
-            type="button"
-            onClick={onDoneNavigate}
-            className={`${canCancel ? 'shrink-0' : 'w-full'} min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition whitespace-nowrap`}
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {order.paymentType === 'BALANCE_TOPUP' ? 'Balans' : 'Orqaga'}
-          </button>
-        </div>
-      </div>
-
-      {/* Quiet metadata footer line (Payment ID & Listing) */}
-      {(displayPaymentId || listing) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 px-0.5">
-          {displayPaymentId && (
+          {standaloneMode && !canCancel && (
             <button
               type="button"
-              onClick={() => void runCopy('pid', displayPaymentId, 'Payment ID nusxalandi')}
-              className="inline-flex items-center gap-1 font-mono hover:text-blue-700 dark:hover:text-blue-400 transition max-w-full"
+              onClick={closePaymentWindow}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1e293b] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
             >
-              <span className="truncate max-w-[180px]">ID: {displayPaymentId}</span>
-              {copiedField === 'pid' ? (
-                <Check className="h-3 w-3 text-emerald-500 shrink-0" />
-              ) : (
-                <Copy className="h-3 w-3 shrink-0 opacity-70" />
-              )}
+              Oynani yopish
             </button>
           )}
-          {listing && (
-            <span className="font-mono tabular-nums">{listing.listingCode}</span>
+          {!standaloneMode && (
+            <button
+              type="button"
+              onClick={onDoneNavigate}
+              className={`${canCancel ? 'shrink-0' : 'w-full'} min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition whitespace-nowrap`}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {order.paymentType === 'BALANCE_TOPUP' ? 'Balans' : 'Orqaga'}
+            </button>
           )}
         </div>
-      )}
-
-      {/* Show real server error if present and not redundant */}
-      {order.lastError && !isFailed && !isReconciling && (
-        <p className="text-xs text-slate-500 dark:text-slate-400 px-0.5 leading-relaxed">
-          {order.lastError}
-        </p>
-      )}
+      </div>
 
       {/* 7. SECURITY NOTE */}
       <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">

@@ -12,6 +12,7 @@
   - Client Admin va Super Admin `E’lonlar` sahifalarida `Barchasi` / `Akkaunt sotish` / `Akkaunt sotib olish` filtrlarini jonli DB bilan tekshirish.
   - `📁 Elonlarim`, `💰 Balans` + per-tenant Hamyon API to‘ldirish/tekshirish, `👮 Adminlar`, `💰 Elon narxlari`.
   - Telegram ichidan WebApp ochib `←` tugmasi yo‘qligi va `SELL` rasm yuklash / `BUY` rasmsiz yaratishni tekshirish.
+  - White-Label & Standalone Payment Mode E2E: bot `💳 To'lov qilish` deep-linkidan navigatsiyasiz ochilishi, refreshda saqlanishi, `ensure-listing-order` dublikatsiz reuse, `PAID`/`CANCELLED` ekranlarida `Oynani yopish` (`Telegram.WebApp.close()`), cross-user `orderId` rad etilishi.
 - Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasini bosish.
 
 ## 2. Kelajakdagi kengaytirishlar

@@ -89,7 +89,11 @@ type WebAppOrder = PaymentOrderView;
 interface TelegramWebAppInstance {
   ready?: () => void;
   expand?: () => void;
+  close?: () => void;
   initData?: string;
+  initDataUnsafe?: {
+    start_param?: string;
+  };
   colorScheme?: 'light' | 'dark';
   themeParams?: {
     bg_color?: string;
@@ -183,10 +187,60 @@ function resolveTabFromQuery(raw: string | null): WebTab | null {
   }
 }
 
-function parsePositiveInt(raw: string | null): number | null {
+function parsePositiveInt(raw: string | null | undefined): number | null {
   if (!raw || !/^\d+$/.test(raw.trim())) return null;
   const n = Number(raw.trim());
   return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+const TECHNICAL_WEBAPP_ERROR_RE =
+  /hamyon|provider|provayder|gateway|\bapi\b|anti[\s-]?collision|payment[\s_-]?id|providertxid|tx[\s_-]?id|webhook|stack|sql/i;
+
+function sanitizeUserPaymentError(raw: string | null | undefined, fallback: string): string {
+  const cleaned = (raw || '').trim();
+  if (!cleaned || TECHNICAL_WEBAPP_ERROR_RE.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
+function parseStartParamPaymentHint(raw: string | null | undefined): {
+  isStandalone: boolean;
+  orderId: number | null;
+  listingId: number | null;
+} {
+  const value = (raw || '').trim();
+  if (!value) return { isStandalone: false, orderId: null, listingId: null };
+  const lower = value.toLowerCase();
+
+  const pairMatch = /^pay[-_](\d+)[-_](\d+)$/.exec(lower);
+  if (pairMatch) {
+    return {
+      isStandalone: true,
+      orderId: parsePositiveInt(pairMatch[1]),
+      listingId: parsePositiveInt(pairMatch[2]),
+    };
+  }
+  const listingMatch = /^(?:pay[-_])?listing[-_](\d+)$/.exec(lower);
+  if (listingMatch) {
+    return {
+      isStandalone: true,
+      orderId: null,
+      listingId: parsePositiveInt(listingMatch[1]),
+    };
+  }
+  const orderMatch = /^(?:pay|order|pay[-_]order)[-_](\d+)$/.exec(lower);
+  if (orderMatch) {
+    return {
+      isStandalone: true,
+      orderId: parsePositiveInt(orderMatch[1]),
+      listingId: null,
+    };
+  }
+  if (lower === 'pay' || lower === 'payment') {
+    return { isStandalone: true, orderId: null, listingId: null };
+  }
+  return { isStandalone: false, orderId: null, listingId: null };
 }
 
 export default function WebAppMarketplace() {
@@ -197,12 +251,38 @@ export default function WebAppMarketplace() {
   const { toasts, push, dismiss } = useToasts();
 
   const initialQueryTab = resolveTabFromQuery(searchParams.get('tab'));
-  const queryOrderId = parsePositiveInt(searchParams.get('orderId'));
-  const highlightListingId = parsePositiveInt(searchParams.get('listingId'));
+  const rawPayFlag = (searchParams.get('pay') || '').trim().toLowerCase();
+  const hasPayFlag = rawPayFlag === '1' || rawPayFlag === 'true';
+  const rawStartParam =
+    searchParams.get('startapp') ||
+    searchParams.get('start_param') ||
+    window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
+    '';
+
+  const standaloneHint = useMemo(() => {
+    const startHint = parseStartParamPaymentHint(rawStartParam);
+    const qOrderId = parsePositiveInt(searchParams.get('orderId'));
+    const qListingId = parsePositiveInt(searchParams.get('listingId'));
+    const isPaymentDeepLink =
+      hasPayFlag ||
+      startHint.isStandalone ||
+      (initialQueryTab === 'payment' && Boolean(qOrderId || qListingId));
+    return {
+      isStandalone: isPaymentDeepLink,
+      orderId: qOrderId ?? startHint.orderId,
+      listingId: qListingId ?? startHint.listingId,
+    };
+  }, [rawStartParam, searchParams, hasPayFlag, initialQueryTab]);
+
+  const standalonePaymentMode = standaloneHint.isStandalone;
+  const queryOrderId = standaloneHint.orderId;
+  const highlightListingId = standaloneHint.listingId;
 
   const [tenants, setTenants] = useState<PublicTenant[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>(slug || '');
-  const [tab, setTab] = useState<WebTab>(initialQueryTab ?? 'home');
+  const [tab, setTab] = useState<WebTab>(
+    standalonePaymentMode ? 'payment' : (initialQueryTab ?? 'home'),
+  );
 
   // Memory-only session token (NEVER persisted in localStorage or URL query string!)
   const [sessionToken, setSessionToken] = useState<string>('');
@@ -257,7 +337,7 @@ export default function WebAppMarketplace() {
     gameCenterLinked: false,
     teamStrength: '3120',
     description: '',
-    paymentMethod: 'BALANCE' as 'BALANCE' | 'HAMYON',
+    paymentMethod: 'HAMYON' as 'BALANCE' | 'HAMYON',
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [previewUrl, setPreviewUrl] = useState<string>('');
@@ -298,6 +378,10 @@ export default function WebAppMarketplace() {
   const [mineFilter, setMineFilter] = useState<MineFilter>('ALL');
 
   useEffect(() => {
+    if (standalonePaymentMode) {
+      setTab('payment');
+      return;
+    }
     const qTab = resolveTabFromQuery(searchParams.get('tab'));
     if (qTab) {
       setTab(qTab);
@@ -305,7 +389,7 @@ export default function WebAppMarketplace() {
         setMineFilter('ALL');
       }
     }
-  }, [searchParams, highlightListingId]);
+  }, [standalonePaymentMode, searchParams, highlightListingId]);
   const [editingListing, setEditingListing] = useState<MarketplaceListing | null>(null);
   const [editDraft, setEditDraft] = useState({
     title: '',
@@ -328,6 +412,7 @@ export default function WebAppMarketplace() {
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const paymentLoadedKeyRef = useRef<string>('');
+  const ensureFlightRef = useRef<Set<number>>(new Set());
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [topupAmount, setTopupAmount] = useState('25000');
 
@@ -363,6 +448,11 @@ export default function WebAppMarketplace() {
       if (tp.button_text_color) root.style.setProperty('--tg-theme-button-text-color', tp.button_text_color);
     }
 
+    const applyColorScheme = () => {
+      if (wa.colorScheme === 'dark') root.classList.add('dark');
+      else if (wa.colorScheme === 'light') root.classList.remove('dark');
+    };
+
     const applySafeArea = () => {
       const top = Math.max(0, Number(wa.safeAreaInset?.top || 0), Number(wa.contentSafeAreaInset?.top || 0));
       const bottom = Math.max(0, Number(wa.safeAreaInset?.bottom || 0), Number(wa.contentSafeAreaInset?.bottom || 0));
@@ -370,19 +460,26 @@ export default function WebAppMarketplace() {
       root.style.setProperty('--tg-safe-area-inset-bottom', `${bottom}px`);
     };
 
+    applyColorScheme();
     applySafeArea();
+    wa.onEvent?.('themeChanged', applyColorScheme);
     wa.onEvent?.('safeAreaChanged', applySafeArea);
     wa.onEvent?.('contentSafeAreaChanged', applySafeArea);
     return () => {
+      wa.offEvent?.('themeChanged', applyColorScheme);
       wa.offEvent?.('safeAreaChanged', applySafeArea);
       wa.offEvent?.('contentSafeAreaChanged', applySafeArea);
     };
   }, []);
 
-  // Telegram BackButton synchronization (non-destructive on payment view)
+  // Telegram BackButton synchronization (strictly hidden in Standalone Payment Mode)
   useEffect(() => {
     const bb = window.Telegram?.WebApp?.BackButton;
     if (!bb?.show || !bb?.hide || !bb?.onClick || !bb?.offClick) return;
+    if (standalonePaymentMode) {
+      bb.hide();
+      return;
+    }
     const shouldShow = Boolean(selectedListing || editingListing || tab !== 'home');
     const handler = () => {
       if (editingListing) setEditingListing(null);
@@ -397,7 +494,7 @@ export default function WebAppMarketplace() {
     return () => {
       bb.offClick?.(handler);
     };
-  }, [tab, selectedListing, editingListing, activeOrder?.paymentType]);
+  }, [standalonePaymentMode, tab, selectedListing, editingListing, activeOrder?.paymentType]);
 
   // Telegram MainButton on "add" tab when authenticated (sole primary submit CTA inside Telegram)
   useEffect(() => {
@@ -406,6 +503,7 @@ export default function WebAppMarketplace() {
       return;
     }
     const isReady =
+      !standalonePaymentMode &&
       tab === 'add' &&
       authStatus === 'authenticated' &&
       Boolean(meData?.authenticated) &&
@@ -418,7 +516,7 @@ export default function WebAppMarketplace() {
       return;
     }
     const label =
-      calculatedFee !== null ? `E’lonni yuborish (${formatUzs(calculatedFee)})` : 'E’lonni yuborish';
+      calculatedFee !== null ? `To‘lov qilish (${formatUzs(calculatedFee)})` : 'To‘lov qilish';
     mb.setText(label);
     mb.show();
     if (submitting) {
@@ -438,6 +536,7 @@ export default function WebAppMarketplace() {
     };
   }, [
     hasTelegramMainButton,
+    standalonePaymentMode,
     tab,
     authStatus,
     meData?.authenticated,
@@ -666,10 +765,62 @@ export default function WebAppMarketplace() {
     return digits ? Number(digits) : 0;
   }, [form.price]);
 
-  const insufficientBalance =
-    form.paymentMethod === 'BALANCE' &&
-    calculatedFee !== null &&
-    (meData?.balanceUzs ?? 0) < calculatedFee;
+  const openPaymentView = useCallback(
+    (order: WebAppOrder, listingSummary: PaymentListingSummary | null = null, serverNow?: string | null) => {
+      setActiveOrder(order);
+      setPaymentListing(listingSummary);
+      if (serverNow) setPaymentServerNow(serverNow);
+      setPaymentError(null);
+      setPaymentLoading(false);
+      setTab('payment');
+    },
+    [],
+  );
+
+  const ensureListingPaymentOrder = useCallback(
+    async (listingId: number) => {
+      if (!activeSlug) return;
+      if (ensureFlightRef.current.has(listingId)) return;
+      ensureFlightRef.current.add(listingId);
+      setPaymentLoading(true);
+      setPaymentError(null);
+      try {
+        const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/ensure-listing-order`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ listingId }),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          order?: WebAppOrder;
+          listing?: PaymentListingSummary | null;
+          error?: string;
+          message?: string;
+          serverNow?: string;
+        };
+        if (d.order) {
+          openPaymentView(d.order, d.listing ?? null, d.serverNow ?? null);
+          void loadStore();
+          return;
+        }
+        if (d.listing) setPaymentListing(d.listing);
+        if (d.serverNow) setPaymentServerNow(d.serverNow);
+        setPaymentError(
+          sanitizeUserPaymentError(
+            d.error || d.message,
+            'To‘lovni yaratib bo‘lmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
+          ),
+        );
+      } catch {
+        setPaymentError('To‘lovni yaratib bo‘lmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.');
+      } finally {
+        ensureFlightRef.current.delete(listingId);
+        setPaymentLoading(false);
+      }
+    },
+    [activeSlug, buildAuthHeaders, loadStore, openPaymentView],
+  );
 
   const submitListingCore = useCallback(async () => {
     if (submittingRef.current) return;
@@ -725,12 +876,6 @@ export default function WebAppMarketplace() {
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
       setAddMode('edit');
       push('Maksimal 8 ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.', 'error');
-      return;
-    }
-    if (form.paymentMethod === 'BALANCE' && calculatedFee !== null && meData.balanceUzs < calculatedFee) {
-      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
-      setAddMode('edit');
-      push('Balansingizda yetarli mablag‘ yo‘q. Hamyon API orqali to‘lang yoki balansni to‘ldiring.', 'error');
       return;
     }
 
@@ -790,28 +935,40 @@ export default function WebAppMarketplace() {
       const d = (await res.json().catch(() => ({}))) as {
         error?: string;
         duplicate?: boolean;
+        listing?: { id?: number } | null;
         paymentOrder?: WebAppOrder | null;
       };
       if (!res.ok) {
         window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('error');
-        push(d.error || 'E’lon yuborilmadi. Qayta urinib ko‘ring.', 'error');
+        push(
+          sanitizeUserPaymentError(
+            d.error,
+            'E’lon yuborilmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
+          ),
+          'error',
+        );
         return;
       }
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
       setSelectedFiles([]);
       setForm((prev) => ({ ...prev, title: '', price: '', description: '' }));
       setAddMode('edit');
-      if (d.duplicate) {
-        push('E’loningiz allaqachon qabul qilingan (dublikat oldi olindi).', 'info');
-      } else if (d.paymentOrder) {
-        setActiveOrder(d.paymentOrder);
-        setPaymentListing(null);
-        setPaymentError(null);
-        setPaymentLoading(false);
+      if (d.paymentOrder) {
+        openPaymentView(d.paymentOrder, null, null);
+        push(
+          d.duplicate
+            ? 'Mavjud to‘lov buyurtmasi ochildi.'
+            : 'To‘lov buyurtmasi yaratildi.',
+          'info',
+        );
+      } else if (d.listing?.id) {
         setTab('payment');
-        push('5 daqiqalik to‘lov buyurtmasi yaratildi', 'info');
+        void ensureListingPaymentOrder(d.listing.id);
+      } else if (d.duplicate) {
+        push('E’loningiz allaqachon qabul qilingan.', 'info');
+        setTab('mine');
       } else {
-        push('E’lon moderatsiyaga yuborildi', 'success');
+        push('E’lon yuborildi.', 'success');
         setTab('mine');
       }
       void loadStore();
@@ -825,13 +982,14 @@ export default function WebAppMarketplace() {
   }, [
     activeSlug,
     buildAuthHeaders,
-    calculatedFee,
     form,
     loadStore,
     meData,
     parsedFormPrice,
     push,
     selectedFiles,
+    openPaymentView,
+    ensureListingPaymentOrder,
   ]);
 
   useEffect(() => {
@@ -909,55 +1067,6 @@ export default function WebAppMarketplace() {
     }
   };
 
-  const openPaymentView = useCallback(
-    (order: WebAppOrder, listingSummary: PaymentListingSummary | null = null, serverNow?: string | null) => {
-      setActiveOrder(order);
-      setPaymentListing(listingSummary);
-      if (serverNow) setPaymentServerNow(serverNow);
-      setPaymentError(null);
-      setPaymentLoading(false);
-      setTab('payment');
-    },
-    [],
-  );
-
-  const ensureListingPaymentOrder = useCallback(
-    async (listingId: number) => {
-      if (!activeSlug) return;
-      setPaymentLoading(true);
-      setPaymentError(null);
-      try {
-        const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/ensure-listing-order`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ listingId }),
-        });
-        const d = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          order?: WebAppOrder;
-          listing?: PaymentListingSummary | null;
-          error?: string;
-          message?: string;
-          serverNow?: string;
-        };
-        if (d.order) {
-          openPaymentView(d.order, d.listing ?? null, d.serverNow ?? null);
-          void loadStore();
-          return;
-        }
-        if (d.listing) setPaymentListing(d.listing);
-        if (d.serverNow) setPaymentServerNow(d.serverNow);
-        setPaymentError(d.error || d.message || 'To‘lov buyurtmasini yaratib bo‘lmadi.');
-      } catch {
-        setPaymentError('Server bilan bog‘lanishda xatolik. Internetni tekshirib qayta urining.');
-      } finally {
-        setPaymentLoading(false);
-      }
-    },
-    [activeSlug, buildAuthHeaders, loadStore, openPaymentView],
-  );
-
   const loadPaymentOrderById = useCallback(
     async (orderId: number, fallbackListingId: number | null) => {
       if (!activeSlug) return;
@@ -982,7 +1091,12 @@ export default function WebAppMarketplace() {
           await ensureListingPaymentOrder(fallbackListingId);
           return;
         }
-        setPaymentError(d.error || 'To‘lov buyurtmasi topilmadi yoki sizga tegishli emas.');
+        setPaymentError(
+          sanitizeUserPaymentError(
+            d.error,
+            'To‘lov buyurtmasi topilmadi yoki sizga tegishli emas.',
+          ),
+        );
       } catch {
         setPaymentError('Server bilan bog‘lanishda xatolik. Qayta urinib ko‘ring.');
       } finally {
@@ -1145,7 +1259,13 @@ export default function WebAppMarketplace() {
       openPaymentView(d.order, null, null);
       void loadStore();
     } else {
-      push(d.error || 'Buyurtma yaratilmadi', 'error');
+      push(
+        sanitizeUserPaymentError(
+          d.error,
+          'To‘lovni yaratib bo‘lmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
+        ),
+        'error',
+      );
     }
   };
 
@@ -1314,83 +1434,89 @@ export default function WebAppMarketplace() {
 
   return (
     <div
-      className={`min-h-screen overflow-x-hidden text-slate-900 dark:text-slate-100 pb-[calc(7rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))] md:pb-10 ${
-        tab === 'payment' ? 'bg-slate-50 dark:bg-[#0f172a]' : 'bg-slate-50 dark:bg-slate-950'
+      className={`min-h-screen overflow-x-hidden text-slate-900 dark:text-slate-100 ${
+        standalonePaymentMode
+          ? 'bg-slate-50 dark:bg-[#0f172a] pb-[max(1.5rem,env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]'
+          : `pb-[calc(7rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))] md:pb-10 ${
+              tab === 'payment' ? 'bg-slate-50 dark:bg-[#0f172a]' : 'bg-slate-50 dark:bg-slate-950'
+            }`
       }`}
     >
-      {/* Compact Sticky Top Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-slate-950/85 backdrop-blur-md pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]">
-        <div className="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="font-display text-sm font-bold truncate leading-tight">
-              {bootstrap?.settings?.marketplaceTitle || 'eFootball Marketplace'}
-            </span>
-          </div>
+      {/* Compact Sticky Top Header (hidden in Standalone Payment Mode) */}
+      {!standalonePaymentMode && (
+        <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-slate-950/85 backdrop-blur-md pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]">
+          <div className="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="font-display text-sm font-bold truncate leading-tight">
+                {bootstrap?.settings?.marketplaceTitle || 'eFootball Marketplace'}
+              </span>
+            </div>
 
-          <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-slate-600 dark:text-slate-300">
-            {(
-              [
-                ['home', 'Bozor'],
-                ['add', 'E’lon berish'],
-                ['mine', 'E’lonlarim'],
-                ['balance', 'Balans'],
-                ['admins', 'Adminlar'],
-                ['prices', 'Narxlar'],
-              ] as const
-            ).map(([k, label]) => (
+            <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-slate-600 dark:text-slate-300">
+              {(
+                [
+                  ['home', 'Bozor'],
+                  ['add', 'E’lon berish'],
+                  ['mine', 'E’lonlarim'],
+                  ['balance', 'Balans'],
+                  ['admins', 'Adminlar'],
+                  ['prices', 'Narxlar'],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setTab(k)}
+                  className={`whitespace-nowrap shrink-0 transition-colors ${
+                    tab === k ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {meData?.authenticated && (
+                <button
+                  type="button"
+                  onClick={() => setTab('balance')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+                  title="Balans"
+                >
+                  <Wallet className="h-3 w-3 shrink-0" />
+                  {formatUzs(meData.balanceUzs)}
+                </button>
+              )}
+              {tenants.length > 1 && !window.Telegram?.WebApp?.initData && (
+                <select
+                  value={activeSlug}
+                  onChange={(e) => navigate(`/webapp/${e.target.value}`)}
+                  className="rounded-md border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-xs max-w-[140px]"
+                >
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.slug} className="dark:bg-slate-900">
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
-                key={k}
                 type="button"
-                onClick={() => setTab(k)}
-                className={`whitespace-nowrap shrink-0 transition-colors ${
-                  tab === k ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'hover:text-slate-900 dark:hover:text-white'
-                }`}
+                onClick={toggleTheme}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                aria-label="Mavzu"
               >
-                {label}
+                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
-            ))}
-          </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {meData?.authenticated && (
-              <button
-                type="button"
-                onClick={() => setTab('balance')}
-                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
-                title="Balans"
-              >
-                <Wallet className="h-3 w-3 shrink-0" />
-                {formatUzs(meData.balanceUzs)}
-              </button>
-            )}
-            {tenants.length > 1 && !window.Telegram?.WebApp?.initData && (
-              <select
-                value={activeSlug}
-                onChange={(e) => navigate(`/webapp/${e.target.value}`)}
-                className="rounded-md border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-xs max-w-[140px]"
-              >
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.slug} className="dark:bg-slate-900">
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
-              aria-label="Mavzu"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
-      <main className="max-w-7xl mx-auto px-4 py-5 space-y-5">
+      <main className={standalonePaymentMode ? 'w-full' : 'max-w-7xl mx-auto px-4 py-5 space-y-5'}>
         {/* Safe Browser Notice (no login form, no personal data leak) */}
-        {showBrowserNotice && tab === 'home' && (
+        {!standalonePaymentMode && showBrowserNotice && tab === 'home' && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
             <span>
               Siz ommaviy katalog ko‘rish rejimidasiz. E’lon berish va balansni boshqarishni Telegram bot chatida yoki tekshirilgan WebApp sessiyasida bajarishingiz mumkin.
@@ -1910,137 +2036,29 @@ export default function WebAppMarketplace() {
                   />
                 </section>
 
-                {/* 6. Payment Method & Fintech Receipt */}
-                <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md p-4 space-y-3.5">
-                  <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    To‘lov usuli
-                  </h3>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      aria-pressed={form.paymentMethod === 'BALANCE'}
-                      onClick={() => setForm((prev) => ({ ...prev, paymentMethod: 'BALANCE' }))}
-                      className={`flex items-start justify-between gap-2.5 rounded-xl border p-3 text-left transition-all duration-150 ${
-                        form.paymentMethod === 'BALANCE'
-                          ? 'border-emerald-500/70 bg-emerald-500/10 dark:bg-emerald-500/15'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:border-slate-300 dark:hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <span
-                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                            form.paymentMethod === 'BALANCE'
-                              ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                              : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          <Wallet className="h-4 w-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            Balansdan
-                          </p>
-                          <p className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                            {formatUzs(meData.balanceUzs)}
-                          </p>
-                        </div>
-                      </div>
-                      {form.paymentMethod === 'BALANCE' && (
-                        <Check className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-pressed={form.paymentMethod === 'HAMYON'}
-                      onClick={() => setForm((prev) => ({ ...prev, paymentMethod: 'HAMYON' }))}
-                      className={`flex items-start justify-between gap-2.5 rounded-xl border p-3 text-left transition-all duration-150 ${
-                        form.paymentMethod === 'HAMYON'
-                          ? 'border-emerald-500/70 bg-emerald-500/10 dark:bg-emerald-500/15'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 hover:border-slate-300 dark:hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <span
-                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                            form.paymentMethod === 'HAMYON'
-                              ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                              : 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          <CreditCard className="h-4 w-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            Hamyon API
-                          </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            Karta orqali to‘lov
-                          </p>
-                        </div>
-                      </div>
-                      {form.paymentMethod === 'HAMYON' && (
-                        <Check className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                      )}
-                    </button>
+                {/* 6. Server-Authoritative Placement Fee Summary (single payment flow, no method picker) */}
+                <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      E’lon joylash to‘lovi
+                    </span>
+                    <span className="font-mono text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {feeLoading
+                        ? 'Hisoblanmoqda...'
+                        : feeError || calculatedFee === null
+                          ? '—'
+                          : formatUzs(calculatedFee)}
+                    </span>
                   </div>
-
-                  {/* Fintech Receipt Summary */}
-                  <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 p-3.5 space-y-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500 dark:text-slate-400">E’lon joylash to‘lovi</span>
-                      <span className="font-mono text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {feeLoading
-                          ? 'Hisoblanmoqda...'
-                          : feeError || calculatedFee === null
-                            ? '—'
-                            : formatUzs(calculatedFee)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500 dark:text-slate-400">Tanlangan usul</span>
-                      <span className="font-medium text-slate-700 dark:text-slate-200">
-                        {form.paymentMethod === 'BALANCE' ? 'Balansdan' : 'Hamyon API (karta)'}
-                      </span>
-                    </div>
-                    {form.paymentMethod === 'BALANCE' && calculatedFee !== null && !insufficientBalance && (
-                      <div className="flex items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800 pt-2">
-                        <span className="text-slate-500 dark:text-slate-400">To‘lovdan keyingi balans</span>
-                        <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                          {formatUzs(meData.balanceUzs - calculatedFee)}
-                        </span>
-                      </div>
-                    )}
-                    {insufficientBalance && calculatedFee !== null && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/30 pt-2.5 text-amber-700 dark:text-amber-300">
-                        <span>
-                          Balans yetarli emas (yana{' '}
-                          <span className="font-mono font-semibold tabular-nums">
-                            {formatUzs(calculatedFee - meData.balanceUzs)}
-                          </span>{' '}
-                          kerak).
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setForm((prev) => ({ ...prev, paymentMethod: 'HAMYON' }))}
-                          className="font-semibold underline hover:no-underline whitespace-nowrap"
-                        >
-                          Hamyon API tanlash
-                        </button>
-                      </div>
-                    )}
-                    {feeError && (
-                      <p className="border-t border-amber-500/30 pt-2 text-[11px] text-amber-700 dark:text-amber-300">
-                        Narxni serverdan olib bo‘lmadi. Internetni tekshiring yoki yuborishdan oldin qayta urinib ko‘ring.
-                      </p>
-                    )}
-                    {form.paymentMethod === 'HAMYON' && (
-                      <p className="border-t border-slate-200/70 dark:border-slate-800 pt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        Buyurtma yaratilgach, karta ma’lumotlari beriladi. To‘lov faqat server tasdiqlagach qabul qilinadi.
-                      </p>
-                    )}
-                  </div>
+                  {feeError ? (
+                    <p className="border-t border-amber-500/30 pt-2 text-[11px] text-amber-700 dark:text-amber-300">
+                      Narxni serverdan olib bo‘lmadi. Internetni tekshiring yoki yuborishdan oldin qayta urinib ko‘ring.
+                    </p>
+                  ) : (
+                    <p className="border-t border-slate-200/70 dark:border-slate-800 pt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      E’lon yuborilgach, karta orqali to‘lash sahifasi ochiladi.
+                    </p>
+                  )}
                 </section>
 
                 {/* Browser-only Fallback Submit Button (NEVER rendered when Telegram SDK MainButton is active) */}
@@ -2050,10 +2068,14 @@ export default function WebAppMarketplace() {
                     disabled={submitting}
                     className="w-full h-12 flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-60"
                   >
-                    {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {submitting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CreditCard className="h-4 w-4" />
+                    )}
                     {calculatedFee !== null
-                      ? `E’lonni yuborish (${formatUzs(calculatedFee)})`
-                      : 'E’lonni yuborish'}
+                      ? `To‘lov qilish (${formatUzs(calculatedFee)})`
+                      : 'To‘lov qilish'}
                   </button>
                 )}
               </form>
@@ -2179,7 +2201,7 @@ export default function WebAppMarketplace() {
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
                               >
-                                <CreditCard className="h-3 w-3" /> To‘lash
+                                <CreditCard className="h-3 w-3" /> To‘lov qilish
                               </button>
                             )}
                             {canEdit && (
@@ -2248,7 +2270,7 @@ export default function WebAppMarketplace() {
                     type="submit"
                     className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
                   >
-                    Hamyon orqali to‘ldirish
+                    Balansni to‘ldirish
                   </button>
                 </form>
               </div>
@@ -2277,7 +2299,7 @@ export default function WebAppMarketplace() {
                               onClick={() => openPaymentView(ord, null, null)}
                               className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
                             >
-                              {isOpen ? 'To‘lash' : 'Ko‘rish'}
+                              {isOpen ? 'To‘lov qilish' : 'Ko‘rish'}
                             </button>
                             {isOpen && (
                               <button
@@ -2442,6 +2464,7 @@ export default function WebAppMarketplace() {
         {tab === 'payment' && authStatus === 'authenticated' && (
           <PaymentExperience
             tenantName={bootstrap?.tenant?.name || bootstrap?.settings?.marketplaceTitle || ''}
+            standaloneMode={standalonePaymentMode}
             order={activeOrder}
             listing={paymentListing}
             serverNowIso={paymentServerNow}
@@ -2474,6 +2497,7 @@ export default function WebAppMarketplace() {
                 : null
             }
             onDoneNavigate={() => {
+              if (standalonePaymentMode) return;
               setTab(activeOrder?.paymentType === 'BALANCE_TOPUP' ? 'balance' : 'mine');
             }}
             onNotify={(msg, type) => push(msg, type || 'info')}
@@ -2481,33 +2505,35 @@ export default function WebAppMarketplace() {
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (6 tabs) with Telegram / iOS safe-area */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-slate-950/90 backdrop-blur-md pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] md:hidden">
-        <div className="grid grid-cols-6 h-16">
-          {(
-            [
-              ['home', 'Bozor', Home],
-              ['add', 'E’lon', PlusCircle],
-              ['mine', 'Mening', FolderOpen],
-              ['balance', 'Balans', Wallet],
-              ['admins', 'Admin', Shield],
-              ['prices', 'Narx', BadgeDollarSign],
-            ] as const
-          ).map(([k, label, Icon]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setTab(k)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium whitespace-nowrap transition-colors ${
-                tab === k ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-      </nav>
+      {/* Mobile Bottom Tab Bar (6 tabs) — strictly hidden in Standalone Payment Mode */}
+      {!standalonePaymentMode && (
+        <nav className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-slate-950/90 backdrop-blur-md pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] md:hidden">
+          <div className="grid grid-cols-6 h-16">
+            {(
+              [
+                ['home', 'Bozor', Home],
+                ['add', 'E’lon', PlusCircle],
+                ['mine', 'Mening', FolderOpen],
+                ['balance', 'Balans', Wallet],
+                ['admins', 'Admin', Shield],
+                ['prices', 'Narx', BadgeDollarSign],
+              ] as const
+            ).map(([k, label, Icon]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium whitespace-nowrap transition-colors ${
+                  tab === k ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </nav>
+      )}
 
       {/* Listing Detail Modal */}
       <Modal
