@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ImageOff, RotateCcw, X } from 'lucide-react';
 import HelpButton from './HelpButton.tsx';
-import { buildRetryMediaUrl, normalizeMediaUrl } from '../lib/media-url.ts';
+import { buildRetryMediaUrl, formatUrlForLog, normalizeMediaUrl } from '../lib/media-url.ts';
 
 export interface ToastMessage {
   id: number;
@@ -111,7 +111,12 @@ export function ImageWithFallback({
   fallbackSrc,
   alt,
   className = '',
+  mediaId,
+  fileName,
+  sourceKind,
+  fallbackKind,
   onLoadSuccess,
+  onImageError,
   onRetry,
   compact = false,
 }: {
@@ -119,7 +124,12 @@ export function ImageWithFallback({
   fallbackSrc?: string | null;
   alt: string;
   className?: string;
+  mediaId?: string | number;
+  fileName?: string | null;
+  sourceKind?: 'localPreview' | 'serverUrl';
+  fallbackKind?: 'localPreview' | 'serverUrl';
   onLoadSuccess?: () => void;
+  onImageError?: (info: { stage: 'primary' | 'fallback'; url: string }) => void;
   onRetry?: () => void;
   compact?: boolean;
 }) {
@@ -144,7 +154,24 @@ export function ImageWithFallback({
         ? normalizedFallback
         : '';
 
+  const activeSourceKind: 'localPreview' | 'serverUrl' =
+    phase === 'primary'
+      ? sourceKind || (normalizedPrimary.startsWith('data:') || normalizedPrimary.startsWith('blob:') ? 'localPreview' : 'serverUrl')
+      : fallbackKind || (normalizedFallback.startsWith('data:') || normalizedFallback.startsWith('blob:') ? 'localPreview' : 'serverUrl');
+
   const handleImageError = () => {
+    const failedStage = phase === 'primary' ? 'primary' : 'fallback';
+    console.error('[MediaPreview] Image load failed', {
+      mediaId: mediaId ?? null,
+      fileName: fileName ?? null,
+      url: formatUrlForLog(activeUrl),
+      sourceKind: activeSourceKind,
+      errorStage: failedStage,
+      retryAttempt,
+      reason: 'Browser decode or network error (HTTP status is not exposed by <img> onError)',
+    });
+    onImageError?.({ stage: failedStage, url: activeUrl });
+
     if (phase === 'primary') {
       if (normalizedFallback && normalizedFallback !== normalizedPrimary) {
         setPhase('fallback');
@@ -171,23 +198,32 @@ export function ImageWithFallback({
   };
 
   if (!activeUrl || phase === 'error') {
+    const canRetry = Boolean(normalizedPrimary || normalizedFallback || onRetry);
     return (
       <div
         className={`flex flex-col items-center justify-center gap-1.5 bg-slate-100 dark:bg-[#111C30] text-slate-400 dark:text-slate-500 p-2 text-center ${className}`}
       >
-        <ImageOff className={compact ? 'h-4 w-4 opacity-70' : 'h-6 w-6 opacity-70'} aria-hidden="true" />
-        {!compact && (
-          <span className="text-[11px] leading-tight text-slate-500 dark:text-slate-400 max-w-[140px] line-clamp-2">
-            {normalizedPrimary || normalizedFallback ? 'Rasm yuklanmadi' : alt || 'Rasm yo‘q'}
-          </span>
-        )}
-        {(normalizedPrimary || normalizedFallback || onRetry) && !compact && (
+        <ImageOff className={compact ? 'h-4 w-4 opacity-75' : 'h-6 w-6 opacity-75'} aria-hidden="true" />
+        <span
+          className={
+            compact
+              ? 'text-[9px] leading-tight text-slate-500 dark:text-slate-400 line-clamp-2'
+              : 'text-[11px] leading-tight text-slate-500 dark:text-slate-400 max-w-[160px] line-clamp-2'
+          }
+        >
+          {normalizedPrimary || normalizedFallback ? 'Rasmni ko‘rsatib bo‘lmadi' : alt || 'Rasm yo‘q'}
+        </span>
+        {canRetry && (
           <button
             type="button"
             onClick={handleRetryClick}
-            className="mt-0.5 inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-2.5 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+            className={
+              compact
+                ? 'mt-0.5 inline-flex items-center gap-0.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors'
+                : 'mt-0.5 inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-2.5 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors'
+            }
           >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            <RotateCcw className={compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} aria-hidden="true" />
             Qayta yuklash
           </button>
         )}

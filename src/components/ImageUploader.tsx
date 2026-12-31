@@ -21,7 +21,15 @@ import {
 } from 'lucide-react';
 import { ImageWithFallback } from './ui.tsx';
 import { MediaLightbox } from './webapp/MediaLightbox.tsx';
-import { isGifMedia, normalizeMediaUrl } from '../lib/media-url.ts';
+import {
+  detectMimeTypeFromFile,
+  isGifMedia,
+  isHeicHeifOrAvif,
+  isPreviewSupportedImageFile,
+  isSafeDataImageUrl,
+  isServerAcceptedImageMime,
+  normalizeMediaUrl,
+} from '../lib/media-url.ts';
 
 export interface ListingImageItem {
   id: number;
@@ -35,53 +43,76 @@ export interface ListingImageItem {
 }
 
 export type MediaUploadStatus = 'local-preview' | 'uploading' | 'uploaded' | 'failed' | 'removing';
+export type MediaPreviewStatus = 'loading' | 'ready' | 'failed';
 
 export interface LocalMediaPreview {
   id: string;
+  /** Uploadable File (real converted JPEG when HEIC/HEIF/AVIF conversion succeeded; otherwise original). */
   file: File;
+  /** Original File selected by the user (used for stable signature mapping). */
+  originalFile: File;
+  /** Universal local Data URL preview (data:image/...;base64,...). */
+  localPreview: string;
+  /** Backward-compatible alias synced with localPreview. */
   localPreviewUrl: string;
+  /** Optional server URL once uploaded. */
+  url?: string;
   mimeType: string;
+  filename: string;
   isGif: boolean;
   status: MediaUploadStatus;
+  previewStatus: MediaPreviewStatus;
+  previewError: string | null;
+  uploadStatus: MediaUploadStatus;
+  uploadError: string | null;
+  retryCount: number;
+  convertedToJpeg?: boolean;
+  serverUploadSupported: boolean;
+  canvasFallbackTried?: boolean;
 }
 
 interface PendingUploadEntry {
   id: string;
   file: File;
+  localPreview: string;
   localPreviewUrl: string;
   mimeType: string;
+  filename: string;
   isGif: boolean;
+  previewStatus: MediaPreviewStatus;
+  previewError: string | null;
   status: 'local-preview' | 'uploading' | 'uploaded' | 'failed';
+  uploadStatus: 'local-preview' | 'uploading' | 'uploaded' | 'failed';
   error: string | null;
+  uploadError: string | null;
+  retryCount: number;
   serverId: number | null;
   serverUrl: string | null;
-  serverImageVerified: boolean;
+  convertedToJpeg?: boolean;
+  canvasFallbackTried?: boolean;
+}
+
+interface InternalPreviewRecord {
+  id: string;
+  sig: string;
+  originalFile: File;
+  file: File;
+  localPreview: string;
+  mimeType: string;
+  filename: string;
+  isGif: boolean;
+  previewStatus: MediaPreviewStatus;
+  previewError: string | null;
+  retryCount: number;
+  convertedToJpeg: boolean;
+  serverUploadSupported: boolean;
+  canvasFallbackTried: boolean;
 }
 
 const MAX_IMAGES_DEFAULT = 8;
 const MAX_BYTES_DEFAULT = 5 * 1024 * 1024;
-const ALLOWED_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-]);
-
-function isAllowedImageFile(file: File): boolean {
-  if (ALLOWED_MIME_TYPES.has(file.type)) return true;
-  const lower = file.name.toLowerCase();
-  return (
-    lower.endsWith('.jpg') ||
-    lower.endsWith('.jpeg') ||
-    lower.endsWith('.png') ||
-    lower.endsWith('.webp') ||
-    lower.endsWith('.gif')
-  );
-}
-
-function isGifFile(file: File): boolean {
-  return file.type.toLowerCase() === 'image/gif' || file.name.toLowerCase().endsWith('.gif');
-}
+const UNIVERSAL_IMAGE_ACCEPT =
+  'image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.gif,.avif,.heic,.heif';
 
 export function getFileSignature(file: File): string {
   return `${file.name}::${file.size}::${file.lastModified}`;
@@ -94,70 +125,615 @@ function generateClientMediaId(prefix = 'media'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function isGifFile(file: { type?: string | null; name?: string | null }): boolean {
+  const mime = detectMimeTypeFromFile(file);
+  return mime === 'image/gif' || (file.name || '').trim().toLowerCase().endsWith('.gif');
+}
+
+function toJpegFileName(originalName: string): string {
+  const clean = (originalName || 'image').trim();
+  const withoutExt = clean.replace(/\.(heic|heif|avif|png|webp|jpeg|jpg)$/i, '');
+  return `${withoutExt || 'image'}.jpg`;
+}
+
 /**
- * Stable Object URL registry hook for local File[] lists.
- * Creates EXACTLY ONE blob: URL per unique file signature, never recreates on
- * add/reorder/delete/setMain, and revokes ONLY when a file is removed or unmounted.
+ * Inspects the first 16 magic bytes of a browser File to detect true image MIME type
+ * when file.type is empty/octet-stream. Never spoofs HTML/SVG or unknown bytes as images.
+ */
+async function detectFileMagicMime(file: File): Promise<string | null> {
+  try {
+    const slice = await file.slice(0, 16).arrayBuffer();
+    const bytes = new Uint8Array(slice);
+    if (bytes.length < 4) return null;
+
+    // JPEG: FF D8 FF
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    ) {
+      return 'image/png';
+    }
+    // GIF: GIF87a / GIF89a
+    if (
+      bytes.length >= 6 &&
+      bytes[0] === 0x47 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x38 &&
+      (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+      bytes[5] === 0x61
+    ) {
+      return 'image/gif';
+    }
+    // WebP: RIFF....WEBP
+    if (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    ) {
+      return 'image/webp';
+    }
+    // ISO BMFF (ftyp box): AVIF / HEIC / HEIF
+    if (
+      bytes.length >= 12 &&
+      bytes[4] === 0x66 &&
+      bytes[5] === 0x74 &&
+      bytes[6] === 0x79 &&
+      bytes[7] === 0x70
+    ) {
+      const brand = String.fromCharCode(bytes[8]!, bytes[9]!, bytes[10]!, bytes[11]!).toLowerCase();
+      if (brand === 'avif' || brand === 'avis') return 'image/avif';
+      if (brand === 'heic' || brand === 'heix' || brand === 'hevc' || brand === 'hevx') return 'image/heic';
+      if (brand === 'heif' || brand === 'mif1' || brand === 'msf1') return 'image/heif';
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ensures a Data URL produced by FileReader has a verified safe image MIME prefix.
+ * If Android/WebView returned `data:application/octet-stream;base64,...` or `data:;base64,...`,
+ * swaps the header ONLY using a magic-byte verified image MIME.
+ */
+function ensureVerifiedImageDataUrl(rawDataUrl: string, magicMime: string | null): string {
+  if (!rawDataUrl || typeof rawDataUrl !== 'string') return '';
+  if (isSafeDataImageUrl(rawDataUrl)) return rawDataUrl;
+  const commaIdx = rawDataUrl.indexOf(',');
+  if (commaIdx < 0) return '';
+  const header = rawDataUrl.slice(0, commaIdx).toLowerCase();
+  const payload = rawDataUrl.slice(commaIdx + 1);
+  if (
+    magicMime &&
+    header.includes(';base64') &&
+    (header.startsWith('data:application/octet-stream') || header.startsWith('data:;'))
+  ) {
+    const candidate = `data:${magicMime};base64,${payload}`;
+    return isSafeDataImageUrl(candidate) ? candidate : '';
+  }
+  return '';
+}
+
+/**
+ * Universal local image reader using FileReader.readAsDataURL(file).
+ * Works reliably across Android, iOS, Desktop browsers, and Telegram WebView.
+ */
+export function readFileAsDataUrl(file: File, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('O‘qish bekor qilindi', 'AbortError'));
+      return;
+    }
+    const reader = new FileReader();
+    const onAbort = () => {
+      try {
+        reader.abort();
+      } catch {
+        // ignore abort errors
+      }
+      reject(new DOMException('O‘qish bekor qilindi', 'AbortError'));
+    };
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    reader.onload = () => {
+      cleanup();
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result || !result.startsWith('data:')) {
+        reject(new Error('Fayldan rasm ma’lumotini o‘qib bo‘lmadi.'));
+        return;
+      }
+      resolve(result);
+    };
+    reader.onerror = () => {
+      cleanup();
+      reject(reader.error || new Error('Faylni o‘qishda xatolik yuz berdi.'));
+    };
+    reader.onabort = () => {
+      cleanup();
+      reject(new DOMException('O‘qish bekor qilindi', 'AbortError'));
+    };
+    try {
+      reader.readAsDataURL(file);
+    } catch (err) {
+      cleanup();
+      reject(err instanceof Error ? err : new Error('FileReader ishga tushmadi.'));
+    }
+  });
+}
+
+/**
+ * Draws a non-GIF image Data URL onto an offscreen canvas and encodes a real JPEG preview
+ * (plus a real JPEG Blob when supported). NEVER call this on GIF images.
+ */
+export function createCanvasJpegPreview(
+  dataUrl: string,
+  maxDim = 1600,
+  quality = 0.88,
+): Promise<{ dataUrl: string; blob: Blob | null }> {
+  return new Promise((resolve, reject) => {
+    if (!dataUrl || dataUrl.toLowerCase().startsWith('data:image/gif;')) {
+      reject(new Error('GIF fayllar Canvas orqali o‘girilmaydi.'));
+      return;
+    }
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      try {
+        const rawW = img.naturalWidth || img.width;
+        const rawH = img.naturalHeight || img.height;
+        if (!rawW || !rawH) {
+          reject(new Error('Rasm o‘lchamlarini aniqlab bo‘lmadi.'));
+          return;
+        }
+        const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
+        const width = Math.max(1, Math.round(rawW * scale));
+        const height = Math.max(1, Math.round(rawH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas kontekstini ochib bo‘lmadi.'));
+          return;
+        }
+        // Fill white backdrop so transparent PNG/WebP doesn't turn black in JPEG
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        const jpegDataUrl = canvas.toDataURL('image/jpeg', quality);
+        if (!isSafeDataImageUrl(jpegDataUrl)) {
+          reject(new Error('Canvas JPEG yaratib bo‘lmadi.'));
+          return;
+        }
+        if (typeof canvas.toBlob === 'function') {
+          canvas.toBlob(
+            (blob) => resolve({ dataUrl: jpegDataUrl, blob: blob && blob.size > 0 ? blob : null }),
+            'image/jpeg',
+            quality,
+          );
+        } else {
+          resolve({ dataUrl: jpegDataUrl, blob: null });
+        }
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('Canvas konvertatsiya xatosi.'));
+      }
+    };
+    img.onerror = () => {
+      reject(new Error('Brauzer ushbu rasm formatini ochib bera olmadi.'));
+    };
+    img.src = dataUrl;
+  });
+}
+
+async function prepareLocalPreviewData(
+  file: File,
+  signal: AbortSignal,
+): Promise<{
+  file: File;
+  localPreview: string;
+  mimeType: string;
+  isGif: boolean;
+  convertedToJpeg: boolean;
+  serverUploadSupported: boolean;
+  previewStatus: MediaPreviewStatus;
+  previewError: string | null;
+}> {
+  const magicMime = await detectFileMagicMime(file);
+  if (signal.aborted) throw new DOMException('Bekor qilindi', 'AbortError');
+
+  const detectedMime = magicMime || detectMimeTypeFromFile(file);
+  const gif = magicMime === 'image/gif' || (!magicMime && isGifFile(file));
+
+  if (!magicMime && !isPreviewSupportedImageFile(file)) {
+    return {
+      file,
+      localPreview: '',
+      mimeType: detectedMime || file.type || 'application/octet-stream',
+      isGif: false,
+      convertedToJpeg: false,
+      serverUploadSupported: false,
+      previewStatus: 'failed',
+      previewError: 'Faqat haqiqiy JPG, PNG, WebP, GIF, AVIF yoki HEIC/HEIF rasmlari qabul qilinadi.',
+    };
+  }
+
+  // If magic bytes exist and disagree with a known dangerous non-image type, block strictly
+  if (!magicMime && file.type && !isPreviewSupportedImageFile({ type: file.type, name: '' })) {
+    return {
+      file,
+      localPreview: '',
+      mimeType: file.type,
+      isGif: false,
+      convertedToJpeg: false,
+      serverUploadSupported: false,
+      previewStatus: 'failed',
+      previewError: 'Fayl tarkibi haqiqiy rasm sifatida tasdiqlanmadi.',
+    };
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file, signal);
+  if (signal.aborted) throw new DOMException('Bekor qilindi', 'AbortError');
+
+  const verifiedDataUrl = ensureVerifiedImageDataUrl(rawDataUrl, magicMime || detectedMime || null);
+  if (!verifiedDataUrl) {
+    return {
+      file,
+      localPreview: '',
+      mimeType: detectedMime || file.type || 'application/octet-stream',
+      isGif: gif,
+      convertedToJpeg: false,
+      serverUploadSupported: false,
+      previewStatus: 'failed',
+      previewError: 'Rasm ma’lumotlarini xavfsiz formatga o‘qib bo‘lmadi.',
+    };
+  }
+
+  // GIF files: NEVER convert via Canvas so animation stays 100% intact
+  if (gif) {
+    return {
+      file,
+      localPreview: verifiedDataUrl,
+      mimeType: 'image/gif',
+      isGif: true,
+      convertedToJpeg: false,
+      serverUploadSupported: true,
+      previewStatus: 'ready',
+      previewError: null,
+    };
+  }
+
+  // HEIC / HEIF / AVIF: try real Canvas JPEG conversion if browser decoder supports it
+  const needsConversion = isHeicHeifOrAvif(detectedMime, file.name);
+  if (needsConversion) {
+    try {
+      const converted = await createCanvasJpegPreview(verifiedDataUrl, 1600, 0.88);
+      if (signal.aborted) throw new DOMException('Bekor qilindi', 'AbortError');
+      if (converted.blob) {
+        const jpegFile = new File([converted.blob], toJpegFileName(file.name), {
+          type: 'image/jpeg',
+          lastModified: file.lastModified,
+        });
+        return {
+          file: jpegFile,
+          localPreview: converted.dataUrl,
+          mimeType: 'image/jpeg',
+          isGif: false,
+          convertedToJpeg: true,
+          serverUploadSupported: true,
+          previewStatus: 'ready',
+          previewError: null,
+        };
+      }
+      // Preview decoded to real JPEG Data URL, though toBlob returned null
+      return {
+        file,
+        localPreview: converted.dataUrl,
+        mimeType: detectedMime || 'image/heic',
+        isGif: false,
+        convertedToJpeg: false,
+        serverUploadSupported: false,
+        previewStatus: 'ready',
+        previewError: null,
+      };
+    } catch {
+      return {
+        file,
+        localPreview: '',
+        mimeType: detectedMime || 'image/heic',
+        isGif: false,
+        convertedToJpeg: false,
+        serverUploadSupported: false,
+        previewStatus: 'failed',
+        previewError:
+          'Bu qurilma HEIC/HEIF/AVIF formatini ochib bera olmadi. JPG, PNG, WebP yoki GIF formatini tanlang.',
+      };
+    }
+  }
+
+  return {
+    file,
+    localPreview: verifiedDataUrl,
+    mimeType: detectedMime || 'image/jpeg',
+    isGif: false,
+    convertedToJpeg: false,
+    serverUploadSupported: isServerAcceptedImageMime(detectedMime),
+    previewStatus: 'ready',
+    previewError: null,
+  };
+}
+
+export interface LocalMediaPreviewController {
+  items: LocalMediaPreview[];
+  retryPreview: (id: string) => void;
+  triggerCanvasFallback: (id: string) => void;
+}
+
+/**
+ * Universal local media preview hook powered by FileReader.readAsDataURL(file).
+ * Avoids URL.createObjectURL completely so Android, iOS, Desktop, and Telegram WebView
+ * display previews reliably. Each file updates independently and cleans up on removal/unmount.
  */
 export function useStableLocalMediaPreviews(files: File[]): LocalMediaPreview[] {
-  const urlRegistryRef = useRef<Map<string, { url: string; id: string }>>(new Map());
+  const controller = useLocalMediaPreviewController(files);
+  return controller.items;
+}
 
-  const previews = useMemo<LocalMediaPreview[]>(() => {
-    const activeKeys = new Set<string>();
-    const list: LocalMediaPreview[] = [];
-    for (const file of files) {
-      const sig = getFileSignature(file);
-      activeKeys.add(sig);
-      let entry = urlRegistryRef.current.get(sig);
-      if (!entry) {
-        entry = {
-          url: URL.createObjectURL(file),
-          id: generateClientMediaId('local'),
-        };
-        urlRegistryRef.current.set(sig, entry);
-      }
-      list.push({
-        id: entry.id,
-        file,
-        localPreviewUrl: entry.url,
-        mimeType: file.type || 'image/jpeg',
-        isGif: isGifFile(file),
-        status: 'local-preview',
-      });
-    }
-    return list;
-  }, [files]);
+export function useLocalMediaPreviewController(files: File[]): LocalMediaPreviewController {
+  const recordsRef = useRef<Map<string, InternalPreviewRecord>>(new Map());
+  const abortRef = useRef<Map<string, AbortController>>(new Map());
+  const mountedRef = useRef(true);
+  const [version, setVersion] = useState(0);
 
-  // Revoke URLs strictly for removed files (never during render!)
+  const bump = useCallback(() => {
+    if (mountedRef.current) setVersion((v) => v + 1);
+  }, []);
+
   useEffect(() => {
-    const activeKeys = new Set(files.map(getFileSignature));
-    for (const [sig, entry] of urlRegistryRef.current.entries()) {
-      if (!activeKeys.has(sig)) {
-        URL.revokeObjectURL(entry.url);
-        urlRegistryRef.current.delete(sig);
-      }
-    }
-  }, [files]);
-
-  // Revoke any remaining URLs on unmount
-  useEffect(() => {
-    const registry = urlRegistryRef.current;
+    mountedRef.current = true;
+    const aborts = abortRef.current;
+    const records = recordsRef.current;
     return () => {
-      for (const entry of registry.values()) {
-        URL.revokeObjectURL(entry.url);
-      }
-      registry.clear();
+      mountedRef.current = false;
+      for (const ctrl of aborts.values()) ctrl.abort();
+      aborts.clear();
+      records.clear();
     };
   }, []);
 
-  return previews;
+  const loadRecord = useCallback(
+    (sig: string, originalFile: File, isRetry = false) => {
+      const prevAbort = abortRef.current.get(sig);
+      if (prevAbort) prevAbort.abort();
+
+      const ctrl = new AbortController();
+      abortRef.current.set(sig, ctrl);
+
+      const existing = recordsRef.current.get(sig);
+      const id = existing?.id || generateClientMediaId('local');
+      const detectedMime = detectMimeTypeFromFile(originalFile);
+
+      recordsRef.current.set(sig, {
+        id,
+        sig,
+        originalFile,
+        file: originalFile,
+        localPreview: existing?.localPreview || '',
+        mimeType: detectedMime || originalFile.type || 'image/jpeg',
+        filename: originalFile.name || 'rasm',
+        isGif: isGifFile(originalFile),
+        previewStatus: 'loading',
+        previewError: null,
+        retryCount: isRetry ? (existing?.retryCount || 0) + 1 : existing?.retryCount || 0,
+        convertedToJpeg: false,
+        serverUploadSupported: isServerAcceptedImageMime(detectedMime),
+        canvasFallbackTried: isRetry ? false : existing?.canvasFallbackTried || false,
+      });
+      bump();
+
+      void prepareLocalPreviewData(originalFile, ctrl.signal)
+        .then((result) => {
+          if (!mountedRef.current || ctrl.signal.aborted) return;
+          const current = recordsRef.current.get(sig);
+          if (!current) return;
+          recordsRef.current.set(sig, {
+            ...current,
+            file: result.file,
+            localPreview: result.localPreview,
+            mimeType: result.mimeType,
+            isGif: result.isGif,
+            previewStatus: result.previewStatus,
+            previewError: result.previewError,
+            convertedToJpeg: result.convertedToJpeg,
+            serverUploadSupported: result.serverUploadSupported,
+          });
+          bump();
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === 'AbortError') return;
+          if (!mountedRef.current) return;
+          const current = recordsRef.current.get(sig);
+          if (!current) return;
+          console.error('[MediaPreview] FileReader preview failed', {
+            mediaId: current.id,
+            fileName: current.filename,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          recordsRef.current.set(sig, {
+            ...current,
+            previewStatus: 'failed',
+            previewError: err instanceof Error ? err.message : 'Rasmni o‘qib bo‘lmadi.',
+          });
+          bump();
+        })
+        .finally(() => {
+          if (abortRef.current.get(sig) === ctrl) {
+            abortRef.current.delete(sig);
+          }
+        });
+    },
+    [bump],
+  );
+
+  // Sync newly added files and clean up removed files
+  useEffect(() => {
+    const activeKeys = new Set<string>();
+    for (const file of files) {
+      const sig = getFileSignature(file);
+      activeKeys.add(sig);
+      if (!recordsRef.current.has(sig)) {
+        loadRecord(sig, file, false);
+      }
+    }
+    let removed = false;
+    for (const sig of Array.from(recordsRef.current.keys())) {
+      if (!activeKeys.has(sig)) {
+        const ctrl = abortRef.current.get(sig);
+        if (ctrl) {
+          ctrl.abort();
+          abortRef.current.delete(sig);
+        }
+        recordsRef.current.delete(sig);
+        removed = true;
+      }
+    }
+    if (removed) bump();
+  }, [files, loadRecord, bump]);
+
+  const retryPreview = useCallback(
+    (id: string) => {
+      for (const rec of recordsRef.current.values()) {
+        if (rec.id === id) {
+          loadRecord(rec.sig, rec.originalFile, true);
+          return;
+        }
+      }
+    },
+    [loadRecord],
+  );
+
+  const triggerCanvasFallback = useCallback(
+    (id: string) => {
+      for (const rec of recordsRef.current.values()) {
+        if (rec.id !== id) continue;
+        // NEVER convert GIFs with Canvas (must keep animation intact)
+        if (rec.isGif || rec.canvasFallbackTried || !rec.localPreview) return;
+        recordsRef.current.set(rec.sig, { ...rec, canvasFallbackTried: true });
+        void createCanvasJpegPreview(rec.localPreview, 1600, 0.88)
+          .then((converted) => {
+            if (!mountedRef.current) return;
+            const latest = recordsRef.current.get(rec.sig);
+            if (!latest) return;
+            recordsRef.current.set(rec.sig, {
+              ...latest,
+              localPreview: converted.dataUrl,
+              mimeType: 'image/jpeg',
+              previewStatus: 'ready',
+              previewError: null,
+              convertedToJpeg: Boolean(converted.blob),
+              file: converted.blob
+                ? new File([converted.blob], toJpegFileName(latest.filename), {
+                    type: 'image/jpeg',
+                    lastModified: latest.originalFile.lastModified,
+                  })
+                : latest.file,
+            });
+            bump();
+          })
+          .catch(() => {
+            if (!mountedRef.current) return;
+            const latest = recordsRef.current.get(rec.sig);
+            if (!latest) return;
+            recordsRef.current.set(rec.sig, {
+              ...latest,
+              previewStatus: 'failed',
+              previewError: 'Rasmni brauzerda ko‘rsatib bo‘lmadi.',
+            });
+            bump();
+          });
+        return;
+      }
+    },
+    [bump],
+  );
+
+  const items = useMemo<LocalMediaPreview[]>(() => {
+    void version;
+    return files.map((file) => {
+      const sig = getFileSignature(file);
+      const rec = recordsRef.current.get(sig);
+      const detectedMime = detectMimeTypeFromFile(file);
+      if (!rec) {
+        return {
+          id: `pending_${sig}`,
+          file,
+          originalFile: file,
+          localPreview: '',
+          localPreviewUrl: '',
+          mimeType: detectedMime || file.type || 'image/jpeg',
+          filename: file.name || 'rasm',
+          isGif: isGifFile(file),
+          status: 'local-preview',
+          previewStatus: 'loading',
+          previewError: null,
+          uploadStatus: 'local-preview',
+          uploadError: null,
+          retryCount: 0,
+          serverUploadSupported: isServerAcceptedImageMime(detectedMime),
+        };
+      }
+      return {
+        id: rec.id,
+        file: rec.file,
+        originalFile: rec.originalFile,
+        localPreview: rec.localPreview,
+        localPreviewUrl: rec.localPreview,
+        mimeType: rec.mimeType,
+        filename: rec.filename,
+        isGif: rec.isGif,
+        status: rec.previewStatus === 'failed' ? 'failed' : 'local-preview',
+        previewStatus: rec.previewStatus,
+        previewError: rec.previewError,
+        uploadStatus: rec.previewStatus === 'failed' ? 'failed' : 'local-preview',
+        uploadError: null,
+        retryCount: rec.retryCount,
+        convertedToJpeg: rec.convertedToJpeg,
+        serverUploadSupported: rec.serverUploadSupported,
+        canvasFallbackTried: rec.canvasFallbackTried,
+      };
+    });
+  }, [files, version]);
+
+  return { items, retryPreview, triggerCanvasFallback };
 }
 
 interface LocalImageUploaderProps {
   files: File[];
   onChange: (next: File[]) => void;
-  /** Optional externally managed previews (avoids creating duplicate blob URLs in parent). */
+  /** Optional externally managed previews (avoids duplicating FileReader work in parent). */
   previews?: LocalMediaPreview[];
+  onRetryPreview?: (id: string) => void;
+  onCanvasFallback?: (id: string) => void;
   maxImages?: number;
   maxFileBytes?: number;
   onWarning?: (msg: string) => void;
@@ -168,6 +744,8 @@ export function LocalImageUploader({
   files,
   onChange,
   previews: externalPreviews,
+  onRetryPreview,
+  onCanvasFallback,
   maxImages = MAX_IMAGES_DEFAULT,
   maxFileBytes = MAX_BYTES_DEFAULT,
   onWarning,
@@ -178,9 +756,11 @@ export function LocalImageUploader({
   const [isDragging, setIsDragging] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
-  // Only create internal object URLs if parent did not supply canonical previews
-  const internalPreviews = useStableLocalMediaPreviews(externalPreviews ? [] : files);
-  const previews = externalPreviews ?? internalPreviews;
+  // Only create internal FileReader previews if parent did not supply canonical previews
+  const internalController = useLocalMediaPreviewController(externalPreviews ? [] : files);
+  const previews = externalPreviews ?? internalController.items;
+  const handleRetryPreview = onRetryPreview ?? internalController.retryPreview;
+  const handleCanvasFallback = onCanvasFallback ?? internalController.triggerCanvasFallback;
 
   const notifyWarn = (msg: string) => {
     setLocalError(msg);
@@ -199,7 +779,7 @@ export function LocalImageUploader({
     let skippedDuplicate = false;
 
     for (const file of selected) {
-      if (!isAllowedImageFile(file)) {
+      if (!isPreviewSupportedImageFile(file)) {
         rejectedType = true;
         continue;
       }
@@ -227,7 +807,7 @@ export function LocalImageUploader({
     if (overflowed) {
       notifyWarn(`Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`);
     } else if (rejectedType) {
-      notifyWarn('Faqat JPG, PNG, WebP yoki GIF formatdagi haqiqiy rasmlarni yuklash mumkin.');
+      notifyWarn('Faqat JPG, PNG, WebP, GIF, AVIF yoki HEIC/HEIF formatdagi rasmlarni yuklash mumkin.');
     } else if (rejectedSize) {
       notifyWarn(`Har bir rasm hajmi maksimal ${maxMb} MB bo‘lishi kerak.`);
     } else if (skippedDuplicate) {
@@ -302,6 +882,23 @@ export function LocalImageUploader({
   const atLimit = files.length >= maxImages;
   const pct = Math.min(100, Math.round((files.length / maxImages) * 100));
 
+  const readyLightboxItems = previews
+    .filter((p) => Boolean(p.localPreview || p.url))
+    .map((p, i) => ({
+      id: p.id,
+      url: p.localPreview || p.url || '',
+      fallbackUrl: p.localPreview && p.url ? p.url : null,
+      alt: p.filename || `Rasm ${i + 1}`,
+      fileName: p.filename,
+      mimeType: p.mimeType,
+      isGif: p.isGif,
+    }));
+
+  const openLightboxForItem = (itemId: string) => {
+    const idx = readyLightboxItems.findIndex((r) => r.id === itemId);
+    if (idx >= 0) setLightboxIdx(idx);
+  };
+
   return (
     <div className="space-y-3.5">
       <div className="flex items-center justify-between gap-2">
@@ -332,7 +929,7 @@ export function LocalImageUploader({
       <input
         ref={inputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
+        accept={UNIVERSAL_IMAGE_ACCEPT}
         multiple
         disabled={disabled || atLimit}
         onChange={handleFiles}
@@ -389,7 +986,7 @@ export function LocalImageUploader({
               Fayllarni shu yerga tashlang yoki tanlash uchun bosing
             </p>
             <p className="text-[11px] text-slate-400 dark:text-[#64748B]">
-              JPG, PNG, WebP, GIF · Maks. {maxMb} MB / fayl · Bir nechta tanlash mumkin
+              JPG, PNG, WebP, GIF, HEIC, AVIF · Maks. {maxMb} MB / fayl
             </p>
           </div>
         </button>
@@ -401,92 +998,137 @@ export function LocalImageUploader({
 
       {previews.length > 0 && (
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
-          {previews.map((item, idx) => (
-            <div
-              key={item.id}
-              className={`group relative aspect-square overflow-hidden rounded-xl border bg-slate-100 dark:bg-[#111C30] transition-all ${
-                idx === 0
-                  ? 'border-emerald-500/70 ring-1 ring-emerald-500/30'
-                  : 'border-slate-200 dark:border-[#1E293B]'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => setLightboxIdx(idx)}
-                aria-label={`${idx + 1}-rasmni katta ko‘rish`}
-                className="h-full w-full block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+          {previews.map((item, idx) => {
+            const displaySrc = item.localPreview || item.url || '';
+            const fallbackSrc = item.localPreview && item.url ? item.url : null;
+            return (
+              <div
+                key={item.id}
+                className={`group relative aspect-square overflow-hidden rounded-xl border bg-slate-100 dark:bg-[#111C30] transition-all ${
+                  item.previewStatus === 'failed'
+                    ? 'border-rose-500/75 ring-1 ring-rose-500/30'
+                    : idx === 0
+                      ? 'border-emerald-500/70 ring-1 ring-emerald-500/30'
+                      : 'border-slate-200 dark:border-[#1E293B]'
+                }`}
               >
-                <ImageWithFallback
-                  src={item.localPreviewUrl}
-                  alt={`Rasm ${idx + 1}`}
-                  compact
-                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                />
-              </button>
+                {item.previewStatus === 'loading' ? (
+                  <div className="h-full w-full flex flex-col items-center justify-center gap-1.5 text-slate-500 dark:text-slate-400">
+                    <Loader2 className="h-5 w-5 animate-spin text-emerald-500" aria-hidden="true" />
+                    <span className="text-[9px] font-medium">Yuklanmoqda...</span>
+                  </div>
+                ) : item.previewStatus === 'failed' || !displaySrc ? (
+                  <div className="h-full w-full flex flex-col items-center justify-center gap-1 p-2 text-center">
+                    <AlertCircle className="h-4 w-4 text-rose-500 shrink-0" aria-hidden="true" />
+                    <span className="text-[9px] leading-tight text-slate-600 dark:text-slate-300 line-clamp-2">
+                      {item.previewError || 'Rasmni ko‘rsatib bo‘lmadi'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRetryPreview(item.id)}
+                      className="mt-0.5 inline-flex items-center gap-0.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-600"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
+                      Qayta yuklash
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openLightboxForItem(item.id)}
+                    aria-label={`${idx + 1}-rasmni katta ko‘rish`}
+                    className="h-full w-full block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+                  >
+                    <ImageWithFallback
+                      src={displaySrc}
+                      fallbackSrc={fallbackSrc}
+                      alt={`Rasm ${idx + 1}`}
+                      mediaId={item.id}
+                      fileName={item.filename}
+                      sourceKind={item.localPreview ? 'localPreview' : 'serverUrl'}
+                      fallbackKind="serverUrl"
+                      compact
+                      onImageError={(info) => {
+                        if (info.stage === 'primary' && !item.isGif && !item.canvasFallbackTried) {
+                          handleCanvasFallback(item.id);
+                        }
+                      }}
+                      onRetry={() => handleRetryPreview(item.id)}
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </button>
+                )}
 
-              {idx === 0 ? (
-                <span className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold leading-none text-white shadow-sm">
-                  ★ Asosiy
-                </span>
-              ) : (
+                {idx === 0 ? (
+                  <span className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold leading-none text-white shadow-sm">
+                    ★ Asosiy
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setAsMainById(item.id)}
+                    aria-label={`${idx + 1}-rasmni asosiy qilish`}
+                    title="Asosiy qilish"
+                    className="absolute top-1.5 left-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-emerald-600 disabled:opacity-40"
+                  >
+                    <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+
+                {item.isGif && (
+                  <span className="pointer-events-none absolute bottom-8 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white backdrop-blur-sm">
+                    GIF
+                  </span>
+                )}
+
+                {!item.isGif && item.convertedToJpeg && (
+                  <span className="pointer-events-none absolute bottom-8 left-1.5 rounded-md bg-sky-600/85 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white backdrop-blur-sm">
+                    JPG
+                  </span>
+                )}
+
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => setAsMainById(item.id)}
-                  aria-label={`${idx + 1}-rasmni asosiy qilish`}
-                  title="Asosiy qilish"
-                  className="absolute top-1.5 left-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-emerald-600 disabled:opacity-40"
+                  onClick={() => removeById(item.id)}
+                  aria-label={`${idx + 1}-rasmni o‘chirish`}
+                  title="Rasmni o‘chirish"
+                  className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-colors hover:bg-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40"
                 >
-                  <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              )}
 
-              {item.isGif && (
-                <span className="pointer-events-none absolute bottom-8 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white backdrop-blur-sm">
-                  GIF
-                </span>
-              )}
-
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => removeById(item.id)}
-                aria-label={`${idx + 1}-rasmni o‘chirish`}
-                title="Rasmni o‘chirish"
-                className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-colors hover:bg-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-
-              {previews.length > 1 && (
-                <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/45 to-transparent px-1.5 pt-4 pb-1.5">
-                  <button
-                    type="button"
-                    disabled={disabled || idx === 0}
-                    onClick={() => moveById(item.id, -1)}
-                    aria-label="Oldingi pozitsiyaga surish"
-                    title="Chapga surish"
-                    className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="font-mono text-[10px] font-semibold tabular-nums text-white/95">
-                    {idx + 1}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={disabled || idx === previews.length - 1}
-                    onClick={() => moveById(item.id, 1)}
-                    aria-label="Keyingi pozitsiyaga surish"
-                    title="O‘ngga surish"
-                    className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
+                {previews.length > 1 && (
+                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/45 to-transparent px-1.5 pt-4 pb-1.5">
+                    <button
+                      type="button"
+                      disabled={disabled || idx === 0}
+                      onClick={() => moveById(item.id, -1)}
+                      aria-label="Oldingi pozitsiyaga surish"
+                      title="Chapga surish"
+                      className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="font-mono text-[10px] font-semibold tabular-nums text-white/95">
+                      {idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={disabled || idx === previews.length - 1}
+                      onClick={() => moveById(item.id, 1)}
+                      aria-label="Keyingi pozitsiyaga surish"
+                      title="O‘ngga surish"
+                      className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -500,17 +1142,11 @@ export function LocalImageUploader({
       )}
 
       <MediaLightbox
-        open={lightboxIdx !== null}
+        open={lightboxIdx !== null && readyLightboxItems.length > 0}
         initialIndex={lightboxIdx ?? 0}
         onClose={() => setLightboxIdx(null)}
         title="Yuklangan media"
-        items={previews.map((p, i) => ({
-          id: p.id,
-          url: p.localPreviewUrl,
-          alt: `Rasm ${i + 1}`,
-          mimeType: p.mimeType,
-          isGif: p.isGif,
-        }))}
+        items={readyLightboxItems}
       />
     </div>
   );
@@ -549,34 +1185,26 @@ export function ServerImageUploader({
   const mountedRef = useRef(true);
   const deletedPendingIdsRef = useRef<Set<string>>(new Set());
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
-  const pendingUrlsRef = useRef<Map<string, string>>(new Map());
+  const inFlightIdsRef = useRef<Set<string>>(new Set());
+  const itemsRef = useRef<ListingImageItem[]>(items);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const doFetch = fetchFn || fetch;
 
-  // Cleanup all in-flight uploads & pending object URLs on unmount
+  // Cleanup all in-flight uploads / FileReaders on unmount
   useEffect(() => {
     mountedRef.current = true;
     const controllers = abortControllersRef.current;
-    const urls = pendingUrlsRef.current;
+    const inFlight = inFlightIdsRef.current;
     return () => {
       mountedRef.current = false;
-      for (const ctrl of controllers.values()) {
-        ctrl.abort();
-      }
+      for (const ctrl of controllers.values()) ctrl.abort();
       controllers.clear();
-      for (const u of urls.values()) {
-        URL.revokeObjectURL(u);
-      }
-      urls.clear();
+      inFlight.clear();
     };
-  }, []);
-
-  const revokePendingUrl = useCallback((entryId: string) => {
-    const url = pendingUrlsRef.current.get(entryId);
-    if (url) {
-      URL.revokeObjectURL(url);
-      pendingUrlsRef.current.delete(entryId);
-    }
   }, []);
 
   const buildHeaders = (json = false): HeadersInit => {
@@ -588,18 +1216,37 @@ export function ServerImageUploader({
   };
 
   const uploadSingleEntry = useCallback(
-    async (entry: PendingUploadEntry) => {
-      if (deletedPendingIdsRef.current.has(entry.id) || entry.serverId !== null) return;
+    async (entryId: string, uploadFile: File, alreadyServerId: number | null) => {
+      if (
+        deletedPendingIdsRef.current.has(entryId) ||
+        alreadyServerId !== null ||
+        inFlightIdsRef.current.has(entryId)
+      ) {
+        return;
+      }
 
+      inFlightIdsRef.current.add(entryId);
       const controller = new AbortController();
-      abortControllersRef.current.set(entry.id, controller);
+      abortControllersRef.current.set(entryId, controller);
+      const knownIdsBefore = new Set(itemsRef.current.map((i) => i.id));
 
       setPendingEntries((prev) =>
-        prev.map((p) => (p.id === entry.id ? { ...p, status: 'uploading', error: null } : p)),
+        prev.map((p) =>
+          p.id === entryId
+            ? {
+                ...p,
+                status: 'uploading',
+                uploadStatus: 'uploading',
+                error: null,
+                uploadError: null,
+                retryCount: p.status === 'failed' ? p.retryCount + 1 : p.retryCount,
+              }
+            : p,
+        ),
       );
 
       const formData = new FormData();
-      formData.append('images', entry.file);
+      formData.append('images', uploadFile);
 
       try {
         const res = await doFetch(`/api/v1/listings/${listingId}/images`, {
@@ -611,62 +1258,85 @@ export function ServerImageUploader({
         });
         const body = (await res.json().catch(() => ({}))) as {
           images?: ListingImageItem[];
+          uploaded?: ListingImageItem[];
+          id?: number;
+          url?: string;
           error?: string;
         };
 
-        // Ignore late response if component unmounted or user deleted this media mid-flight
-        if (!mountedRef.current || deletedPendingIdsRef.current.has(entry.id)) {
+        if (!mountedRef.current || deletedPendingIdsRef.current.has(entryId)) {
           return;
         }
 
         if (!res.ok) {
+          const msg = body.error || 'Yuklab bo‘lmadi.';
           setPendingEntries((prev) =>
             prev.map((p) =>
-              p.id === entry.id
-                ? { ...p, status: 'failed', error: body.error || 'Yuklab bo‘lmadi.' }
+              p.id === entryId
+                ? { ...p, status: 'failed', uploadStatus: 'failed', error: msg, uploadError: msg }
                 : p,
             ),
           );
-          onNotify?.(body.error || 'Rasmni yuklab bo‘lmadi.', 'error');
+          onNotify?.(msg, 'error');
           return;
         }
 
-        if (body.images && body.images.length > 0) {
-          onChange(body.images);
-          // Match the newest uploaded server image URL (preserve local URL as fallback until server <img> loads!)
-          const newest = body.images[body.images.length - 1]!;
+        const returnedImages = body.images || [];
+        // Prefer exact uploaded array / id returned by server; fall back to diff against pre-upload IDs
+        const matchedServer =
+          body.uploaded?.[0] ||
+          (body.id ? returnedImages.find((img) => img.id === body.id) : undefined) ||
+          returnedImages.find((img) => !knownIdsBefore.has(img.id)) ||
+          returnedImages[returnedImages.length - 1];
+
+        if (returnedImages.length > 0) {
+          onChange(returnedImages);
+        }
+
+        if (matchedServer) {
+          // STRICT RULE: KEEP localPreview even AFTER server upload succeeds!
+          // It is cleared ONLY on explicit delete or unmount.
           setPendingEntries((prev) =>
             prev.map((p) =>
-              p.id === entry.id
+              p.id === entryId
                 ? {
                     ...p,
                     status: 'uploaded',
+                    uploadStatus: 'uploaded',
                     error: null,
-                    serverId: newest.id,
-                    serverUrl: normalizeMediaUrl(newest.url),
+                    uploadError: null,
+                    serverId: matchedServer.id,
+                    serverUrl: normalizeMediaUrl(matchedServer.url),
                   }
                 : p,
             ),
           );
           onNotify?.('Rasm yuklandi.', 'success');
         } else {
+          const msg = 'Server rasm URL qaytarmadi.';
           setPendingEntries((prev) =>
             prev.map((p) =>
-              p.id === entry.id ? { ...p, status: 'failed', error: 'Server rasm URL qaytarmadi.' } : p,
+              p.id === entryId
+                ? { ...p, status: 'failed', uploadStatus: 'failed', error: msg, uploadError: msg }
+                : p,
             ),
           );
         }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
-        if (!mountedRef.current || deletedPendingIdsRef.current.has(entry.id)) return;
+        if (!mountedRef.current || deletedPendingIdsRef.current.has(entryId)) return;
+        const msg = 'Tarmoq xatosi.';
         setPendingEntries((prev) =>
           prev.map((p) =>
-            p.id === entry.id ? { ...p, status: 'failed', error: 'Tarmoq xatosi.' } : p,
+            p.id === entryId
+              ? { ...p, status: 'failed', uploadStatus: 'failed', error: msg, uploadError: msg }
+              : p,
           ),
         );
         onNotify?.('Rasm yuklashda tarmoq xatosi yuz berdi.', 'error');
       } finally {
-        abortControllersRef.current.delete(entry.id);
+        inFlightIdsRef.current.delete(entryId);
+        abortControllersRef.current.delete(entryId);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -686,8 +1356,11 @@ export function ServerImageUploader({
 
     const accepted: File[] = [];
     for (const file of selected) {
-      if (!isAllowedImageFile(file)) {
-        onNotify?.('Faqat JPG, PNG, WebP yoki GIF formatdagi rasmlarni yuklash mumkin.', 'error');
+      if (!isPreviewSupportedImageFile(file)) {
+        onNotify?.(
+          'Faqat JPG, PNG, WebP, GIF, AVIF yoki HEIC/HEIF formatdagi rasmlarni yuklash mumkin.',
+          'error',
+        );
         continue;
       }
       if (file.size <= 0 || file.size > maxFileBytes) {
@@ -703,46 +1376,127 @@ export function ServerImageUploader({
     }
     if (toAdd.length === 0) return;
 
-    const created: PendingUploadEntry[] = toAdd.map((file) => {
+    for (const file of toAdd) {
       const id = generateClientMediaId('up');
-      const localPreviewUrl = URL.createObjectURL(file);
-      pendingUrlsRef.current.set(id, localPreviewUrl);
-      return {
+      const ctrl = new AbortController();
+      abortControllersRef.current.set(id, ctrl);
+      const detectedMime = detectMimeTypeFromFile(file);
+
+      const placeholder: PendingUploadEntry = {
         id,
         file,
-        localPreviewUrl,
-        mimeType: file.type || 'image/jpeg',
+        localPreview: '',
+        localPreviewUrl: '',
+        mimeType: detectedMime || file.type || 'image/jpeg',
+        filename: file.name || 'rasm',
         isGif: isGifFile(file),
+        previewStatus: 'loading',
+        previewError: null,
         status: 'local-preview',
+        uploadStatus: 'local-preview',
         error: null,
+        uploadError: null,
+        retryCount: 0,
         serverId: null,
         serverUrl: null,
-        serverImageVerified: false,
       };
-    });
+      setPendingEntries((prev) => [...prev, placeholder]);
 
-    setPendingEntries((prev) => [...prev, ...created]);
-    for (const entry of created) {
-      void uploadSingleEntry(entry);
+      void prepareLocalPreviewData(file, ctrl.signal)
+        .then((result) => {
+          if (!mountedRef.current || deletedPendingIdsRef.current.has(id)) return;
+          const canUpload = result.serverUploadSupported;
+          setPendingEntries((prev) =>
+            prev.map((p) =>
+              p.id === id
+                ? {
+                    ...p,
+                    file: result.file,
+                    localPreview: result.localPreview,
+                    localPreviewUrl: result.localPreview,
+                    mimeType: result.mimeType,
+                    isGif: result.isGif,
+                    convertedToJpeg: result.convertedToJpeg,
+                    previewStatus: result.previewStatus,
+                    previewError: result.previewError,
+                    status: canUpload ? 'local-preview' : 'failed',
+                    uploadStatus: canUpload ? 'local-preview' : 'failed',
+                    error: canUpload
+                      ? null
+                      : result.previewError || 'Bu format serverga yuklash uchun mos emas.',
+                    uploadError: canUpload
+                      ? null
+                      : result.previewError || 'Bu format serverga yuklash uchun mos emas.',
+                  }
+                : p,
+            ),
+          );
+          if (canUpload) {
+            void uploadSingleEntry(id, result.file, null);
+          } else {
+            onNotify?.(
+              result.previewError || 'Faqat JPG, PNG, WebP yoki GIF yuklash mumkin.',
+              'error',
+            );
+          }
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === 'AbortError') return;
+          if (!mountedRef.current || deletedPendingIdsRef.current.has(id)) return;
+          const msg = err instanceof Error ? err.message : 'Rasmni o‘qib bo‘lmadi.';
+          setPendingEntries((prev) =>
+            prev.map((p) =>
+              p.id === id
+                ? {
+                    ...p,
+                    previewStatus: 'failed',
+                    previewError: msg,
+                    status: 'failed',
+                    uploadStatus: 'failed',
+                    error: msg,
+                    uploadError: msg,
+                  }
+                : p,
+            ),
+          );
+        });
     }
   };
 
-  // Once a server item is rendered and verified loaded, safely drop its matching pending entry & revoke blob URL
-  const markServerImageLoaded = useCallback(
-    (serverId: number) => {
-      setPendingEntries((prev) => {
-        const match = prev.find((p) => p.status === 'uploaded' && p.serverId === serverId);
-        if (!match) return prev;
-        revokePendingUrl(match.id);
-        return prev.filter((p) => p.id !== match.id);
-      });
-    },
-    [revokePendingUrl],
-  );
+  // STRICT PRIORITY: keep localPreview cached for matching uploaded serverId
+  const getLocalPreviewForServerItem = (serverId: number): string | null => {
+    const match = pendingEntries.find((p) => p.serverId === serverId && p.localPreview);
+    return match ? match.localPreview : null;
+  };
 
-  const getFallbackUrlForServerItem = (serverId: number): string | null => {
-    const match = pendingEntries.find((p) => p.status === 'uploaded' && p.serverId === serverId);
-    return match ? match.localPreviewUrl : null;
+  const triggerPendingCanvasFallback = (entryId: string) => {
+    const entry = pendingEntries.find((p) => p.id === entryId);
+    if (!entry || entry.isGif || entry.canvasFallbackTried || !entry.localPreview) return;
+    setPendingEntries((prev) =>
+      prev.map((p) => (p.id === entryId ? { ...p, canvasFallbackTried: true } : p)),
+    );
+    void createCanvasJpegPreview(entry.localPreview, 1600, 0.88)
+      .then((converted) => {
+        if (!mountedRef.current || deletedPendingIdsRef.current.has(entryId)) return;
+        setPendingEntries((prev) =>
+          prev.map((p) =>
+            p.id === entryId
+              ? {
+                  ...p,
+                  localPreview: converted.dataUrl,
+                  localPreviewUrl: converted.dataUrl,
+                  mimeType: 'image/jpeg',
+                  previewStatus: 'ready',
+                  previewError: null,
+                  convertedToJpeg: Boolean(converted.blob),
+                }
+              : p,
+          ),
+        );
+      })
+      .catch(() => {
+        // leave error display handled by ImageWithFallback
+      });
   };
 
   const removePendingEntry = (entryId: string) => {
@@ -752,7 +1506,7 @@ export function ServerImageUploader({
       ctrl.abort();
       abortControllersRef.current.delete(entryId);
     }
-    revokePendingUrl(entryId);
+    inFlightIdsRef.current.delete(entryId);
     setPendingEntries((prev) => prev.filter((p) => p.id !== entryId));
   };
 
@@ -779,12 +1533,8 @@ export function ServerImageUploader({
         onNotify?.(body.error || 'Rasmni o‘chirib bo‘lmadi.', 'error');
         return;
       }
-      // Clean up any matching pending local fallback URL
-      setPendingEntries((prev) => {
-        const match = prev.find((p) => p.serverId === imageId);
-        if (match) revokePendingUrl(match.id);
-        return prev.filter((p) => p.serverId !== imageId);
-      });
+      // Clear matching localPreview ONLY upon explicit deletion
+      setPendingEntries((prev) => prev.filter((p) => p.serverId !== imageId));
       setLightboxIdx(null);
       if (body.images) onChange(body.images);
       else onChange(items.filter((i) => i.id !== imageId));
@@ -804,7 +1554,6 @@ export function ServerImageUploader({
         method: 'PUT',
         credentials: 'include',
         headers: buildHeaders(true),
-        // Send canonical imageIds contract matching src/routes/media.ts
         body: JSON.stringify({ imageIds: ids }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -844,25 +1593,35 @@ export function ServerImageUploader({
 
   const visiblePending = pendingEntries.filter((p) => p.status !== 'uploaded');
   const totalCount = items.length + visiblePending.length;
-  const anyUploading = visiblePending.some((p) => p.status === 'uploading' || p.status === 'local-preview');
+  const anyUploading = visiblePending.some(
+    (p) => p.status === 'uploading' || p.status === 'local-preview',
+  );
   const busy = reordering || removingId !== null;
 
   const lightboxItems = [
-    ...items.map((item, i) => ({
-      id: `srv_${item.id}`,
-      url: item.url,
-      fallbackUrl: getFallbackUrlForServerItem(item.id),
-      alt: item.fileName || `Rasm ${i + 1}`,
-      mimeType: item.mimeType,
-      isGif: isGifMedia(item.url, item.mimeType),
-    })),
-    ...visiblePending.map((p, i) => ({
-      id: p.id,
-      url: p.localPreviewUrl,
-      alt: `Yuklanayotgan rasm ${i + 1}`,
-      mimeType: p.mimeType,
-      isGif: p.isGif,
-    })),
+    ...items.map((item, i) => {
+      const localPreview = getLocalPreviewForServerItem(item.id);
+      return {
+        id: `srv_${item.id}`,
+        // Strict priority: localPreview || server url
+        url: localPreview || item.url,
+        fallbackUrl: localPreview ? item.url : null,
+        alt: item.fileName || `Rasm ${i + 1}`,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        isGif: isGifMedia(localPreview || item.url, item.mimeType, item.fileName),
+      };
+    }),
+    ...visiblePending
+      .filter((p) => Boolean(p.localPreview))
+      .map((p, i) => ({
+        id: p.id,
+        url: p.localPreview,
+        alt: p.filename || `Yuklanayotgan rasm ${i + 1}`,
+        fileName: p.filename,
+        mimeType: p.mimeType,
+        isGif: p.isGif,
+      })),
   ];
 
   return (
@@ -880,7 +1639,7 @@ export function ServerImageUploader({
       <input
         ref={inputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
+        accept={UNIVERSAL_IMAGE_ACCEPT}
         multiple
         disabled={disabled || totalCount >= maxImages}
         onChange={handleUploadInput}
@@ -891,8 +1650,10 @@ export function ServerImageUploader({
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
           {items.map((item, idx) => {
             const isRemoving = removingId === item.id;
-            const isGif = isGifMedia(item.url, item.mimeType);
-            const fallbackUrl = getFallbackUrlForServerItem(item.id);
+            const localPreview = getLocalPreviewForServerItem(item.id);
+            const displayUrl = localPreview || item.url;
+            const fallbackUrl = localPreview ? item.url : null;
+            const isGif = isGifMedia(displayUrl, item.mimeType, item.fileName);
             return (
               <div
                 key={`srv_${item.id}`}
@@ -909,10 +1670,13 @@ export function ServerImageUploader({
                   className="h-full w-full block"
                 >
                   <ImageWithFallback
-                    src={item.url}
+                    src={displayUrl}
                     fallbackSrc={fallbackUrl}
                     alt={item.fileName || `Rasm ${idx + 1}`}
-                    onLoadSuccess={() => markServerImageLoaded(item.id)}
+                    mediaId={item.id}
+                    fileName={item.fileName}
+                    sourceKind={localPreview ? 'localPreview' : 'serverUrl'}
+                    fallbackKind="serverUrl"
                     compact
                     className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                   />
@@ -986,8 +1750,8 @@ export function ServerImageUploader({
             );
           })}
 
-          {/* Pending / Uploading / Failed local previews (shown immediately!) */}
-          {visiblePending.map((entry, pIdx) => (
+          {/* Pending / Uploading / Failed local previews (universal Data URL + ImageWithFallback!) */}
+          {visiblePending.map((entry) => (
             <div
               key={entry.id}
               className={`group relative aspect-square overflow-hidden rounded-xl border bg-slate-100 dark:bg-[#111C30] ${
@@ -996,18 +1760,36 @@ export function ServerImageUploader({
                   : 'border-slate-200 dark:border-[#1E293B]'
               }`}
             >
-              <button
-                type="button"
-                onClick={() => setLightboxIdx(items.length + pIdx)}
-                className="h-full w-full block"
-                aria-label="Rasmni katta ko‘rish"
-              >
-                <img
-                  src={entry.localPreviewUrl}
-                  alt="Yuklanayotgan rasm"
-                  className="h-full w-full object-cover opacity-85"
-                />
-              </button>
+              {entry.localPreview ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = lightboxItems.findIndex((x) => x.id === entry.id);
+                    if (idx >= 0) setLightboxIdx(idx);
+                  }}
+                  className="h-full w-full block"
+                  aria-label="Rasmni katta ko‘rish"
+                >
+                  <ImageWithFallback
+                    src={entry.localPreview}
+                    alt={entry.filename || 'Yuklanayotgan rasm'}
+                    mediaId={entry.id}
+                    fileName={entry.filename}
+                    sourceKind="localPreview"
+                    compact
+                    onImageError={(info) => {
+                      if (info.stage === 'primary' && !entry.isGif && !entry.canvasFallbackTried) {
+                        triggerPendingCanvasFallback(entry.id);
+                      }
+                    }}
+                    className="h-full w-full object-cover opacity-85"
+                  />
+                </button>
+              ) : (
+                <div className="h-full w-full flex items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-emerald-500" aria-hidden="true" />
+                </div>
+              )}
 
               {entry.status === 'uploading' || entry.status === 'local-preview' ? (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[1px]">
@@ -1017,15 +1799,17 @@ export function ServerImageUploader({
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 p-1.5 text-center text-white">
                   <AlertCircle className="h-4 w-4 text-rose-400" />
                   <span className="text-[9px] leading-tight line-clamp-2">
-                    {entry.error || 'Xatolik'}
+                    {entry.error || 'Rasmni ko‘rsatib bo‘lmadi'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void uploadSingleEntry(entry)}
-                    className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500"
-                  >
-                    <RotateCcw className="h-2.5 w-2.5" /> Qayta
-                  </button>
+                  {entry.previewStatus !== 'failed' && (
+                    <button
+                      type="button"
+                      onClick={() => void uploadSingleEntry(entry.id, entry.file, entry.serverId)}
+                      className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" /> Qayta yuklash
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1072,12 +1856,14 @@ export function ServerImageUploader({
           ) : (
             <ImagePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           )}
-          {anyUploading ? `Yuklanmoqda (${totalCount}/${maxImages})` : `Rasm qo‘shish (${totalCount}/${maxImages})`}
+          {anyUploading
+            ? `Yuklanmoqda (${totalCount}/${maxImages})`
+            : `Rasm qo‘shish (${totalCount}/${maxImages})`}
         </button>
       )}
 
       <MediaLightbox
-        open={lightboxIdx !== null}
+        open={lightboxIdx !== null && lightboxItems.length > 0}
         initialIndex={lightboxIdx ?? 0}
         onClose={() => setLightboxIdx(null)}
         title="E’lon rasmlari"
@@ -1107,7 +1893,9 @@ export function ListingImageGallery({
 
   if (images.length === 0) {
     return (
-      <div className={`w-full rounded-2xl bg-slate-100 dark:bg-[#111C30] flex items-center justify-center text-xs text-slate-400 ${className}`}>
+      <div
+        className={`w-full rounded-2xl bg-slate-100 dark:bg-[#111C30] flex items-center justify-center text-xs text-slate-400 ${className}`}
+      >
         Rasm mavjud emas
       </div>
     );
@@ -1118,7 +1906,9 @@ export function ListingImageGallery({
 
   return (
     <div className="space-y-2.5">
-      <div className={`group relative w-full overflow-hidden rounded-2xl bg-slate-100 dark:bg-[#111C30] ${className}`}>
+      <div
+        className={`group relative w-full overflow-hidden rounded-2xl bg-slate-100 dark:bg-[#111C30] ${className}`}
+      >
         <button
           type="button"
           onClick={() => setLightboxOpen(true)}
@@ -1128,6 +1918,8 @@ export function ListingImageGallery({
           <ImageWithFallback
             src={currentUrl}
             alt={`${alt} (${safeIdx + 1}/${images.length})`}
+            fileName={`${alt}-${safeIdx + 1}`}
+            sourceKind="serverUrl"
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           />
         </button>
@@ -1177,7 +1969,7 @@ export function ListingImageGallery({
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
           {images.map((url, idx) => (
             <button
-              key={`${url}-${idx}`}
+              key={`${url.slice(0, 60)}-${idx}`}
               type="button"
               onClick={() => setActiveIdx(idx)}
               className={`relative h-14 w-16 shrink-0 overflow-hidden rounded-xl border-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
@@ -1189,6 +1981,8 @@ export function ListingImageGallery({
               <ImageWithFallback
                 src={url}
                 alt={`${alt} miniatura ${idx + 1}`}
+                fileName={`${alt}-${idx + 1}`}
+                sourceKind="serverUrl"
                 compact
                 className="h-full w-full object-cover"
               />
@@ -1203,9 +1997,10 @@ export function ListingImageGallery({
         onClose={() => setLightboxOpen(false)}
         title={alt}
         items={images.map((url, i) => ({
-          id: `gal_${i}_${url}`,
+          id: `gal_${i}_${url.slice(0, 48)}`,
           url,
           alt: `${alt} (${i + 1}/${images.length})`,
+          fileName: `${alt}-${i + 1}`,
           isGif: isGifMedia(url),
         }))}
       />

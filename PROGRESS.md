@@ -157,3 +157,18 @@
    - `POST`/`PUT` (`webapp.ts` va `client-admin.ts`) qat’iy obmen invariantlarini tekshiradi; `POST`/`PUT`/`pay-balance` javoblariga signed `images`/`imageItems` qo‘shildi.
    - Bozor filtrida `AbortController` + request sequence guard, `Yana yuklash` va `Filtrlarni tozalash`, edit modalda `Faqat obmen` toggle, barcha kartalar/preview/detail/confirm modallarda aniq `Faqat obmen` / `Obmen mumkin` badgelari ulandi.
 4. **Tekshiruv**: Pure Node unit testlar (`ALL_UNIT_TESTS_PASSED`), `tsc --noEmit` va `vite build` o‘tdi. `SQL_HOST` bu muhitda berilmagani uchun jonli PostgreSQL/Telegram E2E tekshirilmagan.
+
+## v2.26.0 — Universal WebApp Media Preview, Upload va Lightbox ta’miri (2026-12-31)
+1. **Universal `FileReader.readAsDataURL` & MIME xavfsizligi (`src/lib/media-url.ts`, `src/components/ImageUploader.tsx`)**:
+   - `normalizeMediaUrl`: xavfsiz raster `data:image/(jpeg|jpg|png|webp|gif|avif|heic|heif);base64,...` ruxsat etildi; `data:image/svg+xml`, `data:text/html`, `javascript:`, `vbscript:`, `file:` qat’iy bloklangan. `buildRetryMediaUrl` `data:` va `blob:` URL larni o‘zgartirmaydi.
+   - `detectMimeTypeFromFile`, `isServerAcceptedImageMime`, `isPreviewSupportedImageFile`, `isHeicHeifOrAvif`, `formatUrlForLog`, kengaytirilgan `isGifMedia(url, mimeType, fileName)`.
+   - `ImageUploader.tsx`: barcha `URL.createObjectURL` chaqiruvlari olib tashlandi; `useLocalMediaPreviewController` (`FileReader.readAsDataURL`), 16-bayt magic-bytes tekshiruvi, `createCanvasJpegPreview` (GIF’ga hech qachon qo‘llanilmaydi), HEIC/HEIF/AVIF real JPEG konvertatsiya (dekod bo‘lmasa halol o‘zbekcha xatolik), `ServerImageUploader` da upload tugagandan keyin ham `localPreview` saqlanishi (`src={localPreview || item.url}`), pre-upload ID diff / `body.uploaded[0]` mosligi va hamma joyda `ImageWithFallback`.
+2. **Backend Media Endpoint (`src/lib/image-storage.ts`, `src/routes/media.ts`)**:
+   - `GET /api/v1/media/:imageId` aliasi `GET /api/v1/listing-images/:imageId` bilan bir xil handler’ga ulandi; `POST /listings/:listingId/images` javobiga `uploaded` massivi va top-level convenience maydonlari qo‘shildi.
+   - MIME tartibi: magic bytes → DB `mimeType` → filename extension; `Content-Disposition: inline`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: cross-origin`, `Content-Length`, `ETag`, ochiq `ACTIVE` uchun `public, max-age=31536000, immutable` (`private, max-age=600` xususiy qatorlar uchun).
+3. **Diagnostika & Lightbox (`src/components/ui.tsx`, `src/components/webapp/MediaLightbox.tsx`, `src/pages/WebAppMarketplace.tsx`)**:
+   - `ImageWithFallback`: strukturaviy `console.error` (truncated URL bilan), `Rasmni ko‘rsatib bo‘lmadi` + `Qayta yuklash` (compact rejimda ham), cheklangan 1-bosqichli fallback.
+   - `MediaLightbox`: rasmga bosish modalni yopmaydi (`stopPropagation`), `fileName` va truncated `key`, GIF animatsiya saqlanadi.
+   - `WebAppMarketplace.tsx`: `useLocalMediaPreviewController` ulandi, `submitListingCore` `previewStatus === 'loading'` va server qabul qilmaydigan formatlarni tekshirib `item.file` (konvertatsiya qilingan real JPEG) ni yuboradi.
+4. **Tekshiruv**: `MEDIA_URL_UNIT_TESTS_PASSED`, `IMAGE_STORAGE_UNIT_TESTS_PASSED`, `tsc --noEmit` va `vite build` muvaffaqiyatli o‘tdi. `SQL_HOST` va real Android/iOS Telegram WebView qurilmalari ushbu konteynerda mavjud emasligi sababli jonli DB va qurilma E2E testlari bajarilmagan (`PARTIAL`).
+

@@ -40,7 +40,7 @@ import {
   ListingImageGallery,
   LocalImageUploader,
   ServerImageUploader,
-  useStableLocalMediaPreviews,
+  useLocalMediaPreviewController,
   type ListingImageItem,
 } from '../components/ImageUploader.tsx';
 import {
@@ -66,6 +66,10 @@ import {
   toggleExchangeAllowed,
   toggleExchangeOnly,
 } from '../lib/exchange.ts';
+import {
+  detectMimeTypeFromFile,
+  isServerAcceptedImageMime,
+} from '../lib/media-url.ts';
 import {
   formatDateTime,
   formatUzs,
@@ -366,8 +370,9 @@ export default function WebAppMarketplace() {
     paymentMethod: 'HAMYON' as 'BALANCE' | 'HAMYON',
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const localMedia = useStableLocalMediaPreviews(selectedFiles);
-  const previewUrl = localMedia[0]?.localPreviewUrl || '';
+  const localMediaController = useLocalMediaPreviewController(selectedFiles);
+  const localMedia = localMediaController.items;
+  const previewUrl = localMedia[0]?.localPreview || '';
   const [addMode, setAddMode] = useState<'edit' | 'preview'>('edit');
   const formRef = useRef<HTMLFormElement | null>(null);
   const submittingRef = useRef(false);
@@ -989,6 +994,25 @@ export default function WebAppMarketplace() {
       push('Maksimal 8 ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.', 'error');
       return;
     }
+    if (!isBuy && localMedia.some((m) => m.previewStatus === 'loading')) {
+      setAddMode('edit');
+      push('Rasmlar tayyorlanmoqda. Iltimos, 1–2 soniya kutib qayta bosing.', 'info');
+      return;
+    }
+    if (
+      !isBuy &&
+      localMedia.some(
+        (m) => !m.serverUploadSupported || !isServerAcceptedImageMime(detectMimeTypeFromFile(m.file)),
+      )
+    ) {
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
+      setAddMode('edit');
+      push(
+        'Ba’zi rasmlar server qabul qilmaydigan formatda (masalan, o‘girilmagan HEIC/AVIF). JPG, PNG, WebP yoki GIF tanlang.',
+        'error',
+      );
+      return;
+    }
 
     const effectiveTitle = isBuy
       ? trimmedTitle.length >= 4
@@ -1037,8 +1061,8 @@ export default function WebAppMarketplace() {
         }
         formData.append('description', form.description);
         formData.append('paymentMethod', chosenPaymentMethod);
-        for (const file of selectedFiles) {
-          formData.append('images', file);
+        for (const item of localMedia) {
+          formData.append('images', item.file);
         }
 
         res = await fetch(`/api/v1/webapp/${activeSlug}/listings`, {
@@ -1113,6 +1137,7 @@ export default function WebAppMarketplace() {
     parsedFormPrice,
     push,
     selectedFiles,
+    localMedia,
     openPaymentView,
     ensureListingPaymentOrder,
   ]);
@@ -2149,6 +2174,8 @@ export default function WebAppMarketplace() {
                     <LocalImageUploader
                       files={selectedFiles}
                       previews={localMedia}
+                      onRetryPreview={localMediaController.retryPreview}
+                      onCanvasFallback={localMediaController.triggerCanvasFallback}
                       onChange={setSelectedFiles}
                       disabled={submitting}
                       onWarning={(msg) => push(msg, 'info')}
@@ -3043,13 +3070,16 @@ export default function WebAppMarketplace() {
         initialIndex={0}
         onClose={() => setPreviewLightboxOpen(false)}
         title={form.title || 'E’lon ko‘rinishi'}
-        items={localMedia.map((item, idx) => ({
-          id: item.id,
-          url: item.localPreviewUrl,
-          alt: `Rasm ${idx + 1}`,
-          mimeType: item.mimeType,
-          isGif: item.isGif,
-        }))}
+        items={localMedia
+          .filter((item) => Boolean(item.localPreview))
+          .map((item, idx) => ({
+            id: item.id,
+            url: item.localPreview,
+            alt: item.filename || `Rasm ${idx + 1}`,
+            fileName: item.filename,
+            mimeType: item.mimeType,
+            isGif: item.isGif,
+          }))}
       />
 
       <MediaLightbox

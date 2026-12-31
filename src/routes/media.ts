@@ -15,7 +15,9 @@ import { decryptSecret, sha256Hex, verifyAccessToken, verifyTelegramInitData } f
 import {
   countListingImages,
   deleteListingImageById,
+  detectAnyImageMimeFromMagicBytes,
   getListingImagesMeta,
+  inferImageMimeFromFileName,
   MAX_LISTING_IMAGE_BYTES,
   MAX_LISTING_IMAGES,
   reorderListingImages,
@@ -259,6 +261,19 @@ async function handleUploadListingImages(req: Request, res: Response, listingId:
   }
 
   const images = await getListingImagesMeta(listing.tenantId, listing.id, true);
+  const uploaded = saved.map((meta) => {
+    const matched = images.find((im) => im.id === meta.id);
+    return {
+      id: meta.id,
+      url: matched?.url || `/api/v1/media/${meta.id}`,
+      publicUrl: `/api/v1/media/${meta.id}`,
+      mimeType: meta.mimeType,
+      filename: meta.fileName,
+      fileName: meta.fileName,
+      size: meta.fileSize,
+      fileSize: meta.fileSize,
+    };
+  });
   broadcastToTenant(listing.tenantId, 'listing:updated', { listingId: listing.id, status: listing.status }, true);
 
   res.status(201).json({
@@ -272,6 +287,16 @@ async function handleUploadListingImages(req: Request, res: Response, listingId:
           ? rejectedErrors.join(' ')
           : null,
     images,
+    uploaded,
+    ...(uploaded[0]
+      ? {
+          id: uploaded[0].id,
+          url: uploaded[0].url,
+          mimeType: uploaded[0].mimeType,
+          filename: uploaded[0].filename,
+          size: uploaded[0].size,
+        }
+      : {}),
   });
 }
 
@@ -362,8 +387,9 @@ router.put('/listings/:listingId/images/reorder', async (req, res) => {
   res.json({ ok: true, images: out.images });
 });
 
-// Serve real binary image from PostgreSQL BYTEA with strict tenant isolation & cache headers
-router.get('/listing-images/:imageId', async (req, res) => {
+// Serve real binary image from PostgreSQL BYTEA with strict tenant isolation,
+// magic-bytes-first MIME detection, Content-Disposition: inline & cache headers.
+async function handleServeListingImage(req: Request, res: Response) {
   const imageId = Number(req.params['imageId']);
   if (!Number.isInteger(imageId) || imageId <= 0) {
     res.status(400).json({ error: 'Rasm ID noto‘g‘ri.' });
@@ -406,6 +432,7 @@ router.get('/listing-images/:imageId', async (req, res) => {
     .where(eq(tenants.id, row.tenantId))
     .limit(1);
 
+  // Only ACTIVE listings under ACTIVE tenants are publicly readable by <img> without auth
   const isPublicActive = listing.status === 'ACTIVE' && tenant?.status === 'ACTIVE';
   if (!isPublicActive) {
     const expRaw = typeof req.query['exp'] === 'string' ? req.query['exp'] : undefined;
@@ -422,19 +449,31 @@ router.get('/listing-images/:imageId', async (req, res) => {
 
   if (row.imageData && row.imageData.length > 0) {
     const buf = Buffer.isBuffer(row.imageData) ? row.imageData : Buffer.from(row.imageData);
+    // Strict MIME resolution order: 1. magic bytes -> 2. DB verified mimeType -> 3. filename extension
+    const detectedMime = detectAnyImageMimeFromMagicBytes(buf);
+    const dbMime =
+      row.mimeType && /^image\/(?:jpeg|png|webp|gif|avif|heic|heif)$/i.test(row.mimeType.trim())
+        ? row.mimeType.trim().toLowerCase()
+        : null;
+    const extMime = inferImageMimeFromFileName(row.fileName);
+    const resolvedMime = detectedMime || dbMime || extMime || 'image/jpeg';
+
     const etag = `"img-${row.id}-${buf.length}"`;
     if (req.headers['if-none-match'] === etag) {
       res.status(304).end();
       return;
     }
-    res.setHeader('Content-Type', row.mimeType || 'image/jpeg');
+
+    res.setHeader('Content-Type', resolvedMime);
+    res.setHeader('Content-Disposition', 'inline');
     res.setHeader('Content-Length', String(buf.length));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('ETag', etag);
+    // listing_images rows are append-only/delete-only (binary content never mutates under the same ID)
     res.setHeader(
       'Cache-Control',
-      isPublicActive ? 'public, max-age=86400, immutable' : 'private, max-age=600',
+      isPublicActive ? 'public, max-age=31536000, immutable' : 'private, max-age=600',
     );
     res.status(200).end(buf);
     return;
@@ -449,7 +488,10 @@ router.get('/listing-images/:imageId', async (req, res) => {
   }
 
   res.status(404).json({ error: 'Rasm ma’lumoti topilmadi.' });
-});
+}
+
+router.get('/listing-images/:imageId', handleServeListingImage);
+router.get('/media/:imageId', handleServeListingImage);
 
 // Delete a single image
 router.delete('/listing-images/:imageId', async (req, res) => {

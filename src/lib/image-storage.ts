@@ -74,6 +74,55 @@ export function detectImageMimeFromMagicBytes(buf: Buffer): AllowedImageMime | n
   return null;
 }
 
+/**
+ * Extended magic-bytes detection used for serving GET responses accurately.
+ * Supports JPEG, PNG, GIF, WebP, AVIF, HEIC, and HEIF.
+ * Never returns HTML, SVG, JS, or PDF.
+ */
+export function detectAnyImageMimeFromMagicBytes(buf: Buffer): string | null {
+  const core = detectImageMimeFromMagicBytes(buf);
+  if (core) return core;
+  if (!buf || buf.length < 12) return null;
+
+  // ISO BMFF containers (AVIF / HEIC / HEIF): bytes 4..8 == 'ftyp', brand at 8..12
+  const ftyp = buf.subarray(4, 8).toString('ascii');
+  if (ftyp === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('ascii').toLowerCase();
+    if (brand === 'avif' || brand === 'avis' || brand === 'avio') return 'image/avif';
+    if (brand === 'heic' || brand === 'heix' || brand === 'hevc' || brand === 'hevx') return 'image/heic';
+    if (brand === 'heif' || brand === 'heim' || brand === 'heis' || brand === 'mif1' || brand === 'msf1') {
+      return 'image/heif';
+    }
+  }
+  return null;
+}
+
+export function inferImageMimeFromFileName(fileName: string | null | undefined): string | null {
+  const lower = (fileName || '').trim().toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  if (dot < 0) return null;
+  const ext = lower.slice(dot + 1);
+  switch (ext) {
+    case 'jpg':
+    case 'jpeg':
+      return 'image/jpeg';
+    case 'png':
+      return 'image/png';
+    case 'webp':
+      return 'image/webp';
+    case 'gif':
+      return 'image/gif';
+    case 'avif':
+      return 'image/avif';
+    case 'heic':
+      return 'image/heic';
+    case 'heif':
+      return 'image/heif';
+    default:
+      return null;
+  }
+}
+
 function extForMime(mime: AllowedImageMime): string {
   switch (mime) {
     case 'image/png':

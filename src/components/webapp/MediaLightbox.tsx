@@ -8,6 +8,7 @@ export interface LightboxMediaItem {
   url: string;
   fallbackUrl?: string | null;
   alt?: string;
+  fileName?: string | null;
   mimeType?: string;
   isGif?: boolean;
 }
@@ -166,7 +167,10 @@ export function MediaLightbox({
           </button>
         )}
 
-        <div className="max-h-full max-w-full flex items-center justify-center overflow-hidden rounded-2xl">
+        <div
+          className="max-h-full max-w-full flex items-center justify-center overflow-hidden rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
           {isVideo ? (
             <video
               key={displayUrl}
@@ -177,9 +181,11 @@ export function MediaLightbox({
             />
           ) : (
             <ImageWithFallback
-              key={`${current.id ?? safeIndex}-${currentUrl}`}
+              key={`${current.id ?? safeIndex}-${currentUrl.slice(0, 80)}`}
               src={current.url}
               fallbackSrc={current.fallbackUrl}
+              mediaId={current.id ?? safeIndex}
+              fileName={current.fileName ?? current.alt}
               alt={current.alt || title || `Media ${safeIndex + 1}`}
               className="max-h-[76vh] max-w-full w-auto h-auto rounded-2xl object-contain"
             />
@@ -220,6 +226,8 @@ export function MediaLightbox({
               <ImageWithFallback
                 src={item.url}
                 fallbackSrc={item.fallbackUrl}
+                mediaId={item.id ?? idx}
+                fileName={item.fileName ?? item.alt}
                 alt={item.alt || `Miniatura ${idx + 1}`}
                 compact
                 className="h-full w-full object-cover"
