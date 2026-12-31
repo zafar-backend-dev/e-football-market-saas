@@ -18,7 +18,7 @@ import {
   webhookLogs,
 } from '../db/schema.ts';
 import { decryptSecret, generateCode, normalizeUzsPrice } from './crypto.ts';
-import { getRequestBaseUrl } from './config-store.ts';
+import { getRequestBaseUrl, getRuntimeSetting, isPreviewOnlyHost } from './config-store.ts';
 import { PaymentOrchestrator } from './hamyon-engine.ts';
 import {
   countListingImages,
@@ -448,6 +448,110 @@ async function promptForStep(
   }
 }
 
+export interface ListingPaymentWebAppUrlResult {
+  ok: true;
+  url: string;
+  source: 'frontend_public_url' | 'webapp_domain';
+}
+
+export interface ListingPaymentWebAppUrlError {
+  ok: false;
+  reason: string;
+}
+
+const TENANT_SLUG_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$/;
+const SCHEME_PREFIX_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/**
+ * Builds the tenant-scoped User WebApp payment URL strictly from DB platform settings.
+ * Priority: 1) platform.frontend_public_url, 2) platform.webapp_domain (auto https:// when scheme absent).
+ * Rejects empty, non-HTTPS, preview/local hosts, and invalid tenant slugs.
+ */
+export function buildListingPaymentWebAppUrl(params: {
+  frontendPublicUrl?: string | null;
+  webappDomain?: string | null;
+  tenantSlug?: string | null;
+  listingId?: number | null;
+}): ListingPaymentWebAppUrlResult | ListingPaymentWebAppUrlError {
+  const slug = (params.tenantSlug ?? '').trim();
+  if (!slug || !TENANT_SLUG_REGEX.test(slug)) {
+    return { ok: false, reason: 'TENANT_SLUG_INVALID' };
+  }
+
+  const rawFrontend = (params.frontendPublicUrl ?? '').trim();
+  const rawDomain = (params.webappDomain ?? '').trim();
+
+  let candidate = '';
+  let source: 'frontend_public_url' | 'webapp_domain';
+  if (rawFrontend) {
+    candidate = rawFrontend;
+    source = 'frontend_public_url';
+  } else if (rawDomain) {
+    candidate = SCHEME_PREFIX_REGEX.test(rawDomain) ? rawDomain : `https://${rawDomain}`;
+    source = 'webapp_domain';
+  } else {
+    return { ok: false, reason: 'PLATFORM_WEBAPP_URL_MISSING' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, reason: 'PLATFORM_WEBAPP_URL_INVALID' };
+  }
+
+  if (parsed.protocol !== 'https:' || !parsed.hostname) {
+    return { ok: false, reason: 'PLATFORM_WEBAPP_URL_NOT_HTTPS' };
+  }
+  if (isPreviewOnlyHost(parsed.toString())) {
+    return { ok: false, reason: 'PLATFORM_WEBAPP_URL_PREVIEW_OR_LOCAL' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: 'PLATFORM_WEBAPP_URL_HAS_CREDENTIALS' };
+  }
+
+  const cleanBasePath = parsed.pathname.replace(/\/+$/, '');
+  const fullPath = `${cleanBasePath}/webapp/${encodeURIComponent(slug)}`;
+  const search = new URLSearchParams();
+  if (
+    typeof params.listingId === 'number' &&
+    Number.isInteger(params.listingId) &&
+    params.listingId > 0
+  ) {
+    search.set('tab', 'my');
+    search.set('listingId', String(params.listingId));
+  } else {
+    search.set('tab', 'balance');
+  }
+
+  return {
+    ok: true,
+    url: `${parsed.origin}${fullPath}?${search.toString()}`,
+    source,
+  };
+}
+
+export function buildListingPreviewReplyMarkup(
+  paymentWebAppUrl: string | null,
+): Record<string, unknown> {
+  const navRow = [
+    { text: '🔙 Orqaga', callback_data: 'fsm:back' },
+    { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
+  ];
+  if (!paymentWebAppUrl) {
+    return { inline_keyboard: [navRow] };
+  }
+  return {
+    inline_keyboard: [
+      [{ text: "💳 To'lov qilish", web_app: { url: paymentWebAppUrl } }],
+      navRow,
+    ],
+  };
+}
+
+export const LISTING_READY_PAYMENT_PROMPT =
+  "To'lovni amalga oshirish uchun quyidagi «To'lov qilish» tugmasini bosing. To'lov tasdiqlangach e'loningiz moderatsiyaga yuboriladi.";
+
 async function sendListingPreview(
   token: string,
   chatId: string,
@@ -520,23 +624,61 @@ async function sendListingPreview(
     .limit(1);
   const balanceUzs = bal?.amountUzs ?? 0;
 
+  const [tenantRow] = await db
+    .select({ slug: tenants.slug })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+
+  const urlResult = buildListingPaymentWebAppUrl({
+    frontendPublicUrl: getRuntimeSetting('platform.frontend_public_url'),
+    webappDomain: getRuntimeSetting('platform.webapp_domain'),
+    tenantSlug: tenantRow?.slug,
+    listingId: listing.id,
+  });
+
+  if (!urlResult.ok) {
+    const safeReason = urlResult.reason;
+    console.error('[telegram-bot] listing payment WebApp URL unavailable', {
+      tenantId,
+      botId: bot.id,
+      listingId: listing.id,
+      reason: safeReason,
+    });
+    try {
+      await db.insert(webhookLogs).values({
+        tenantId,
+        botId: bot.id,
+        eventType: 'webapp_payment_url_missing',
+        statusCode: 500,
+        payloadSummary: `E'lon #${listing.id} uchun to'lov WebApp havolasi shakllantirilmadi (${safeReason}).`,
+        error: safeReason,
+      });
+    } catch {
+      // Do not break user notification if logging fails
+    }
+
+    await telegramSendMessage(
+      token,
+      chatId,
+      `<b>📋 E’lon tayyor!</b>\n\n` +
+        `E’lon joylash to‘lovi: <b>${formatPriceText(feeUzs)}</b>\n` +
+        `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n\n` +
+        `⚠️ Hozircha to'lov sahifasi havolasi sozlanmaganligi sababli WebApp tugmasini ochib bo'lmadi. ` +
+        `E'loningiz qoralama sifatida saqlandi — birozdan so'ng qayta urinib ko'ring yoki administratorga murojaat qiling.`,
+      buildListingPreviewReplyMarkup(null),
+    );
+    return;
+  }
+
   await telegramSendMessage(
     token,
     chatId,
     `<b>📋 E’lon tayyor!</b>\n\n` +
       `E’lon joylash to‘lovi: <b>${formatPriceText(feeUzs)}</b>\n` +
       `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n\n` +
-      `To‘lov usulini tanlang. To‘lov tasdiqlangach e’loningiz moderatsiyaga yuboriladi.`,
-    {
-      inline_keyboard: [
-        [{ text: `💰 Balansdan to‘lash (${feeUzs.toLocaleString('uz-UZ')} so‘m)`, callback_data: `fsm:pay_bal:${listing.id}` }],
-        [{ text: '💳 Hamyon API orqali to‘lash', callback_data: `fsm:pay_hamyon:${listing.id}` }],
-        [
-          { text: '🔙 Orqaga', callback_data: 'fsm:back' },
-          { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
-        ],
-      ],
-    },
+      LISTING_READY_PAYMENT_PROMPT,
+    buildListingPreviewReplyMarkup(urlResult.url),
   );
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -162,15 +162,46 @@ const CANCELLABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODER
 const OPEN_PAYMENT_STATUSES = new Set(['PENDING', 'WAITING', 'PREPARE', 'CREATED', 'CANCEL_REQUESTED']);
 const TOPUP_PRESETS = [10000, 25000, 50000, 100000];
 
+function resolveTabFromQuery(raw: string | null): WebTab | null {
+  switch ((raw || '').trim().toLowerCase()) {
+    case 'home':
+    case 'market':
+      return 'home';
+    case 'add':
+      return 'add';
+    case 'my':
+    case 'mine':
+      return 'mine';
+    case 'balance':
+      return 'balance';
+    case 'admins':
+      return 'admins';
+    case 'prices':
+      return 'prices';
+    default:
+      return null;
+  }
+}
+
+function parsePositiveInt(raw: string | null): number | null {
+  if (!raw || !/^\d+$/.test(raw.trim())) return null;
+  const n = Number(raw.trim());
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 export default function WebAppMarketplace() {
   const { slug } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { theme, toggleTheme } = useAuth();
   const { toasts, push, dismiss } = useToasts();
 
+  const initialQueryTab = resolveTabFromQuery(searchParams.get('tab'));
+  const highlightListingId = parsePositiveInt(searchParams.get('listingId'));
+
   const [tenants, setTenants] = useState<PublicTenant[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>(slug || '');
-  const [tab, setTab] = useState<WebTab>('home');
+  const [tab, setTab] = useState<WebTab>(initialQueryTab ?? 'home');
 
   // Memory-only session token (NEVER persisted in localStorage or URL query string!)
   const [sessionToken, setSessionToken] = useState<string>('');
@@ -264,6 +295,16 @@ export default function WebAppMarketplace() {
 
   // My listings filter & edit modal
   const [mineFilter, setMineFilter] = useState<MineFilter>('ALL');
+
+  useEffect(() => {
+    const qTab = resolveTabFromQuery(searchParams.get('tab'));
+    if (qTab) {
+      setTab(qTab);
+      if (qTab === 'mine' && highlightListingId) {
+        setMineFilter('ALL');
+      }
+    }
+  }, [searchParams, highlightListingId]);
   const [editingListing, setEditingListing] = useState<MarketplaceListing | null>(null);
   const [editDraft, setEditDraft] = useState({
     title: '',
@@ -1735,10 +1776,23 @@ export default function WebAppMarketplace() {
                 {filteredMyListings.map((l) => {
                   const canEdit = EDITABLE_STATUSES.has(l.status);
                   const canCancel = CANCELLABLE_STATUSES.has(l.status);
+                  const isHighlighted = highlightListingId !== null && l.id === highlightListingId;
                   return (
-                    <div key={l.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col">
+                    <div
+                      key={l.id}
+                      className={`rounded-xl border bg-white dark:bg-slate-900 overflow-hidden flex flex-col transition-shadow ${
+                        isHighlighted
+                          ? 'border-emerald-500 ring-2 ring-emerald-500/60'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
                       <div className="relative h-36 w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
                         <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-full w-full object-cover" />
+                        {isHighlighted && (
+                          <span className="absolute top-2 left-2 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            To‘lov uchun tanlangan
+                          </span>
+                        )}
                         {l.images.length > 1 && (
                           <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
                             <Images className="h-3 w-3" /> {l.images.length}

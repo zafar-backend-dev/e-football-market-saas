@@ -21,3 +21,11 @@
 5. **Live Preview & Safe-area**: `Tahrirlash | Ko‘rinishi` mobil switch, desktop sticky live preview karta, Telegram `safeAreaInset`/`contentSafeAreaInset` sinxronizatsiyasi (`offEvent` cleanup), `overflow-x-hidden` va `pb-28`+safe-area.
 6. **Backend/Auth**: Hech bir backend API, multipart kontrakt, `efm_webapp_sid` yoki `initData` mantiqiga tegilmadi.
 
+## v2.9.1 — E’lon to‘lovi uchun yagona Telegram WebApp tugmasi (2026-12-31)
+1. **«E’lon tayyor!» inline tugmalari**: `💰 Balansdan to‘lash (...)` va `💳 Hamyon API orqali to‘lash` tugmalari `sendListingPreview` dan olib tashlandi; o‘rniga faqat bitta `💳 To'lov qilish` inline `web_app` tugmasi va yangi izoh matni qo‘shildi. `🔙 Orqaga` (`fsm:back`) va `❌ Bekor qilish` (`fsm:cancel`) saqlandi.
+2. **Dinamik URL va xavfsizlik**: `buildListingPaymentWebAppUrl` (`platform.frontend_public_url` → `platform.webapp_domain`), HTTPS/non-preview/slug validatsiyasi, tenant izolyatsiyasi (`/webapp/<slug>?tab=my&listingId=<id>` yoki `?tab=balance`). URL bo‘sh/noto‘g‘ri bo‘lsa `web_app` va eski tugmalar chiqarilmaydi, `webhookLogs` ga xavfsiz qayd yoziladi va FSM/qoralama saqlanadi.
+3. **WebApp query navigatsiya**: `src/pages/WebAppMarketplace.tsx` `?tab=` va `?listingId=` ni o‘qiydi (auth uchun ishonilmaydi; faqat autentifikatsiyalangan foydalanuvchining o‘z e’loni ajratib ko‘rsatiladi).
+4. **Mavjud to‘lov mantiqlari**: Balansdan to‘lash, Hamyon API, top-up va callback handlerlar o‘zgartirilmadi.
+5. **Hujjatlar**: `AGENTS.md` (6-qoidaga tor istisno), `src/lib/knowledge-center.ts` (`v2.9.1`, `ADR-016`, `v2.7.0` eslatma), `PROGRESS.md`, `DECISIONS.md` yangilandi.
+
+
