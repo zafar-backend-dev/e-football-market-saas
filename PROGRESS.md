@@ -114,6 +114,11 @@
 1. **2-qatorli inline tugmalar (`src/lib/telegram.ts`)**: `buildChannelSoldInlineKeyboard(botUsername, miniAppShortName?)` yangilandi — 1-qator keng: `🛍 Boshqa e'lonlar` (`https://t.me/<bot>/<shortName>`, `miniAppShortName` bo‘lmasa default `market`), 2-qator keng: `➕ E’lon berish` (`https://t.me/<bot>?start=new_listing`). `botUsername` boshidagi `@` olib tashlanadi va `miniAppShortName` xavfsiz tekshiriladi (`sanitizeMiniAppShortName`).
 2. **Integratsiya (`src/lib/telegram-bot-engine.ts`)**: `markChannelListingAsSold` ixtiyoriy `tenant.miniAppShortName` parametrini qabul qilib `buildChannelSoldInlineKeyboard` ga uzatadi.
 
+## v2.21.0 — Faol kanal e’lonlari ostida `🛍 Boshqa e'lonlar` Direct Link Mini App tugmasi (2026-12-31)
+1. **3-qatorli faol inline tugmalar (`src/lib/telegram.ts`)**: `buildChannelListingInlineKeyboard` yangilandi — 1-qator yonma-yon: `💬 Sotuvchiga yozish` va `🛡 Garant orqali`, 2-qator keng: `🛍 Boshqa e'lonlar` (`https://t.me/<bot>/<shortName>`, ixtiyoriy `miniAppShortName`, default `market`), 3-qator keng: `➕ E’lon berish` (`https://t.me/<bot>?start=new_listing`). `botUsername`, `sellerUsername` va `garantUsername` boshidagi `@` tozalanadi.
+2. **Moslik**: `buildChannelSoldInlineKeyboard` (`✅ #SOTILDI`) o‘zgarishsiz qoldi (1-qator: `🛍 Boshqa e'lonlar`, 2-qator: `➕ E’lon berish`).
+
+
 
 
 

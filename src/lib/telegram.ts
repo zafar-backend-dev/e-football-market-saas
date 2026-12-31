@@ -1417,17 +1417,20 @@ function sanitizeChannelTgUsername(raw: string | null | undefined): string | nul
  * Telegram Bot API forbids `web_app` buttons inside channels, so every button uses `url`.
  *
  * Row 1 (side-by-side): `💬 Sotuvchiga yozish` | `🛡 Garant orqali`
- * Row 2 (full-width):   `➕ E’lon berish`
+ * Row 2 (full-width):   `🛍 Boshqa e'lonlar` (`https://t.me/<bot>/<shortName>`, default `market`)
+ * Row 3 (full-width):   `➕ E’lon berish`
  */
 export function buildChannelListingInlineKeyboard(params: {
   listingCode: string;
   sellerUsername?: string | null;
   garantUsername?: string | null;
   botUsername?: string | null;
+  miniAppShortName?: string | null;
 }): Record<string, unknown> | undefined {
-  const safeSeller = sanitizeChannelTgUsername(params.sellerUsername);
-  const safeGarant = sanitizeChannelTgUsername(params.garantUsername);
-  const safeBot = sanitizeChannelTgUsername(params.botUsername);
+  const safeSeller = sanitizeChannelTgUsername((params.sellerUsername || '').replace(/^@/, ''));
+  const safeGarant = sanitizeChannelTgUsername((params.garantUsername || '').replace(/^@/, ''));
+  const safeBot = sanitizeChannelTgUsername((params.botUsername || '').replace(/^@/, ''));
+  const shortName = sanitizeMiniAppShortName(params.miniAppShortName);
   const safeStartCode = (params.listingCode || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '')
@@ -1455,6 +1458,9 @@ export function buildChannelListingInlineKeyboard(params: {
   const inline_keyboard: Array<Array<{ text: string; url: string }>> = [];
   if (row1.length > 0) inline_keyboard.push(row1);
   if (safeBot) {
+    inline_keyboard.push([
+      { text: "🛍 Boshqa e'lonlar", url: `https://t.me/${safeBot}/${shortName}` },
+    ]);
     inline_keyboard.push([
       { text: '➕ E’lon berish', url: `https://t.me/${safeBot}?start=new_listing` },
     ]);

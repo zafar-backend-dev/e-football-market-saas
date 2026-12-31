@@ -6,7 +6,7 @@ import { integrationSettings, systemSettings } from '../db/schema.ts';
 import { HELP_REGISTRY } from './help-registry.ts';
 import { scrubSecretsFromText } from './ai-assistant.ts';
 
-export const KNOWLEDGE_VERSION = 'v2.20.0';
+export const KNOWLEDGE_VERSION = 'v2.21.0';
 export const KNOWLEDGE_LAST_UPDATED = '2026-12-31';
 
 export type KnowledgeCategory = 'ARXITEKTURA' | 'TEXNIK' | 'TARIX' | 'NAZORAT';
@@ -1119,7 +1119,8 @@ ${settingsListMd}`,
 20. **Asosiy menyudagi \`📁 Elonlarim\` tugmasi WebApp’ga o‘tkazildi (v2.17.0)**: \`src/lib/telegram-bot-engine.ts\` da \`resolveValidatedWebAppBaseUrl\`, \`buildTenantWebAppTabUrl\`, \`buildMainReplyKeyboard\` va \`getMainReplyKeyboardForTenant\` qo‘shildi. \`📁 Elonlarim\` tugmasi HTTPS platform URL va tenant \`slug\` mavjud bo‘lganda \`web_app: { url: '<baseUrl>/webapp/<slug>?tab=my_listings' }\` bo‘lib chiqadi (aks holda xavfsiz matn tugmasi va eski chat/callback handler fallback). \`src/pages/WebAppMarketplace.tsx\` da \`my_listings\` → \`mine\` aliasi qo‘shildi.
 21. **Kanal postlari ostidagi URL inline tugmalar va \`/start\` deep-linklar (v2.18.0)**: \`src/lib/telegram.ts\` da \`buildChannelListingInlineKeyboard\` (faqat \`url\`: \`💬 Sotuvchiga yozish\`, \`🛡 Garant orqali\`, \`➕ E’lon berish\`) va \`telegramSendMessage\` ga \`replyToMessageId\` qo‘shildi. \`src/routes/client-admin.ts\` (\`POST /listings/:id/approve\`) 0/1 rasmli postlarda tugmalarni bevosita, 2–8 rasmli \`sendMediaGroupBinary\` da esa \`reply_to_message_id\` bilan follow-up xabar orqali yuboradi. \`src/lib/telegram-bot-engine.ts\` da \`parseStartDeepLink\`, \`sendDeepLinkListingInfo\` (\`WebApp’da ko‘rish\` → \`?tab=home&listingId=<id>\`) va \`sendDeepLinkGarantInfo\` qo‘shildi; \`WebAppMarketplace.tsx\` mos e’lon modalini avtomatik ochadi.
 22. **E’lon \`SOLD\` bo‘lganda kanal postini \`✅ #SOTILDI\` ga yangilash (v2.19.0)**: \`src/lib/telegram.ts\` da \`telegramEditMessageCaption\`, \`telegramDeleteMessage\`, \`buildChannelSoldInlineKeyboard\` (faqat \`➕ E’lon berish\`) va \`convertListingHtmlToSold\` qo‘shildi. \`src/lib/telegram-bot-engine.ts\` da \`markChannelListingAsSold\` (xavfsiz \`try/catch\`, ixtiyoriy \`deleteSoldFromChannel\` fallback) yaratilib, Client Admin \`POST /listings/:id/status\` va yangi WebApp \`POST /webapp/:slug/listings/:listingId/sold\` endpointlariga ulandi; \`WebAppMarketplace.tsx\` da \`ACTIVE\` e’lonlarga \`Sotildi\` / \`Yakunlandi\` tugmasi qo‘shildi.
-23. **\`✅ #SOTILDI\` post ostida \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi (v2.20.0)**: \`buildChannelSoldInlineKeyboard(botUsername, miniAppShortName?)\` 2-qatorli tuzilishga o‘tkazildi: 1-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 2-qator \`➕ E’lon berish\` (\`https://t.me/<bot>?start=new_listing\`). \`markChannelListingAsSold\` ixtiyoriy \`tenant.miniAppShortName\` ni uzatadi.`,
+23. **\`✅ #SOTILDI\` post ostida \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi (v2.20.0)**: \`buildChannelSoldInlineKeyboard(botUsername, miniAppShortName?)\` 2-qatorli tuzilishga o‘tkazildi: 1-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 2-qator \`➕ E’lon berish\` (\`https://t.me/<bot>?start=new_listing\`). \`markChannelListingAsSold\` ixtiyoriy \`tenant.miniAppShortName\` ni uzatadi.
+24. **Faol kanal e’lonlari ostida ham \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi (v2.21.0)**: \`buildChannelListingInlineKeyboard\` 3-qatorli qilindi: 1-qator \`💬 Sotuvchiga yozish\` | \`🛡 Garant orqali\`, 2-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 3-qator \`➕ E’lon berish\`. \`buildChannelSoldInlineKeyboard\` o‘zgarishsiz qoldi.`,
     },
     {
       id: 'qarorlar-tarixi',
@@ -1155,7 +1156,8 @@ ${settingsListMd}`,
 - **ADR-023 — Asosiy menyudagi \`📁 Elonlarim\` reply-keyboard tugmasi WebApp’ga o‘tkazildi (v2.17.0)**: \`buildMainReplyKeyboard\` orqali \`📁 Elonlarim\` tugmasi HTTPS platform URL mavjud bo‘lganda \`web_app: { url: '<baseUrl>/webapp/<slug>?tab=my_listings' }\` bo‘lib chiqadi (\`WebAppMarketplace.tsx\` da \`my_listings\` → \`mine\` aliasi). URL yo‘q/noto‘g‘ri bo‘lsa Telegram 400 xatosidan qochish uchun oddiy matn tugmasi va eski chat/callback handler fallback saqlanadi.
 - **ADR-024 — Kanal postlari uchun URL-only inline tugmalar, \`sendMediaGroup\` follow-up va \`/start\` deep-linklar (v2.18.0)**: Kanal postlarida \`web_app\` ishlamagani uchun \`buildChannelListingInlineKeyboard\` faqat \`url\` tugmalaridan foydalanadi. 2–8 rasmli albomlardan keyin \`reply_to_message_id\` bilan qisqa follow-up xabar yuboriladi. Bot \`/start\` da \`new_listing\`, \`listing_<code>\` (tenant-scoped, \`ACTIVE\`) va \`garant_<code>\` qayta ishlanadi.
 - **ADR-025 — \`SOLD\` holatida Telegram kanal postini avtomatik \`✅ #SOTILDI\` ga yangilash (v2.19.0)**: \`markChannelListingAsSold\` Client Admin \`POST /listings/:id/status\` va WebApp \`POST /webapp/:slug/listings/:listingId/sold\` endpointlarida DB yangilangandan keyin chaqiriladi. Rasmli postda \`editMessageCaption\`, matnlida \`editMessageText\`; faqat \`➕ E’lon berish\` tugmasi qoladi; xatolik bo‘lsa log yoziladi va ixtiyoriy \`deleteSoldFromChannel\` fallback ishlaydi.
-- **ADR-026 — \`✅ #SOTILDI\` post ostida \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi (v2.20.0)**: \`buildChannelSoldInlineKeyboard\` 2-qatorli tuzilishga o‘tkazildi — 1-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 2-qator \`➕ E’lon berish\`. \`botUsername\` dan \`@\` olib tashlanadi va \`miniAppShortName\` validatsiyadan o‘tadi.`,
+- **ADR-026 — \`✅ #SOTILDI\` post ostida \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi (v2.20.0)**: \`buildChannelSoldInlineKeyboard\` 2-qatorli tuzilishga o‘tkazildi — 1-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 2-qator \`➕ E’lon berish\`. \`botUsername\` dan \`@\` olib tashlanadi va \`miniAppShortName\` validatsiyadan o‘tadi.
+- **ADR-027 — Faol kanal e’lonlari ostida ham \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi (v2.21.0)**: \`buildChannelListingInlineKeyboard\` 3-qatorli tuzilishga o‘tkazildi — 1-qator \`💬 Sotuvchiga yozish\` | \`🛡 Garant orqali\`, 2-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 3-qator \`➕ E’lon berish\`.`,
     },
     {
       id: 'xatolar-va-tuzatishlar',
@@ -1269,6 +1271,10 @@ ${filesTableMd}`,
       contentMarkdown: `# 16. O‘zgarishlar tarixi (Changelog)
 
 ## ${KNOWLEDGE_VERSION} — ${KNOWLEDGE_LAST_UPDATED}
+- **Faol kanal e’lonlari ostida \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi**:
+  - \`buildChannelListingInlineKeyboard\` (\`src/lib/telegram.ts\`) 3 qatorli tuzilishga o‘tkazildi: 1-qator \`💬 Sotuvchiga yozish\` | \`🛡 Garant orqali\`, 2-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 3-qator \`➕ E’lon berish\`. \`buildChannelSoldInlineKeyboard\` o‘zgarishsiz qoldi.
+
+## v2.20.0 — 2026-12-31
 - **\`✅ #SOTILDI\` post ostiga \`🛍 Boshqa e'lonlar\` Direct Link Mini App tugmasi**:
   - \`buildChannelSoldInlineKeyboard(botUsername, miniAppShortName?)\` (\`src/lib/telegram.ts\`) 2 qatorli bo‘ldi: 1-qator \`🛍 Boshqa e'lonlar\` (\`https://t.me/<bot>/<shortName>\`, default \`market\`), 2-qator \`➕ E’lon berish\` (\`https://t.me/<bot>?start=new_listing\`). \`markChannelListingAsSold\` (\`src/lib/telegram-bot-engine.ts\`) ixtiyoriy \`tenant.miniAppShortName\` ni uzatadi.
 
