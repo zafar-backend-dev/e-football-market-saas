@@ -57,3 +57,25 @@
 4. **Taymer, 3 qadam va yordamchi amallar**: Mavjud server-anchored taymer va 6s polling o‘zgartirilmadi; `Qolgan vaqt` (`4:30`), `bg-blue-700 dark:bg-blue-500` progress bar, `To‘lovni kutyapmiz...`, 3 qadamli ko‘k raqamli yo‘riqnoma, `To‘lovni tekshirish`, `Bekor qilish`, `Qayta to‘lov yaratish` va xavfsizlik eslatmasi.
 5. **WebApp ulanishi (`src/pages/WebAppMarketplace.tsx`)**: `tenantName` prop uzatildi va `tab === 'payment'` da sahifa dark foni `#0f172a` bilan sinxronlandi. Backend/API/polling mantiqlariga tegilmadi.
 
+## v2.13.1 — AI Studio GitHub Import Migratsiyasi (2026-12-31)
+1. **Paket menejeri standartlashtirildi**: `/bun.lock` o‘chirilib, `npm` ga o‘tkazildi.
+2. **Vite proxy mosligi (`vite.config.ts`)**: `host: '0.0.0.0'`, `port: 3000`, `allowedHosts: true as const` qo‘shilib AI Studio preview HTTP 403 `Blocked request` bartaraf etildi.
+3. **Environment shabloni (`.env.example`)**: `GEMINI_API_KEY=` va `MAX_LISTING_IMAGE_BYTES=` qatorlari qo‘shildi (hech qanday maxfiy qiymatsiz).
+4. **DB yo‘qligida tezkor degraded javob (`src/lib/config-store.ts`)**: `SQL_HOST` berilmaganda `checkDatabaseHealth()` va `getBootstrapState()` darhol `false` / `DB_UNAVAILABLE` qaytaradi.
+
+## v2.14.0 — «Akkaunt sotish» (SELL) va «Akkaunt sotib olish» (BUY) alohida oqimlarga ajratildi (2026-12-31)
+1. **DB va migratsiya (`src/db/schema.ts`, `drizzle/0003_buy_sell_indexes.sql`)**: Yangi jadval ochilmadi — mavjud `listings` jadvalidan foydalanildi (`type`: `'SELL' | 'BUY'`, `BUY` uchun `priceUzs` budjet sifatida, `description` xaridor talabi sifatida). Idempotent `listings_tenant_type_status_idx` indeksi va NULL/bo‘sh `type` → `'SELL'` normallashtirish migratsiyasi qo‘shildi.
+2. **Alohida HTML shablon (`src/lib/telegram.ts`)**: `buildTelegramListingHtml` ichida `BUY` tarmog‘i qo‘shildi (`assembleBuyListingHtml`): `🛒 AKKAUNT SOTIB OLISH`, `💵 BUDJET:`, `📝 TALAB:` `<blockquote>`, ixtiyoriy `📌 Qo‘shimcha talablar:`, `📞 MUROJAAT:` va garant adminlar/bot `<blockquote>`. `BUY` matnli xabarlar uchun `maxVisibleLength: 4096`. `SELL` formati (`#SOTILADI`) o‘zgartirilmadi.
+3. **Telegram Bot FSM (`src/lib/telegram-bot-engine.ts`)**:
+   - `SELL` (1/7 → 7/7): 1–8 ta majburiy rasm, narx / faqat obmen, OVR, tavsif, Google/GC, obmen mantiqlari to‘liq saqlandi.
+   - `BUY` (1/4 → 4/4): **Rasm yuklash bosqichi butunlay olib tashlandi** (`handleIncomingPhoto` `BUY` holatida rasm qabul qilmaydi va tushuntiruvchi xabar beradi). Bosqichlar: `1/4` Budjet (`BUY_BUDGET`, `.`, `,`, bo‘sh joy parseri) → `2/4` Talab (`BUY_REQUIREMENTS`, majburiy) → `3/4` Qo‘shimcha talablar (`BUY_EXTRAS`, ixtiyoriy OVR/Google/GC/Obmen togglelari) → `4/4` Tasdiqlash (`LISTING_PREVIEW`, matnli preview, `✅ E’lonni joylashtirish` to‘lov `web_app` tugmasi, `✏️ Tahrirlash`, `❌ Bekor qilish`). Telegram username avtomatik olinadi.
+   - `LISTING_TYPE` da `SELL ↔ BUY` almashtirilsa eski qoralama tozalanadi; `sendListingPreview` `draftListingId` ni FSM ga qayta yozadi (dublikat qoralama oldi olinadi).
+   - Tugmalar: `🔺 Akkaunt sotish`, `🔻 Akkaunt sotib olish` (eski `Sotish eloni` / `Olish eloni` ham qabul qilinadi).
+4. **Backend API (`src/routes/client-admin.ts`, `src/routes/webapp.ts`, `src/routes/super-admin.ts`)**:
+   - `Client Admin`: `GET /listings?type=SELL|BUY`, `PUT /listings/:id` (`BUY`: `exchangeOnly = false`, `priceUzs > 0`, `description >= 3`), `POST /listings/:id/approve` (`BUY` faqat matnli `telegramSendMessage`), `GET /listings/:id/preview` (`maxVisibleLength: 4096`).
+   - `WebApp`: `POST /webapp/:slug/listings` va `PUT /webapp/:slug/listings/:listingId` — `BUY` da rasm majburiy emas va saqlanmaydi, `exchangeOnly = false`, musbat budjet va talab tekshiriladi.
+   - `Super Admin`: Yangi `GET /api/v1/super-admin/listings` endpointi (`?type=`, `?status=`, `?tenantId=`, `?search=`).
+5. **UI (`src/pages/WebAppMarketplace.tsx`, `src/pages/ClientAdminLayout.tsx`, `src/pages/SuperAdminLayout.tsx`, `src/lib/help-registry.ts`)**:
+   - `WebApp`: `Barchasi` / `Akkaunt sotish` / `Akkaunt sotib olish` filtrlari; `BUY` qo‘shish formasida rasm yuklovchi va `Faqat obmen` yashirilgan, `Budjet` / `Qanday akkaunt kerak?` / ixtiyoriy talab chiplari; alohida matnli `BUY` Live Preview va katalog/Mening e’lonlarim/detail/edit modallari.
+   - `Client Admin`: `typeFilter` (`Barchasi`, `Akkaunt sotish`, `Akkaunt sotib olish`), `BUY` uchun rasmsiz badge/modal/edit forma va `Yakunlangan` status tugmasi.
+   - `Super Admin`: Yangi `E’lonlar` menyu bo‘limi (`/super-admin/listings`, `sa.nav.listings`) va `SuperListingsView` (`?` yordam tugmalari, `Jami`/`SELL`/`BUY` statistikasi, tenant/holat/tur filtrlari, detail modal).

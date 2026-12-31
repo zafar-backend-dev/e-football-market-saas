@@ -93,6 +93,7 @@ import {
 } from '../lib/telegram.ts';
 import { TelegramMenuButtonService } from '../lib/telegram-menu-button.ts';
 import { broadcastToSuperAdmin, broadcastToTenant } from '../lib/ws.ts';
+import { getTenantListingImagesMetaMap } from '../lib/image-storage.ts';
 import {
   buildExportJson,
   buildFullMarkdown,
@@ -198,6 +199,127 @@ router.get('/dashboard', async (_req, res) => {
   } catch (error) {
     console.error('Super admin dashboard error:', error);
     res.status(500).json({ error: 'Dashboard ma’lumotlarini yuklab bo‘lmadi.' });
+  }
+});
+
+// ==================== ALL TENANTS LISTINGS (SELL & BUY) ====================
+router.get('/listings', async (req, res) => {
+  try {
+    const typeFilter = String(req.query['type'] || 'ALL').toUpperCase();
+    const statusFilter = String(req.query['status'] || 'ALL').toUpperCase();
+    const tenantIdParam = req.query['tenantId'] ? Number(req.query['tenantId']) : null;
+    const search = String(req.query['search'] || '').trim().toLowerCase();
+
+    const conditions = [];
+    if (typeFilter === 'SELL' || typeFilter === 'BUY') {
+      conditions.push(eq(listings.type, typeFilter));
+    }
+    if (statusFilter && statusFilter !== 'ALL') {
+      conditions.push(eq(listings.status, statusFilter));
+    }
+    if (tenantIdParam && Number.isInteger(tenantIdParam) && tenantIdParam > 0) {
+      conditions.push(eq(listings.tenantId, tenantIdParam));
+    }
+
+    const rows =
+      conditions.length > 0
+        ? await db
+            .select()
+            .from(listings)
+            .where(and(...conditions))
+            .orderBy(desc(listings.createdAt))
+            .limit(300)
+        : await db.select().from(listings).orderBy(desc(listings.createdAt)).limit(300);
+
+    const allTenants = await db
+      .select({ id: tenants.id, name: tenants.name, slug: tenants.slug })
+      .from(tenants);
+    const tenantMap = new Map(allTenants.map((t) => [t.id, t]));
+
+    const allUsers = await db
+      .select({
+        id: tenantUsers.id,
+        firstName: tenantUsers.firstName,
+        username: tenantUsers.username,
+      })
+      .from(tenantUsers);
+    const userMap = new Map(allUsers.map((u) => [u.id, u]));
+
+    const tenantIdsWithSell = Array.from(
+      new Set(rows.filter((r) => r.type !== 'BUY').map((r) => r.tenantId)),
+    );
+    const imageMapByTenant = new Map<
+      number,
+      Awaited<ReturnType<typeof getTenantListingImagesMetaMap>>
+    >();
+    for (const tId of tenantIdsWithSell) {
+      imageMapByTenant.set(tId, await getTenantListingImagesMetaMap(tId, true));
+    }
+
+    let enriched = rows.map((l) => {
+      const tenant = tenantMap.get(l.tenantId);
+      const owner = userMap.get(l.userId);
+      const isBuy = l.type === 'BUY';
+      const imgs = isBuy ? [] : imageMapByTenant.get(l.tenantId)?.get(l.id) || [];
+      return {
+        id: l.id,
+        tenantId: l.tenantId,
+        tenantName: tenant?.name || `Tenant #${l.tenantId}`,
+        tenantSlug: tenant?.slug || '',
+        listingCode: l.listingCode,
+        type: isBuy ? 'BUY' : 'SELL',
+        title: l.title,
+        priceUzs: l.priceUzs,
+        feeUzs: l.feeUzs,
+        teamStrength: l.teamStrength,
+        exchangeAllowed: l.exchangeAllowed,
+        exchangeOnly: isBuy ? false : l.exchangeOnly,
+        googleLinked: l.googleLinked,
+        gameCenterLinked: l.gameCenterLinked,
+        description: l.description,
+        status: l.status,
+        rejectReason: l.rejectReason,
+        lastPublishError: l.lastPublishError,
+        telegramMessageId: l.telegramMessageId,
+        ownerName: owner?.firstName || 'Foydalanuvchi',
+        ownerUsername: owner?.username || null,
+        images: imgs.map((i) => i.url),
+        imageItems: imgs.map((i) => ({
+          id: i.id,
+          url: i.url,
+          mimeType: i.mimeType,
+          fileName: i.fileName,
+          fileSize: i.fileSize,
+          sortOrder: i.sortOrder,
+          isBinary: i.hasBinary,
+        })),
+        createdAt: l.createdAt,
+      };
+    });
+
+    if (search) {
+      enriched = enriched.filter(
+        (l) =>
+          l.title.toLowerCase().includes(search) ||
+          l.listingCode.toLowerCase().includes(search) ||
+          l.description.toLowerCase().includes(search) ||
+          l.tenantName.toLowerCase().includes(search) ||
+          (l.ownerUsername || '').toLowerCase().includes(search),
+      );
+    }
+
+    res.json({
+      listings: enriched,
+      tenants: allTenants,
+      counts: {
+        total: enriched.length,
+        sell: enriched.filter((l) => l.type === 'SELL').length,
+        buy: enriched.filter((l) => l.type === 'BUY').length,
+      },
+    });
+  } catch (error) {
+    console.error('Super admin listings error:', error);
+    res.status(500).json({ error: 'E’lonlar ro‘yxatini yuklab bo‘lmadi.' });
   }
 });
 

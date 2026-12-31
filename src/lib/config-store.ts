@@ -570,6 +570,7 @@ export async function startConfigListener(): Promise<void> {
 }
 
 export async function checkDatabaseHealth(): Promise<boolean> {
+  if (!process.env['SQL_HOST']) return false;
   try {
     await db.execute(sql`SELECT 1`);
     return true;
@@ -583,6 +584,13 @@ export async function getBootstrapState(): Promise<{
   setupRequired: boolean;
   setupStatus: 'NOT_CONFIGURED' | 'COMPLETED' | 'DB_UNAVAILABLE';
 }> {
+  if (!process.env['SQL_HOST']) {
+    return {
+      dbAvailable: false,
+      setupRequired: false,
+      setupStatus: 'DB_UNAVAILABLE',
+    };
+  }
   try {
     const [row] = await db
       .select()

@@ -686,33 +686,38 @@ router.post('/webapp/:slug/listings', async (req, res) => {
       return;
     }
 
-    if (parsedForm.files.length === 0) {
+    const rawType = (parsedForm.fields['type'] || 'SELL').trim().toUpperCase();
+    const isBuyMultipart = rawType === 'BUY';
+
+    if (!isBuyMultipart && parsedForm.files.length === 0) {
       res.status(400).json({ error: 'Kamida 1 ta haqiqiy rasm yuklash shart (maksimal 8 ta).' });
       return;
     }
 
-    for (const file of parsedForm.files) {
-      const check = validateImageBuffer(file.buffer, file.mimeType, file.fileName);
-      if (!check.ok) {
-        res.status(400).json({ error: check.error });
-        return;
+    if (!isBuyMultipart) {
+      for (const file of parsedForm.files) {
+        const check = validateImageBuffer(file.buffer, file.mimeType, file.fileName);
+        if (!check.ok) {
+          res.status(400).json({ error: check.error });
+          return;
+        }
+        validatedImages.push({
+          buffer: file.buffer,
+          mimeType: check.mimeType,
+          fileName: check.fileName,
+          fileSize: check.fileSize,
+        });
       }
-      validatedImages.push({
-        buffer: file.buffer,
-        mimeType: check.mimeType,
-        fileName: check.fileName,
-        fileSize: check.fileSize,
-      });
     }
 
     const toBool = (val: string | undefined) => val === 'true' || val === '1' || val === 'on';
     const rawStrength = parsedForm.fields['teamStrength']?.trim();
     rawPayload = {
-      type: parsedForm.fields['type'] || 'SELL',
+      type: isBuyMultipart ? 'BUY' : 'SELL',
       title: parsedForm.fields['title'] || '',
       price: parsedForm.fields['price'] || '0',
       exchangeAllowed: toBool(parsedForm.fields['exchangeAllowed']),
-      exchangeOnly: toBool(parsedForm.fields['exchangeOnly']),
+      exchangeOnly: isBuyMultipart ? false : toBool(parsedForm.fields['exchangeOnly']),
       googleLinked: toBool(parsedForm.fields['googleLinked']),
       gameCenterLinked: toBool(parsedForm.fields['gameCenterLinked']),
       teamStrength: rawStrength ? Number(rawStrength) : undefined,
@@ -725,7 +730,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
 
   const schema = z.object({
     type: z.enum(['SELL', 'BUY']),
-    title: z.string().trim().min(4, 'Sarlavha kamida 4 ta belgi bo‘lsin').max(120),
+    title: z.string().trim().max(120).default(''),
     price: z.union([z.string(), z.number()]),
     exchangeAllowed: z.boolean().default(false),
     exchangeOnly: z.boolean().default(false),
@@ -744,12 +749,30 @@ router.post('/webapp/:slug/listings', async (req, res) => {
   }
 
   const d = parsed.data;
-  const priceUzs = d.exchangeOnly ? 0 : normalizeUzsPrice(d.price);
-  if (!d.exchangeOnly && priceUzs <= 0) {
-    res.status(400).json({ error: 'Akkaunt narxini to‘g‘ri kiriting.' });
+  const isBuy = d.type === 'BUY';
+  if (isBuy) {
+    d.exchangeOnly = false;
+    if (d.description.trim().length < 3) {
+      res.status(400).json({ error: 'Qanday akkaunt kerakligini batafsil yozing (kamida 3 ta belgi).' });
+      return;
+    }
+    if (d.title.trim().length < 4) {
+      const firstLine = d.description.trim().split('\n')[0]?.trim() || '';
+      d.title = firstLine.length >= 4 ? `Akkaunt sotib olish — ${firstLine.slice(0, 60)}` : 'Akkaunt sotib olish';
+    }
+  } else if (d.title.trim().length < 4) {
+    res.status(400).json({ error: 'Sarlavha kamida 4 ta belgi bo‘lsin.' });
     return;
   }
-  if (!isMultipart && d.imageUrl && !isSafeUrl(d.imageUrl)) {
+
+  const priceUzs = !isBuy && d.exchangeOnly ? 0 : normalizeUzsPrice(d.price);
+  if ((isBuy || !d.exchangeOnly) && priceUzs <= 0) {
+    res.status(400).json({
+      error: isBuy ? 'Budjetni to‘g‘ri kiriting (faqat musbat son).' : 'Akkaunt narxini to‘g‘ri kiriting.',
+    });
+    return;
+  }
+  if (!isBuy && !isMultipart && d.imageUrl && !isSafeUrl(d.imageUrl)) {
     res.status(400).json({ error: 'Rasm havolasi noto‘g‘ri.' });
     return;
   }
@@ -798,6 +821,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
       const listingCode = generateCode('EF');
 
       const persistImagesForListing = async (listingId: number) => {
+        if (isBuy) return;
         if (validatedImages.length > 0) {
           for (let i = 0; i < validatedImages.length; i++) {
             const img = validatedImages[i]!;
@@ -999,13 +1023,26 @@ router.put('/webapp/:slug/listings/:listingId', async (req, res) => {
     return;
   }
   const d = parsed.data;
-  const nextPrice = d.price !== undefined && !existing.exchangeOnly ? normalizeUzsPrice(d.price) : existing.priceUzs;
+  const isBuy = existing.type === 'BUY';
+  if (isBuy && d.description !== undefined && d.description.trim().length < 3) {
+    res.status(400).json({ error: 'Qanday akkaunt kerakligini kamida 3 ta belgi bilan yozing.' });
+    return;
+  }
+  const nextPrice =
+    d.price !== undefined && (isBuy || !existing.exchangeOnly)
+      ? normalizeUzsPrice(d.price)
+      : existing.priceUzs;
+  if (isBuy && nextPrice <= 0) {
+    res.status(400).json({ error: 'Budjet musbat son bo‘lishi kerak.' });
+    return;
+  }
   const [updated] = await db
     .update(listings)
     .set({
       title: d.title ?? existing.title,
       priceUzs: nextPrice,
       description: d.description ?? existing.description,
+      exchangeOnly: isBuy ? false : existing.exchangeOnly,
       exchangeAllowed: d.exchangeAllowed ?? existing.exchangeAllowed,
       googleLinked: d.googleLinked ?? existing.googleLinked,
       gameCenterLinked: d.gameCenterLinked ?? existing.gameCenterLinked,

@@ -281,22 +281,59 @@ function assemblePremiumListingHtml(params: {
   return lines.join('\n');
 }
 
+function assembleBuyListingHtml(params: {
+  budgetLine: string;
+  requirements: string;
+  extraReqLine: string;
+  contactLabel: string;
+  guarantorLines: string[];
+  botLabel: string;
+  customEmojiIds: TelegramCustomEmojiMap;
+}): string {
+  const e = params.customEmojiIds;
+  const lines: string[] = [
+    `<b>${renderTelegramEmoji('🛒', e.description)} AKKAUNT SOTIB OLISH</b>`,
+    '',
+    `${renderTelegramEmoji('💵', e.price)} <b>BUDJET:</b> ${escapeHtml(params.budgetLine)}`,
+  ];
+
+  const reqText = params.requirements.trim();
+  if (reqText) {
+    lines.push(
+      '',
+      `${renderTelegramEmoji('📝', e.description)} <b>TALAB:</b>`,
+      `<blockquote>${escapeHtml(reqText)}</blockquote>`,
+    );
+  }
+
+  if (params.extraReqLine) {
+    lines.push('', `📌 <b>Qo‘shimcha talablar:</b> ${escapeHtml(params.extraReqLine)}`);
+  }
+
+  lines.push(
+    '',
+    `${renderTelegramEmoji('📞', e.contact)} <b>MUROJAAT:</b> ${escapeHtml(params.contactLabel)}`,
+  );
+
+  const footerBlock: string[] = [
+    `${renderTelegramEmoji('♻️', e.guarantorHeader)} <b>OLDI SOTDI GARANT ADMINLAR</b>`,
+    ...params.guarantorLines,
+    '',
+    `${renderTelegramEmoji('🔻', e.botHeader)} <b>ELON BERISH UCHUN BOTIMIZ</b>`,
+    escapeHtml(params.botLabel),
+  ];
+
+  lines.push('', `<blockquote>${footerBlock.join('\n')}</blockquote>`);
+  return lines.join('\n');
+}
+
 /**
  * Single unified HTML builder for BOTH Telegram preview and channel publish.
- * Produces the OLIGARCHBOI • SHOP premium HTML layout with strict HTML escaping,
- * two <blockquote> sections (optional description + mandatory guarantors/bot),
- * and safe optional <tg-emoji> tags with plain-emoji fallbacks.
+ * - SELL: OLIGARCHBOI • SHOP premium HTML layout (#SOTILADI, Narx, Obmen, Google/GC, Murojaat, 2 blockquotes).
+ * - BUY: Clean buyer request layout (🛒 AKKAUNT SOTIB OLISH, BUDJET, TALAB, optional extra reqs, MUROJAAT, guarantors/bot).
  */
 export function buildTelegramListingHtml(input: DynamicListingPostInput): string {
-  const hashtag = normalizeListingHashtag(input.type);
-  const priceLine = input.exchangeOnly
-    ? 'Faqat obmen'
-    : `${formatPriceWithSpaces(input.priceUzs)} so‘m`;
-  const exchangeLabel = input.exchangeAllowed || input.exchangeOnly ? 'Ha' : 'Yo‘q';
-  const securityStatus = formatGoogleGameCenterStatus(
-    Boolean(input.googleLinked),
-    Boolean(input.gameCenterLinked),
-  );
+  const upperType = (input.type || 'SELL').trim().toUpperCase();
 
   const normalizedOwner = normalizeTelegramUsername(input.ownerUsername || '');
   const contactLabel = normalizedOwner || 'Username mavjud emas';
@@ -320,6 +357,70 @@ export function buildTelegramListingHtml(input: DynamicListingPostInput): string
   if (guarantorLines.length === 0) {
     guarantorLines.push('<i>Garant adminlar biriktirilmagan.</i>');
   }
+
+  // Dedicated BUY format (no images, no seller price/binding boilerplate)
+  if (upperType === 'BUY') {
+    const budgetLine = `${formatPriceWithSpaces(input.priceUzs)} so‘m`;
+    const extraParts: string[] = [];
+    if (input.teamStrength && input.teamStrength > 0) {
+      extraParts.push(`OVR ${input.teamStrength}+`);
+    }
+    if (input.googleLinked) extraParts.push('Google kerak');
+    if (input.gameCenterLinked) extraParts.push('Game Center kerak');
+    if (input.exchangeAllowed) extraParts.push('Obmen qabul qilinadi');
+    const extraReqLine = extraParts.join(' · ');
+
+    const maxVisibleLen = input.maxVisibleLength ?? 4096;
+    let requirements = (input.description || '').trim().replace(/\r\n/g, '\n');
+    let html = assembleBuyListingHtml({
+      budgetLine,
+      requirements,
+      extraReqLine,
+      contactLabel,
+      guarantorLines,
+      botLabel,
+      customEmojiIds,
+    });
+
+    if (requirements && telegramVisibleLength(html) > maxVisibleLen) {
+      const withoutReq = assembleBuyListingHtml({
+        budgetLine,
+        requirements: '',
+        extraReqLine,
+        contactLabel,
+        guarantorLines,
+        botLabel,
+        customEmojiIds,
+      });
+      const overhead = telegramVisibleLength(withoutReq);
+      const labelLen = telegramVisibleLength(
+        `\n\n${renderTelegramEmoji('📝', customEmojiIds.description)} <b>TALAB:</b>\n`,
+      );
+      const available = maxVisibleLen - overhead - labelLen;
+      requirements = available >= 12 ? `${requirements.slice(0, available - 3).trimEnd()}...` : '';
+      html = assembleBuyListingHtml({
+        budgetLine,
+        requirements,
+        extraReqLine,
+        contactLabel,
+        guarantorLines,
+        botLabel,
+        customEmojiIds,
+      });
+    }
+    return html;
+  }
+
+  // Preserved SELL format
+  const hashtag = normalizeListingHashtag(input.type);
+  const priceLine = input.exchangeOnly
+    ? 'Faqat obmen'
+    : `${formatPriceWithSpaces(input.priceUzs)} so‘m`;
+  const exchangeLabel = input.exchangeAllowed || input.exchangeOnly ? 'Ha' : 'Yo‘q';
+  const securityStatus = formatGoogleGameCenterStatus(
+    Boolean(input.googleLinked),
+    Boolean(input.gameCenterLinked),
+  );
 
   const maxVisibleLen = input.maxVisibleLength ?? 1024;
   let description = (input.description || '').trim().replace(/\r\n/g, '\n');

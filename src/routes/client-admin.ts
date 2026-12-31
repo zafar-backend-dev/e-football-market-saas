@@ -173,17 +173,22 @@ router.get('/dashboard', async (req: AuthedRequest, res) => {
 router.get('/listings', async (req: AuthedRequest, res) => {
   const tenantId = req.auth!.tenantId!;
   const statusFilter = typeof req.query['status'] === 'string' ? req.query['status'] : '';
+  const typeFilter = typeof req.query['type'] === 'string' ? req.query['type'].toUpperCase() : '';
   const search = typeof req.query['search'] === 'string' ? req.query['search'].trim().toLowerCase() : '';
 
   try {
+    const conditions = [eq(listings.tenantId, tenantId)];
+    if (statusFilter && statusFilter !== 'ALL') {
+      conditions.push(eq(listings.status, statusFilter));
+    }
+    if (typeFilter === 'SELL' || typeFilter === 'BUY') {
+      conditions.push(eq(listings.type, typeFilter));
+    }
+
     const rows = await db
       .select()
       .from(listings)
-      .where(
-        statusFilter && statusFilter !== 'ALL'
-          ? and(eq(listings.tenantId, tenantId), eq(listings.status, statusFilter))
-          : eq(listings.tenantId, tenantId),
-      )
+      .where(and(...conditions))
       .orderBy(desc(listings.createdAt));
 
     const imageMap = await getTenantListingImagesMetaMap(tenantId, true);
@@ -255,14 +260,24 @@ router.put('/listings/:id', async (req: AuthedRequest, res) => {
       return;
     }
 
+    const isBuy = parsed.data.type === 'BUY';
+    if (isBuy && parsed.data.priceUzs <= 0) {
+      res.status(400).json({ error: 'Xaridor budjeti musbat son bo‘lishi kerak.' });
+      return;
+    }
+    if (isBuy && parsed.data.description.trim().length < 3) {
+      res.status(400).json({ error: 'Qanday akkaunt kerakligini (talabni) kiriting.' });
+      return;
+    }
+
     const [updated] = await db
       .update(listings)
       .set({
         title: parsed.data.title,
         type: parsed.data.type,
-        priceUzs: parsed.data.exchangeOnly ? 0 : parsed.data.priceUzs,
+        priceUzs: isBuy ? parsed.data.priceUzs : parsed.data.exchangeOnly ? 0 : parsed.data.priceUzs,
         exchangeAllowed: parsed.data.exchangeAllowed,
-        exchangeOnly: parsed.data.exchangeOnly,
+        exchangeOnly: isBuy ? false : parsed.data.exchangeOnly,
         googleLinked: parsed.data.googleLinked,
         gameCenterLinked: parsed.data.gameCenterLinked,
         teamStrength: parsed.data.teamStrength ?? null,
@@ -430,6 +445,7 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
       .where(and(eq(tenantUsers.id, listing.userId), eq(tenantUsers.tenantId, tenantId)))
       .limit(1);
 
+    const isBuyListing = listing.type === 'BUY';
     const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
     const postHtml = buildTelegramListingHtml({
       listingCode: listing.listingCode,
@@ -437,7 +453,7 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
       title: listing.title,
       priceUzs: listing.priceUzs,
       exchangeAllowed: listing.exchangeAllowed,
-      exchangeOnly: listing.exchangeOnly,
+      exchangeOnly: isBuyListing ? false : listing.exchangeOnly,
       googleLinked: listing.googleLinked,
       gameCenterLinked: listing.gameCenterLinked,
       teamStrength: listing.teamStrength,
@@ -451,27 +467,32 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
         profileUrl: g.profileUrl,
       })),
       customEmojiIds,
+      maxVisibleLength: isBuyListing ? 4096 : 1024,
     });
 
-    // Step 9: Load real BYTEA images (1 -> sendPhoto multipart, 2-8 -> sendMediaGroup multipart)
-    const binaryImages = await loadListingImageBinariesForTelegram(tenantId, listingId);
+    // Step 9: BUY listings are strictly text-only (no images); SELL uses real BYTEA images
     let sent: { ok: boolean; messageId?: string; error?: string; errorCode?: string };
-    if (binaryImages.length === 1) {
-      sent = await telegramSendPhotoBinary(token, targetChannelId, binaryImages[0]!, postHtml);
-    } else if (binaryImages.length >= 2) {
-      sent = await telegramSendMediaGroupBinary(
-        token,
-        targetChannelId,
-        binaryImages.slice(0, 8),
-        postHtml,
-      );
+    if (isBuyListing) {
+      sent = await telegramSendMessage(token, targetChannelId, postHtml);
     } else {
-      const imgs = await db
-        .select({ url: listingImages.url })
-        .from(listingImages)
-        .where(and(eq(listingImages.listingId, listingId), eq(listingImages.tenantId, tenantId)))
-        .orderBy(asc(listingImages.sortOrder), asc(listingImages.id));
-      sent = await telegramSendPhoto(token, targetChannelId, imgs[0]?.url, postHtml);
+      const binaryImages = await loadListingImageBinariesForTelegram(tenantId, listingId);
+      if (binaryImages.length === 1) {
+        sent = await telegramSendPhotoBinary(token, targetChannelId, binaryImages[0]!, postHtml);
+      } else if (binaryImages.length >= 2) {
+        sent = await telegramSendMediaGroupBinary(
+          token,
+          targetChannelId,
+          binaryImages.slice(0, 8),
+          postHtml,
+        );
+      } else {
+        const imgs = await db
+          .select({ url: listingImages.url })
+          .from(listingImages)
+          .where(and(eq(listingImages.listingId, listingId), eq(listingImages.tenantId, tenantId)))
+          .orderBy(asc(listingImages.sortOrder), asc(listingImages.id));
+        sent = await telegramSendPhoto(token, targetChannelId, imgs[0]?.url, postHtml);
+      }
     }
 
     if (!sent.ok || !sent.messageId) {
@@ -613,6 +634,7 @@ router.get('/listings/:id/preview', async (req: AuthedRequest, res) => {
       .where(eq(tenantSettings.tenantId, tenantId))
       .limit(1);
 
+    const isBuyListing = listing.type === 'BUY';
     const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
     const html = buildTelegramListingHtml({
       listingCode: listing.listingCode,
@@ -620,7 +642,7 @@ router.get('/listings/:id/preview', async (req: AuthedRequest, res) => {
       title: listing.title,
       priceUzs: listing.priceUzs,
       exchangeAllowed: listing.exchangeAllowed,
-      exchangeOnly: listing.exchangeOnly,
+      exchangeOnly: isBuyListing ? false : listing.exchangeOnly,
       googleLinked: listing.googleLinked,
       gameCenterLinked: listing.gameCenterLinked,
       teamStrength: listing.teamStrength,
@@ -634,6 +656,7 @@ router.get('/listings/:id/preview', async (req: AuthedRequest, res) => {
         profileUrl: g.profileUrl,
       })),
       customEmojiIds,
+      maxVisibleLength: isBuyListing ? 4096 : 1024,
     });
 
     res.json({

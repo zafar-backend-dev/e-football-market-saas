@@ -24,6 +24,7 @@ import {
   Send,
   Shield,
   ShieldCheck,
+  ShoppingCart,
   Sun,
   Trash2,
   Wallet,
@@ -677,16 +678,31 @@ export default function WebAppMarketplace() {
       push('Telegram autentifikatsiyasi yaroqsiz yoki eskirgan. WebApp ni bot ichidan qayta oching.', 'error');
       return;
     }
-    if (form.title.trim().length < 4) {
+    const isBuy = form.type === 'BUY';
+    const trimmedDesc = form.description.trim();
+    const trimmedTitle = form.title.trim();
+    if (!isBuy && trimmedTitle.length < 4) {
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
       setAddMode('edit');
       push('Sarlavha kamida 4 ta belgidan iborat bo‘lsin.', 'error');
       return;
     }
-    if (!form.exchangeOnly && parsedFormPrice <= 0) {
+    if (isBuy && parsedFormPrice <= 0) {
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
+      setAddMode('edit');
+      push('Budjetni musbat son sifatida to‘g‘ri kiriting (masalan: 500.000).', 'error');
+      return;
+    }
+    if (!isBuy && !form.exchangeOnly && parsedFormPrice <= 0) {
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
       setAddMode('edit');
       push('Akkaunt narxini to‘g‘ri kiriting.', 'error');
+      return;
+    }
+    if (isBuy && trimmedDesc.length < 3) {
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
+      setAddMode('edit');
+      push('Qanday akkaunt kerakligini kamida 3 ta belgi bilan yozing.', 'error');
       return;
     }
     const rawStrength = form.teamStrength.trim();
@@ -699,13 +715,13 @@ export default function WebAppMarketplace() {
         return;
       }
     }
-    if (selectedFiles.length === 0) {
+    if (!isBuy && selectedFiles.length === 0) {
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
       setAddMode('edit');
       push('Kamida 1 ta haqiqiy rasm yuklang (1–8 ta).', 'error');
       return;
     }
-    if (selectedFiles.length > 8) {
+    if (!isBuy && selectedFiles.length > 8) {
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
       setAddMode('edit');
       push('Maksimal 8 ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.', 'error');
@@ -718,32 +734,59 @@ export default function WebAppMarketplace() {
       return;
     }
 
+    const effectiveTitle = isBuy
+      ? trimmedTitle.length >= 4
+        ? trimmedTitle
+        : `Akkaunt sotib olish`
+      : trimmedTitle;
+
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const formData = new FormData();
-      formData.append('type', form.type);
-      formData.append('title', form.title);
-      formData.append('price', form.exchangeOnly ? '0' : form.price);
-      formData.append('exchangeAllowed', String(form.exchangeAllowed));
-      formData.append('exchangeOnly', String(form.exchangeOnly));
-      formData.append('googleLinked', String(form.googleLinked));
-      formData.append('gameCenterLinked', String(form.gameCenterLinked));
-      if (rawStrength) {
-        formData.append('teamStrength', rawStrength);
-      }
-      formData.append('description', form.description);
-      formData.append('paymentMethod', form.paymentMethod);
-      for (const file of selectedFiles) {
-        formData.append('images', file);
-      }
+      let res: Response;
+      if (isBuy) {
+        res = await fetch(`/api/v1/webapp/${activeSlug}/listings`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            type: 'BUY',
+            title: effectiveTitle,
+            price: form.price,
+            exchangeAllowed: form.exchangeAllowed,
+            exchangeOnly: false,
+            googleLinked: form.googleLinked,
+            gameCenterLinked: form.gameCenterLinked,
+            teamStrength: rawStrength ? Number(rawStrength) : null,
+            description: trimmedDesc,
+            paymentMethod: form.paymentMethod,
+          }),
+        });
+      } else {
+        const formData = new FormData();
+        formData.append('type', form.type);
+        formData.append('title', effectiveTitle);
+        formData.append('price', form.exchangeOnly ? '0' : form.price);
+        formData.append('exchangeAllowed', String(form.exchangeAllowed));
+        formData.append('exchangeOnly', String(form.exchangeOnly));
+        formData.append('googleLinked', String(form.googleLinked));
+        formData.append('gameCenterLinked', String(form.gameCenterLinked));
+        if (rawStrength) {
+          formData.append('teamStrength', rawStrength);
+        }
+        formData.append('description', form.description);
+        formData.append('paymentMethod', form.paymentMethod);
+        for (const file of selectedFiles) {
+          formData.append('images', file);
+        }
 
-      const res = await fetch(`/api/v1/webapp/${activeSlug}/listings`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: buildAuthHeaders(),
-        body: formData,
-      });
+        res = await fetch(`/api/v1/webapp/${activeSlug}/listings`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+          body: formData,
+        });
+      }
       const d = (await res.json().catch(() => ({}))) as {
         error?: string;
         duplicate?: boolean;
@@ -1155,67 +1198,117 @@ export default function WebAppMarketplace() {
 
   const renderListingPreviewCard = () => (
     <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md">
-      {previewUrl ? (
-        <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
-          <img src={previewUrl} alt={form.title || 'E’lon rasmi'} className="h-full w-full object-cover" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-950/75 to-transparent" />
-          {selectedFiles.length > 1 && (
-            <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg bg-slate-950/80 px-2 py-1 font-mono text-[11px] font-semibold tabular-nums text-white backdrop-blur-sm">
-              <Images className="h-3 w-3 text-emerald-400" /> {selectedFiles.length}
+      {form.type === 'BUY' ? (
+        <div className="p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-700 dark:text-sky-300">
+              <ShoppingCart className="h-3.5 w-3.5" /> AKKAUNT SOTIB OLISH
             </span>
+            {meData?.user?.username && (
+              <span className="font-mono text-[11px] text-slate-500 truncate max-w-[140px]">
+                @{meData.user.username}
+              </span>
+            )}
+          </div>
+
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800/80 p-3">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Budjet
+            </p>
+            <p className="mt-0.5 font-mono text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {parsedFormPrice > 0 ? formatUzs(parsedFormPrice) : '0 so‘m'}
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Talab
+            </p>
+            <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line">
+              {form.description.trim() || 'Qanday akkaunt kerakligi shu yerda ko‘rinadi.'}
+            </p>
+          </div>
+
+          {(form.teamStrength.trim() || form.googleLinked || form.gameCenterLinked || form.exchangeAllowed) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 dark:border-slate-800/80 pt-3 text-xs text-slate-600 dark:text-slate-300">
+              {form.teamStrength.trim() && (
+                <span className="font-mono">OVR ≥ {form.teamStrength.trim()}</span>
+              )}
+              {form.googleLinked && <span>Google kerak</span>}
+              {form.gameCenterLinked && <span>Game Center kerak</span>}
+              {form.exchangeAllowed && <span>Obmen qabul qilinadi</span>}
+            </div>
           )}
+
+          <p className="border-t border-slate-100 dark:border-slate-800/80 pt-3 text-xs text-slate-500 dark:text-slate-400">
+            Rasm talab qilinmaydi — kanalga matnli e’lon sifatida joylanadi.
+          </p>
         </div>
       ) : (
-        <div className="relative flex aspect-[16/10] w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-100 via-slate-50 to-emerald-50/70 dark:from-slate-950 dark:via-slate-900 dark:to-emerald-950/40 px-4 text-center">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 text-slate-400 dark:text-slate-500">
-            <ImageIcon className="h-5 w-5" />
-          </span>
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Asosiy rasm bu yerda ko‘rinadi
-          </span>
-        </div>
-      )}
-
-      <div className="p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span className="font-medium text-slate-700 dark:text-slate-300">
-            {form.type === 'SELL' ? 'Sotish' : 'Olish'}
-            <span aria-hidden="true" className="mx-1.5 text-slate-400 dark:text-slate-600">·</span>
-            <span className="font-mono tabular-nums">OVR {form.teamStrength || '—'}</span>
-          </span>
-          {meData?.user?.username && (
-            <span className="font-mono text-[11px] truncate max-w-[140px]">@{meData.user.username}</span>
+        <>
+          {previewUrl ? (
+            <div className="relative aspect-[4/3] w-full overflow-hidden bg-slate-950">
+              <img src={previewUrl} alt={form.title || 'E’lon rasmi'} className="h-full w-full object-cover" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-950/75 to-transparent" />
+              {selectedFiles.length > 1 && (
+                <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg bg-slate-950/80 px-2 py-1 font-mono text-[11px] font-semibold tabular-nums text-white backdrop-blur-sm">
+                  <Images className="h-3 w-3 text-emerald-400" /> {selectedFiles.length}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="relative flex aspect-[16/10] w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-100 via-slate-50 to-emerald-50/70 dark:from-slate-950 dark:via-slate-900 dark:to-emerald-950/40 px-4 text-center">
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 text-slate-400 dark:text-slate-500">
+                <ImageIcon className="h-5 w-5" />
+              </span>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Asosiy rasm bu yerda ko‘rinadi
+              </span>
+            </div>
           )}
-        </div>
 
-        <h3 className="font-display text-base font-semibold leading-snug text-slate-900 dark:text-slate-100 line-clamp-2 min-h-[2.75rem]">
-          {form.title.trim() || 'Akkaunt sarlavhasi shu yerda ko‘rinadi'}
-        </h3>
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-medium text-slate-700 dark:text-slate-300">
+                Sotish
+                <span aria-hidden="true" className="mx-1.5 text-slate-400 dark:text-slate-600">·</span>
+                <span className="font-mono tabular-nums">OVR {form.teamStrength || '—'}</span>
+              </span>
+              {meData?.user?.username && (
+                <span className="font-mono text-[11px] truncate max-w-[140px]">@{meData.user.username}</span>
+              )}
+            </div>
 
-        <p className="font-mono text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
-          {form.exchangeOnly ? 'Faqat obmen' : formatUzs(parsedFormPrice)}
-        </p>
+            <h3 className="font-display text-base font-semibold leading-snug text-slate-900 dark:text-slate-100 line-clamp-2 min-h-[2.75rem]">
+              {form.title.trim() || 'Akkaunt sarlavhasi shu yerda ko‘rinadi'}
+            </h3>
 
-        {form.description.trim() && (
-          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-3 border-t border-slate-100 dark:border-slate-800/80 pt-3">
-            {form.description.trim()}
-          </p>
-        )}
+            <p className="font-mono text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {form.exchangeOnly ? 'Faqat obmen' : formatUzs(parsedFormPrice)}
+            </p>
 
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 dark:border-slate-800/80 pt-3 text-xs text-slate-500 dark:text-slate-400">
-          <span className={form.googleLinked ? 'text-emerald-700 dark:text-emerald-300 font-medium' : ''}>
-            Google: {form.googleLinked ? 'Ulangan' : 'Yo‘q'}
-          </span>
-          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-          <span className={form.gameCenterLinked ? 'text-emerald-700 dark:text-emerald-300 font-medium' : ''}>
-            Game Center: {form.gameCenterLinked ? 'Ulangan' : 'Yo‘q'}
-          </span>
-          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-          <span className={form.exchangeAllowed || form.exchangeOnly ? 'text-emerald-700 dark:text-emerald-300 font-medium' : ''}>
-            {form.exchangeOnly ? 'Faqat obmen' : form.exchangeAllowed ? 'Obmen bor' : 'Obmen yo‘q'}
-          </span>
-        </div>
-      </div>
+            {form.description.trim() && (
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400 line-clamp-3 border-t border-slate-100 dark:border-slate-800/80 pt-3">
+                {form.description.trim()}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 dark:border-slate-800/80 pt-3 text-xs text-slate-500 dark:text-slate-400">
+              <span className={form.googleLinked ? 'text-emerald-700 dark:text-emerald-300 font-medium' : ''}>
+                Google: {form.googleLinked ? 'Ulangan' : 'Yo‘q'}
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+              <span className={form.gameCenterLinked ? 'text-emerald-700 dark:text-emerald-300 font-medium' : ''}>
+                Game Center: {form.gameCenterLinked ? 'Ulangan' : 'Yo‘q'}
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+              <span className={form.exchangeAllowed || form.exchangeOnly ? 'text-emerald-700 dark:text-emerald-300 font-medium' : ''}>
+                {form.exchangeOnly ? 'Faqat obmen' : form.exchangeAllowed ? 'Obmen bor' : 'Obmen yo‘q'}
+              </span>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 
@@ -1354,9 +1447,9 @@ export default function WebAppMarketplace() {
                 <div className="inline-flex items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-1">
                   {(
                     [
-                      ['ALL', 'Hammasi'],
-                      ['SELL', 'Sotish'],
-                      ['BUY', 'Olish'],
+                      ['ALL', 'Barchasi'],
+                      ['SELL', 'Akkaunt sotish'],
+                      ['BUY', 'Akkaunt sotib olish'],
                     ] as const
                   ).map(([k, label]) => (
                     <button
@@ -1404,41 +1497,70 @@ export default function WebAppMarketplace() {
               />
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                {listings.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSelectedListing(item)}
-                    className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden hover:border-emerald-500/60 transition-colors"
-                  >
-                    <div className="relative aspect-[4/3] overflow-hidden bg-slate-100 dark:bg-slate-800">
-                      <ImageWithFallback
-                        src={item.images[0] || ''}
-                        alt={item.title}
-                        className="h-full w-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                      />
-                      {item.images.length > 1 && (
-                        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                          <Images className="h-3 w-3" /> {item.images.length}
-                        </span>
+                {listings.map((item) => {
+                  const isBuy = item.type === 'BUY';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedListing(item)}
+                      className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden hover:border-emerald-500/60 transition-colors flex flex-col"
+                    >
+                      {isBuy ? (
+                        <div className="p-4 pb-2 flex items-center justify-between gap-2 bg-sky-50/70 dark:bg-sky-950/25 border-b border-sky-100 dark:border-sky-900/40">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300">
+                            <ShoppingCart className="h-3.5 w-3.5" /> Sotib olish
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500">
+                            {item.listingCode} · {formatShortDate(item.createdAt)}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="relative aspect-[4/3] overflow-hidden bg-slate-100 dark:bg-slate-800">
+                          <ImageWithFallback
+                            src={item.images[0] || ''}
+                            alt={item.title}
+                            className="h-full w-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                          />
+                          {item.images.length > 1 && (
+                            <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                              <Images className="h-3 w-3" /> {item.images.length}
+                            </span>
+                          )}
+                        </div>
                       )}
-                    </div>
-                    <div className="p-4 space-y-2">
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {item.type === 'SELL' ? 'Sotish' : 'Olish'} · {item.listingCode} · {formatShortDate(item.createdAt)}
-                      </p>
-                      <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
-                        {item.title}
-                      </h3>
-                      <p className="font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        {item.exchangeOnly ? 'Faqat obmen' : formatUzs(item.priceUzs)}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-2">
-                        {item.googleLinked ? 'Google ulangan' : 'Google yo‘q'} · {item.gameCenterLinked ? 'GC ulangan' : 'GC yo‘q'} · {item.exchangeAllowed ? 'Obmen bor' : 'Obmen yo‘q'}
-                      </p>
-                    </div>
-                  </button>
-                ))}
+                      <div className="p-4 space-y-2 flex-1 flex flex-col">
+                        {!isBuy && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Sotish · {item.listingCode} · {formatShortDate(item.createdAt)}
+                          </p>
+                        )}
+                        <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-2">
+                          {isBuy ? item.description || item.title : item.title}
+                        </h3>
+                        <p className="font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          {isBuy
+                            ? `Budjet: ${formatUzs(item.priceUzs)}`
+                            : item.exchangeOnly
+                              ? 'Faqat obmen'
+                              : formatUzs(item.priceUzs)}
+                        </p>
+                        <p className="mt-auto text-xs text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-2">
+                          {isBuy
+                            ? [
+                                item.teamStrength ? `OVR ≥ ${item.teamStrength}` : null,
+                                item.googleLinked ? 'Google kerak' : null,
+                                item.gameCenterLinked ? 'GC kerak' : null,
+                                item.exchangeAllowed ? 'Obmen mumkin' : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ') || 'Erkin talablar'
+                            : `${item.googleLinked ? 'Google ulangan' : 'Google yo‘q'} · ${item.gameCenterLinked ? 'GC ulangan' : 'GC yo‘q'} · ${item.exchangeAllowed ? 'Obmen bor' : 'Obmen yo‘q'}`}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </>
@@ -1525,13 +1647,19 @@ export default function WebAppMarketplace() {
                     {(
                       [
                         ['SELL', 'Akkaunt sotish'],
-                        ['BUY', 'Akkaunt olish'],
+                        ['BUY', 'Akkaunt sotib olish'],
                       ] as const
                     ).map(([t, label]) => (
                       <button
                         key={t}
                         type="button"
-                        onClick={() => setForm((prev) => ({ ...prev, type: t }))}
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            type: t,
+                            exchangeOnly: t === 'BUY' ? false : prev.exchangeOnly,
+                          }))
+                        }
                         className={`h-10 rounded-lg px-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-all duration-150 ${
                           form.type === t
                             ? 'bg-emerald-600 text-white shadow-sm'
@@ -1547,54 +1675,62 @@ export default function WebAppMarketplace() {
                 {/* 2. Core Details */}
                 <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md p-4 space-y-3.5">
                   <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Asosiy ma’lumotlar
+                    {form.type === 'BUY' ? 'Xarid talablari' : 'Asosiy ma’lumotlar'}
                   </h3>
 
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="wa-listing-title" className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                        Sarlavha
-                      </label>
-                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                        {form.title.length}/120
-                      </span>
+                  {form.type === 'SELL' && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="wa-listing-title" className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          Sarlavha
+                        </label>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                          {form.title.length}/120
+                        </span>
+                      </div>
+                      <input
+                        id="wa-listing-title"
+                        required
+                        maxLength={120}
+                        value={form.title}
+                        onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                        placeholder="Masalan: Epic Gullit + Messi 3180"
+                        className="h-11 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                      />
                     </div>
-                    <input
-                      id="wa-listing-title"
-                      required
-                      maxLength={120}
-                      value={form.title}
-                      onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
-                      placeholder="Masalan: Epic Gullit + Messi 3180"
-                      className="h-11 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                    />
-                  </div>
+                  )}
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5 min-w-0">
                       <label htmlFor="wa-listing-price" className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                        Narx
+                        {form.type === 'BUY' ? 'Budjet' : 'Narx'}
                       </label>
                       <div className="relative">
                         <input
                           id="wa-listing-price"
                           type="text"
                           inputMode="numeric"
-                          disabled={form.exchangeOnly}
-                          required={!form.exchangeOnly}
-                          value={form.exchangeOnly ? '' : form.price}
+                          disabled={form.type === 'SELL' && form.exchangeOnly}
+                          required={form.type === 'BUY' || !form.exchangeOnly}
+                          value={form.type === 'SELL' && form.exchangeOnly ? '' : form.price}
                           onChange={(e) => {
-                            const cleaned = e.target.value.replace(/[^\d.\s]/g, '');
+                            const cleaned = e.target.value.replace(/[^\d.,\s]/g, '');
                             setForm((prev) => ({ ...prev, price: cleaned }));
                           }}
-                          placeholder={form.exchangeOnly ? 'Obmen' : '299000'}
+                          placeholder={
+                            form.type === 'BUY'
+                              ? '500.000'
+                              : form.exchangeOnly
+                                ? 'Obmen'
+                                : '299000'
+                          }
                           className="h-11 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 pl-3 pr-11 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:opacity-50"
                         />
                         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400">
                           so‘m
                         </span>
                       </div>
-                      {!form.exchangeOnly && parsedFormPrice > 0 && (
+                      {(form.type === 'BUY' || !form.exchangeOnly) && parsedFormPrice > 0 && (
                         <p className="font-mono text-[10px] tabular-nums text-emerald-600 dark:text-emerald-400 truncate">
                           {formatUzs(parsedFormPrice)}
                         </p>
@@ -1603,7 +1739,7 @@ export default function WebAppMarketplace() {
 
                     <div className="space-y-1.5 min-w-0">
                       <label htmlFor="wa-listing-ovr" className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                        Jamoa kuchi
+                        {form.type === 'BUY' ? 'Min OVR (ixtiyoriy)' : 'Jamoa kuchi'}
                       </label>
                       <div className="relative">
                         <input
@@ -1614,7 +1750,7 @@ export default function WebAppMarketplace() {
                           max={4000}
                           value={form.teamStrength}
                           onChange={(e) => setForm((prev) => ({ ...prev, teamStrength: e.target.value }))}
-                          placeholder="3120"
+                          placeholder={form.type === 'BUY' ? '3100' : '3120'}
                           className="h-11 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 pl-3 pr-11 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold tracking-wide text-slate-400">
@@ -1628,56 +1764,85 @@ export default function WebAppMarketplace() {
                 {/* 3. Account Features Toggle Chips */}
                 <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md p-4 space-y-2.5">
                   <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Akkaunt xususiyatlari
+                    {form.type === 'BUY' ? 'Qo‘shimcha talablar (ixtiyoriy)' : 'Akkaunt xususiyatlari'}
                   </h3>
                   <div className="grid grid-cols-2 gap-2.5">
                     {(
-                      [
-                        {
-                          key: 'googleLinked',
-                          label: form.googleLinked ? 'Google ulangan' : 'Google',
-                          active: form.googleLinked,
-                          Icon: ShieldCheck,
-                          onToggle: () => setForm((prev) => ({ ...prev, googleLinked: !prev.googleLinked })),
-                        },
-                        {
-                          key: 'gameCenterLinked',
-                          label: 'Game Center',
-                          active: form.gameCenterLinked,
-                          Icon: Gamepad2,
-                          onToggle: () => setForm((prev) => ({ ...prev, gameCenterLinked: !prev.gameCenterLinked })),
-                        },
-                        {
-                          key: 'exchangeAllowed',
-                          label: 'Obmen mumkin',
-                          active: form.exchangeAllowed,
-                          Icon: Repeat,
-                          onToggle: () =>
-                            setForm((prev) => {
-                              const nextAllowed = !prev.exchangeAllowed;
-                              return {
-                                ...prev,
-                                exchangeAllowed: nextAllowed,
-                                exchangeOnly: nextAllowed ? prev.exchangeOnly : false,
-                              };
-                            }),
-                        },
-                        {
-                          key: 'exchangeOnly',
-                          label: 'Faqat obmen',
-                          active: form.exchangeOnly,
-                          Icon: ArrowLeftRight,
-                          onToggle: () =>
-                            setForm((prev) => {
-                              const nextOnly = !prev.exchangeOnly;
-                              return {
-                                ...prev,
-                                exchangeOnly: nextOnly,
-                                exchangeAllowed: nextOnly ? true : prev.exchangeAllowed,
-                              };
-                            }),
-                        },
-                      ] as const
+                      form.type === 'BUY'
+                        ? ([
+                            {
+                              key: 'googleLinked',
+                              label: form.googleLinked ? 'Google kerak' : 'Google (farqi yo‘q)',
+                              active: form.googleLinked,
+                              Icon: ShieldCheck,
+                              onToggle: () => setForm((prev) => ({ ...prev, googleLinked: !prev.googleLinked })),
+                            },
+                            {
+                              key: 'gameCenterLinked',
+                              label: form.gameCenterLinked ? 'GC kerak' : 'GC (farqi yo‘q)',
+                              active: form.gameCenterLinked,
+                              Icon: Gamepad2,
+                              onToggle: () => setForm((prev) => ({ ...prev, gameCenterLinked: !prev.gameCenterLinked })),
+                            },
+                            {
+                              key: 'exchangeAllowed',
+                              label: form.exchangeAllowed ? 'Obmen qabul qilinadi' : 'Faqat sotib olish',
+                              active: form.exchangeAllowed,
+                              Icon: Repeat,
+                              onToggle: () =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  exchangeAllowed: !prev.exchangeAllowed,
+                                  exchangeOnly: false,
+                                })),
+                            },
+                          ] as const)
+                        : ([
+                            {
+                              key: 'googleLinked',
+                              label: form.googleLinked ? 'Google ulangan' : 'Google',
+                              active: form.googleLinked,
+                              Icon: ShieldCheck,
+                              onToggle: () => setForm((prev) => ({ ...prev, googleLinked: !prev.googleLinked })),
+                            },
+                            {
+                              key: 'gameCenterLinked',
+                              label: 'Game Center',
+                              active: form.gameCenterLinked,
+                              Icon: Gamepad2,
+                              onToggle: () => setForm((prev) => ({ ...prev, gameCenterLinked: !prev.gameCenterLinked })),
+                            },
+                            {
+                              key: 'exchangeAllowed',
+                              label: 'Obmen mumkin',
+                              active: form.exchangeAllowed,
+                              Icon: Repeat,
+                              onToggle: () =>
+                                setForm((prev) => {
+                                  const nextAllowed = !prev.exchangeAllowed;
+                                  return {
+                                    ...prev,
+                                    exchangeAllowed: nextAllowed,
+                                    exchangeOnly: nextAllowed ? prev.exchangeOnly : false,
+                                  };
+                                }),
+                            },
+                            {
+                              key: 'exchangeOnly',
+                              label: 'Faqat obmen',
+                              active: form.exchangeOnly,
+                              Icon: ArrowLeftRight,
+                              onToggle: () =>
+                                setForm((prev) => {
+                                  const nextOnly = !prev.exchangeOnly;
+                                  return {
+                                    ...prev,
+                                    exchangeOnly: nextOnly,
+                                    exchangeAllowed: nextOnly ? true : prev.exchangeAllowed,
+                                  };
+                                }),
+                            },
+                          ] as const)
                     ).map(({ key, label, active, Icon, onToggle }) => (
                       <button
                         key={key}
@@ -1700,24 +1865,30 @@ export default function WebAppMarketplace() {
                   </div>
                 </section>
 
-                {/* 4. Images Uploader */}
-                <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md p-4 space-y-2.5">
-                  <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Rasmlar
-                  </h3>
-                  <LocalImageUploader
-                    files={selectedFiles}
-                    onChange={setSelectedFiles}
-                    disabled={submitting}
-                    onWarning={(msg) => push(msg, 'info')}
-                  />
-                </section>
+                {/* 4. Images Uploader (SELL only — BUY never requires images) */}
+                {form.type === 'SELL' ? (
+                  <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md p-4 space-y-2.5">
+                    <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Rasmlar
+                    </h3>
+                    <LocalImageUploader
+                      files={selectedFiles}
+                      onChange={setSelectedFiles}
+                      disabled={submitting}
+                      onWarning={(msg) => push(msg, 'info')}
+                    />
+                  </section>
+                ) : (
+                  <section className="rounded-2xl border border-sky-200/80 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/25 px-4 py-3 text-xs text-sky-800 dark:text-sky-200">
+                    Akkaunt sotib olish e’lonida rasm yuklash talab qilinmaydi — kanalga matnli e’lon sifatida joylanadi.
+                  </section>
+                )}
 
-                {/* 5. Description */}
+                {/* 5. Description / Buyer Requirements */}
                 <section className="rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/80 backdrop-blur-md p-4 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <label htmlFor="wa-listing-desc" className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Qo‘shimcha izoh
+                      {form.type === 'BUY' ? 'Qanday akkaunt kerak? *' : 'Qo‘shimcha izoh'}
                     </label>
                     <span className="font-mono text-[11px] tabular-nums text-slate-400">
                       {form.description.length}/1500
@@ -1725,11 +1896,16 @@ export default function WebAppMarketplace() {
                   </div>
                   <textarea
                     id="wa-listing-desc"
-                    rows={3}
+                    rows={form.type === 'BUY' ? 4 : 3}
+                    required={form.type === 'BUY'}
                     maxLength={1500}
                     value={form.description}
                     onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
-                    placeholder="Konami ID holati, asosiy o‘yinchilar, murabbiy..."
+                    placeholder={
+                      form.type === 'BUY'
+                        ? 'Masalan: Yaxshi tarkibli, kuchli futbolchilari bor, kamida 3100 strength, Google bog‘langan akkaunt kerak.'
+                        : 'Konami ID holati, asosiy o‘yinchilar, murabbiy...'
+                    }
                     className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 resize-none"
                   />
                 </section>
@@ -1948,26 +2124,48 @@ export default function WebAppMarketplace() {
                           : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
-                      <div className="relative h-36 w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
-                        <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-full w-full object-cover" />
-                        {isHighlighted && (
-                          <span className="absolute top-2 left-2 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white">
-                            To‘lov uchun tanlangan
+                      {l.type === 'BUY' ? (
+                        <div className="px-4 py-3 flex items-center justify-between gap-2 bg-sky-50/70 dark:bg-sky-950/25 border-b border-sky-100 dark:border-sky-900/40">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300">
+                            <ShoppingCart className="h-3.5 w-3.5" /> Sotib olish
                           </span>
-                        )}
-                        {l.images.length > 1 && (
-                          <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                            <Images className="h-3 w-3" /> {l.images.length}
-                          </span>
-                        )}
-                      </div>
+                          {isHighlighted && (
+                            <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              To‘lov uchun tanlangan
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="relative h-36 w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                          <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-full w-full object-cover" />
+                          {isHighlighted && (
+                            <span className="absolute top-2 left-2 rounded-md bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              To‘lov uchun tanlangan
+                            </span>
+                          )}
+                          {l.images.length > 1 && (
+                            <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                              <Images className="h-3 w-3" /> {l.images.length}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="p-4 flex-1 flex flex-col gap-2">
                         <p className={`text-xs font-medium ${statusTextColor(l.status)}`}>
-                          {LISTING_STATUS_LABEL[l.status] || l.status} · {l.listingCode}
+                          {l.type === 'BUY' && l.status === 'SOLD'
+                            ? 'Yakunlangan'
+                            : LISTING_STATUS_LABEL[l.status] || l.status}{' '}
+                          · {l.listingCode}
                         </p>
-                        <h3 className="font-semibold text-sm line-clamp-1">{l.title}</h3>
+                        <h3 className="font-semibold text-sm line-clamp-2">
+                          {l.type === 'BUY' ? l.description || l.title : l.title}
+                        </h3>
                         <p className="font-mono text-sm font-bold tabular-nums">
-                          {l.exchangeOnly ? 'Faqat obmen' : formatUzs(l.priceUzs)}
+                          {l.type === 'BUY'
+                            ? `Budjet: ${formatUzs(l.priceUzs)}`
+                            : l.exchangeOnly
+                              ? 'Faqat obmen'
+                              : formatUzs(l.priceUzs)}
                         </p>
                         {(canEdit || canCancel || l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
                           <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
@@ -2314,23 +2512,50 @@ export default function WebAppMarketplace() {
       {/* Listing Detail Modal */}
       <Modal
         open={Boolean(selectedListing)}
-        title={selectedListing?.title || ''}
+        title={
+          selectedListing
+            ? selectedListing.type === 'BUY'
+              ? `Akkaunt sotib olish · ${selectedListing.listingCode}`
+              : selectedListing.title
+            : ''
+        }
         onClose={() => setSelectedListing(null)}
         maxWidth="max-w-lg"
       >
         {selectedListing && (
           <div className="space-y-4">
-            <ListingImageGallery images={selectedListing.images} alt={selectedListing.title} className="h-60" />
+            {selectedListing.type === 'BUY' ? (
+              <div className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-700 dark:text-sky-300">
+                <ShoppingCart className="h-3.5 w-3.5" /> AKKAUNT SOTIB OLISH
+              </div>
+            ) : (
+              <ListingImageGallery images={selectedListing.images} alt={selectedListing.title} className="h-60" />
+            )}
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <span className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                {selectedListing.exchangeOnly ? 'Faqat obmen' : formatUzs(selectedListing.priceUzs)}
+                {selectedListing.type === 'BUY'
+                  ? `Budjet: ${formatUzs(selectedListing.priceUzs)}`
+                  : selectedListing.exchangeOnly
+                    ? 'Faqat obmen'
+                    : formatUzs(selectedListing.priceUzs)}
               </span>
               <span className="font-mono text-xs text-slate-500">{selectedListing.listingCode}</span>
             </div>
             <p className="text-xs text-slate-500">
-              Google: {selectedListing.googleLinked ? 'Ulangan' : 'Ulanmagan'} · Game Center: {selectedListing.gameCenterLinked ? 'Ulangan' : 'Ulanmagan'} · Obmen: {selectedListing.exchangeAllowed ? 'Mavjud' : 'Yo‘q'}
+              {selectedListing.type === 'BUY'
+                ? [
+                    selectedListing.teamStrength ? `OVR ≥ ${selectedListing.teamStrength}` : null,
+                    selectedListing.googleLinked ? 'Google kerak' : 'Google: farqi yo‘q',
+                    selectedListing.gameCenterLinked ? 'GC kerak' : 'GC: farqi yo‘q',
+                    selectedListing.exchangeAllowed ? 'Obmen qabul qilinadi' : 'Faqat sotib olish',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : `Google: ${selectedListing.googleLinked ? 'Ulangan' : 'Ulanmagan'} · Game Center: ${selectedListing.gameCenterLinked ? 'Ulangan' : 'Ulanmagan'} · Obmen: ${selectedListing.exchangeAllowed ? 'Mavjud' : 'Yo‘q'}`}
             </p>
-            <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{selectedListing.description}</p>
+            <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+              {selectedListing.description}
+            </p>
             {bootstrap?.guarantors && bootstrap.guarantors.length > 0 && (
               <div className="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-2">
                 <p className="text-xs font-semibold flex items-center gap-1.5">
@@ -2363,18 +2588,22 @@ export default function WebAppMarketplace() {
       >
         {editingListing && (
           <form onSubmit={handleSaveEditListing} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium mb-1">Sarlavha</label>
-              <input
-                required
-                value={editDraft.title}
-                onChange={(e) => setEditDraft((p) => ({ ...p, title: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-              />
-            </div>
-            {!editingListing.exchangeOnly && (
+            {editingListing.type !== 'BUY' && (
               <div>
-                <label className="block text-xs font-medium mb-1">Narx (so‘m)</label>
+                <label className="block text-xs font-medium mb-1">Sarlavha</label>
+                <input
+                  required
+                  value={editDraft.title}
+                  onChange={(e) => setEditDraft((p) => ({ ...p, title: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+            {(editingListing.type === 'BUY' || !editingListing.exchangeOnly) && (
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  {editingListing.type === 'BUY' ? 'Budjet (so‘m)' : 'Narx (so‘m)'}
+                </label>
                 <input
                   required
                   value={editDraft.price}
@@ -2390,7 +2619,7 @@ export default function WebAppMarketplace() {
                   checked={editDraft.googleLinked}
                   onChange={(e) => setEditDraft((p) => ({ ...p, googleLinked: e.target.checked }))}
                 />
-                Google
+                {editingListing.type === 'BUY' ? 'Google kerak' : 'Google'}
               </label>
               <label className="inline-flex items-center gap-2">
                 <input
@@ -2398,7 +2627,7 @@ export default function WebAppMarketplace() {
                   checked={editDraft.gameCenterLinked}
                   onChange={(e) => setEditDraft((p) => ({ ...p, gameCenterLinked: e.target.checked }))}
                 />
-                Game Center
+                {editingListing.type === 'BUY' ? 'GC kerak' : 'Game Center'}
               </label>
               <label className="inline-flex items-center gap-2">
                 <input
@@ -2406,50 +2635,55 @@ export default function WebAppMarketplace() {
                   checked={editDraft.exchangeAllowed}
                   onChange={(e) => setEditDraft((p) => ({ ...p, exchangeAllowed: e.target.checked }))}
                 />
-                Obmen
+                {editingListing.type === 'BUY' ? 'Obmen qabul qilinadi' : 'Obmen'}
               </label>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Izoh</label>
+              <label className="block text-xs font-medium mb-1">
+                {editingListing.type === 'BUY' ? 'Qanday akkaunt kerak? (Talab)' : 'Izoh'}
+              </label>
               <textarea
                 rows={3}
+                required={editingListing.type === 'BUY'}
                 value={editDraft.description}
                 onChange={(e) => setEditDraft((p) => ({ ...p, description: e.target.value }))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
             </div>
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
-              <ServerImageUploader
-                listingId={editingListing.id}
-                items={
-                  editingListing.imageItems ||
-                  editingListing.images.map((url, idx) => ({
-                    id: idx,
-                    url,
-                    mimeType: 'image/jpeg',
-                    fileName: null,
-                    fileSize: 0,
-                    sortOrder: idx,
-                    isBinary: false,
-                  }))
-                }
-                getHeaders={() => buildAuthHeaders()}
-                onChange={(nextItems) => {
-                  setEditingListing((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          imageItems: nextItems,
-                          images: nextItems.map((i) => i.url),
-                        }
-                      : null,
-                  );
-                  void loadStore();
-                  void loadListings();
-                }}
-                onNotify={(msg, type) => push(msg, type || 'info')}
-              />
-            </div>
+            {editingListing.type !== 'BUY' && (
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
+                <ServerImageUploader
+                  listingId={editingListing.id}
+                  items={
+                    editingListing.imageItems ||
+                    editingListing.images.map((url, idx) => ({
+                      id: idx,
+                      url,
+                      mimeType: 'image/jpeg',
+                      fileName: null,
+                      fileSize: 0,
+                      sortOrder: idx,
+                      isBinary: false,
+                    }))
+                  }
+                  getHeaders={() => buildAuthHeaders()}
+                  onChange={(nextItems) => {
+                    setEditingListing((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            imageItems: nextItems,
+                            images: nextItems.map((i) => i.url),
+                          }
+                        : null,
+                    );
+                    void loadStore();
+                    void loadListings();
+                  }}
+                  onNotify={(msg, type) => push(msg, type || 'info')}
+                />
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"

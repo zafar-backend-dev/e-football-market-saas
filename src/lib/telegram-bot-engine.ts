@@ -56,8 +56,10 @@ export const MAIN_REPLY_KEYBOARD = {
 
 const NAV_BACK_TEXT = '🔙 Orqaga';
 const NAV_CANCEL_TEXT = '❌ Bekor qilish';
-const BTN_SELL = '🔺 Sotish eloni';
-const BTN_BUY = '🔻 Olish eloni';
+const BTN_SELL = '🔺 Akkaunt sotish';
+const BTN_BUY = '🔻 Akkaunt sotib olish';
+const BTN_SELL_LEGACY = '🔺 Sotish eloni';
+const BTN_BUY_LEGACY = '🔻 Olish eloni';
 const BTN_YES = '✅';
 const BTN_NO = '❌';
 const BTN_PRICE_INPUT = '📝 Narxni kiritish';
@@ -75,6 +77,9 @@ export type BotFsmState =
   | 'LISTING_PRICE_CHOICE'
   | 'LISTING_PRICE_INPUT'
   | 'LISTING_DESCRIPTION'
+  | 'BUY_BUDGET'
+  | 'BUY_REQUIREMENTS'
+  | 'BUY_EXTRAS'
   | 'LISTING_PREVIEW'
   | 'LISTING_PAYMENT'
   | 'TOPUP_AMOUNT';
@@ -86,6 +91,7 @@ export interface BotFsmData {
   gameCenterLinked?: boolean;
   exchangeAllowed?: boolean;
   exchangeOnly?: boolean;
+  teamStrength?: number | null;
   priceUzs?: number;
   feeUzs?: number;
   description?: string;
@@ -286,7 +292,8 @@ async function ensureDraftListing(
   }
 
   const listingCode = generateCode('EF');
-  const title = data.type === 'BUY' ? 'eFootball akkaunt qidirilmoqda' : 'eFootball akkaunt';
+  const isBuy = data.type === 'BUY';
+  const title = isBuy ? 'Akkaunt sotib olish' : 'eFootball akkaunt';
   const [created] = await db
     .insert(listings)
     .values({
@@ -295,11 +302,12 @@ async function ensureDraftListing(
       listingCode,
       type: data.type || 'SELL',
       title,
-      priceUzs: data.exchangeOnly ? 0 : (data.priceUzs ?? 0),
+      priceUzs: isBuy ? (data.priceUzs ?? 0) : data.exchangeOnly ? 0 : (data.priceUzs ?? 0),
       exchangeAllowed: Boolean(data.exchangeAllowed),
-      exchangeOnly: Boolean(data.exchangeOnly),
+      exchangeOnly: isBuy ? false : Boolean(data.exchangeOnly),
       googleLinked: Boolean(data.googleLinked),
       gameCenterLinked: Boolean(data.gameCenterLinked),
+      teamStrength: data.teamStrength ?? null,
       description: data.description || '',
       feeUzs: data.feeUzs ?? 0,
       status: 'DRAFT',
@@ -335,6 +343,49 @@ function photoCountReplyMarkup(canContinue: boolean) {
   };
 }
 
+function buildBuyExtrasMarkup(data: BotFsmData) {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: data.googleLinked ? 'Google: Kerak ✅' : 'Google: Farqi yo‘q',
+          callback_data: 'buy:toggle:google',
+        },
+        {
+          text: data.gameCenterLinked ? 'Game Center: Kerak ✅' : 'Game Center: Farqi yo‘q',
+          callback_data: 'buy:toggle:gc',
+        },
+      ],
+      [
+        {
+          text: data.exchangeAllowed ? 'Obmen: Qabul qilinadi ✅' : 'Faqat sotib olish',
+          callback_data: 'buy:toggle:exchange',
+        },
+      ],
+      [{ text: '➡️ Davom etish', callback_data: 'buy:extras_done' }],
+      [
+        { text: '🔙 Orqaga', callback_data: 'fsm:back' },
+        { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
+      ],
+    ],
+  };
+}
+
+function buildBuyExtrasPromptText(data: BotFsmData): string {
+  const ovrLine = data.teamStrength
+    ? `\n• OVR / Team strength: <b>${data.teamStrength}+</b>`
+    : '\n• OVR / Team strength: <i>farqi yo‘q</i>';
+  return (
+    `<b>3/4 · Qo‘shimcha talablar (ixtiyoriy):</b>\n\n` +
+    `Quyidagi parametrlarni tanlashingiz yoki hech narsa belgilamasdan davom etishingiz mumkin:\n` +
+    ovrLine +
+    `\n• Google: <b>${data.googleLinked ? 'kerak' : 'farqi yo‘q'}</b>` +
+    `\n• Game Center: <b>${data.gameCenterLinked ? 'kerak' : 'farqi yo‘q'}</b>` +
+    `\n• Obmen: <b>${data.exchangeAllowed ? 'qabul qilinadi' : 'faqat sotib olish'}</b>\n\n` +
+    `<i>OVR/strength talabi bo‘lsa, shunchaki son yuboring (masalan: <code>3100</code>). Aloqa uchun Telegram username’ingiz avtomatik olinadi.</i>`
+  );
+}
+
 async function promptForStep(
   token: string,
   chatId: string,
@@ -350,7 +401,7 @@ async function promptForStep(
       await telegramSendMessage(
         token,
         chatId,
-        '<b>1/7 · E’lon turini tanlang:</b>\n\nSotish yoki sotib olish e’lonini joylash uchun quyidagilardan birini tanlang.',
+        '<b>E’lon turini tanlang:</b>\n\n• <b>Akkaunt sotish</b> — akkaunt rasmlari va sotuv ma’lumotlari bilan (7 bosqich).\n• <b>Akkaunt sotib olish</b> — faqat budjet va talablar bilan, rasmsiz (4 bosqich).',
         fsmNavKeyboard([[{ text: BTN_SELL }, { text: BTN_BUY }]]),
       );
       return;
@@ -424,6 +475,33 @@ async function promptForStep(
         chatId,
         '<b>7/7 · Qo‘shimcha izoh yozing:</b>\n\nJamoa kuchi, asosiy o‘yinchilar, Konami ID holati haqida qisqa ma’lumot yuboring.',
         fsmNavKeyboard([]),
+      );
+      return;
+
+    case 'BUY_BUDGET':
+      await telegramSendMessage(
+        token,
+        chatId,
+        '<b>1/4 · 💵 Akkaunt uchun budjetingizni kiriting:</b>\n\nMasalan: <code>500.000</code>',
+        fsmNavKeyboard([]),
+      );
+      return;
+
+    case 'BUY_REQUIREMENTS':
+      await telegramSendMessage(
+        token,
+        chatId,
+        '<b>2/4 · 📝 Qanday akkaunt kerakligini to‘liq yozing:</b>\n\nMasalan: <i>Yaxshi tarkibli, kuchli futbolchilari bor, kamida 3100 strength, Google bog‘langan akkaunt kerak.</i>',
+        fsmNavKeyboard([]),
+      );
+      return;
+
+    case 'BUY_EXTRAS':
+      await telegramSendMessage(
+        token,
+        chatId,
+        buildBuyExtrasPromptText(data),
+        buildBuyExtrasMarkup(data),
       );
       return;
 
@@ -561,8 +639,31 @@ export function buildListingPreviewReplyMarkup(
   };
 }
 
+export function buildBuyPreviewReplyMarkup(
+  paymentWebAppUrl: string | null,
+): Record<string, unknown> {
+  const actionRow = [
+    { text: '✏️ Tahrirlash', callback_data: 'buy:edit' },
+    { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
+  ];
+  if (!paymentWebAppUrl) {
+    return {
+      inline_keyboard: [actionRow, [{ text: '🔙 Orqaga', callback_data: 'fsm:back' }]],
+    };
+  }
+  return {
+    inline_keyboard: [
+      [{ text: '✅ E’lonni joylashtirish', web_app: { url: paymentWebAppUrl } }],
+      actionRow,
+    ],
+  };
+}
+
 export const LISTING_READY_PAYMENT_PROMPT =
   "To'lovni amalga oshirish uchun quyidagi «To'lov qilish» tugmasini bosing. To'lov tasdiqlangach e'loningiz moderatsiyaga yuboriladi.";
+
+export const BUY_READY_PAYMENT_PROMPT =
+  "To'lovni amalga oshirish uchun quyidagi «✅ E’lonni joylashtirish» tugmasini bosing. To'lov tasdiqlangach sotib olish e'loningiz moderatsiyaga yuboriladi.";
 
 async function sendListingPreview(
   token: string,
@@ -573,8 +674,15 @@ async function sendListingPreview(
   bot: typeof telegramBots.$inferSelect,
   settings: typeof tenantSettings.$inferSelect | null,
 ) {
-  const { listing } = await ensureDraftListing(tenantId, user.id, data);
-  const priceUzs = data.exchangeOnly ? 0 : (data.priceUzs ?? 0);
+  const isBuy = data.type === 'BUY';
+  const ensured = await ensureDraftListing(tenantId, user.id, data);
+  const listing = ensured.listing;
+  // Save draftListingId back to user FSM so editing/back/cancel never duplicates drafts
+  if (ensured.data.draftListingId !== data.draftListingId) {
+    await setUserFsm(tenantId, user.id, 'LISTING_PREVIEW', ensured.data);
+  }
+
+  const priceUzs = isBuy ? (data.priceUzs ?? 0) : data.exchangeOnly ? 0 : (data.priceUzs ?? 0);
   const feeUzs = await calcTenantFee(tenantId, priceUzs);
   const guarantors = await db
     .select()
@@ -586,13 +694,14 @@ async function sendListingPreview(
   await db
     .update(listings)
     .set({
-      type: data.type || 'SELL',
+      type: isBuy ? 'BUY' : 'SELL',
       title,
       priceUzs,
-      exchangeAllowed: Boolean(data.exchangeAllowed || data.exchangeOnly),
-      exchangeOnly: Boolean(data.exchangeOnly),
+      exchangeAllowed: isBuy ? Boolean(data.exchangeAllowed) : Boolean(data.exchangeAllowed || data.exchangeOnly),
+      exchangeOnly: isBuy ? false : Boolean(data.exchangeOnly),
       googleLinked: Boolean(data.googleLinked),
       gameCenterLinked: Boolean(data.gameCenterLinked),
+      teamStrength: data.teamStrength ?? null,
       description: data.description || '',
       feeUzs,
       updatedAt: new Date(),
@@ -602,13 +711,14 @@ async function sendListingPreview(
   const customEmojiIds = await loadListingCustomEmojiMap(tenantId);
   const postHtml = buildTelegramListingHtml({
     listingCode: listing.listingCode,
-    type: data.type || 'SELL',
+    type: isBuy ? 'BUY' : 'SELL',
     title,
     priceUzs,
-    exchangeAllowed: Boolean(data.exchangeAllowed || data.exchangeOnly),
-    exchangeOnly: Boolean(data.exchangeOnly),
+    exchangeAllowed: isBuy ? Boolean(data.exchangeAllowed) : Boolean(data.exchangeAllowed || data.exchangeOnly),
+    exchangeOnly: isBuy ? false : Boolean(data.exchangeOnly),
     googleLinked: Boolean(data.googleLinked),
     gameCenterLinked: Boolean(data.gameCenterLinked),
+    teamStrength: data.teamStrength ?? null,
     description: data.description || '',
     footerText: settings?.listingFooterText || '',
     botUsername: bot.botUsername,
@@ -619,16 +729,22 @@ async function sendListingPreview(
       profileUrl: g.profileUrl,
     })),
     customEmojiIds,
+    maxVisibleLength: isBuy ? 4096 : 1024,
   });
 
-  const images = await loadListingImageBinariesForTelegram(tenantId, listing.id);
-  const binaryImages = images.filter((i) => i.buffer.length > 0);
-  if (binaryImages.length === 1) {
-    await telegramSendPhotoBinary(token, chatId, binaryImages[0]!, postHtml);
-  } else if (binaryImages.length >= 2) {
-    await telegramSendMediaGroupBinary(token, chatId, binaryImages, postHtml);
-  } else {
+  // BUY listings NEVER attach or require images
+  if (isBuy) {
     await telegramSendMessage(token, chatId, postHtml);
+  } else {
+    const images = await loadListingImageBinariesForTelegram(tenantId, listing.id);
+    const binaryImages = images.filter((i) => i.buffer.length > 0);
+    if (binaryImages.length === 1) {
+      await telegramSendPhotoBinary(token, chatId, binaryImages[0]!, postHtml);
+    } else if (binaryImages.length >= 2) {
+      await telegramSendMediaGroupBinary(token, chatId, binaryImages, postHtml);
+    } else {
+      await telegramSendMessage(token, chatId, postHtml);
+    }
   }
 
   const [bal] = await db
@@ -658,6 +774,9 @@ async function sendListingPreview(
     orderId: activeOrder?.id ?? null,
   });
 
+  const readyHeader = isBuy ? '<b>4/4 · 📋 Tasdiqlash — E’lon tayyor!</b>' : '<b>📋 E’lon tayyor!</b>';
+  const replyMarkupBuilder = isBuy ? buildBuyPreviewReplyMarkup : buildListingPreviewReplyMarkup;
+
   if (!urlResult.ok) {
     const safeReason = urlResult.reason;
     console.error('[telegram-bot] listing payment WebApp URL unavailable', {
@@ -682,12 +801,12 @@ async function sendListingPreview(
     await telegramSendMessage(
       token,
       chatId,
-      `<b>📋 E’lon tayyor!</b>\n\n` +
+      `${readyHeader}\n\n` +
         `E’lon joylash to‘lovi: <b>${formatPriceText(feeUzs)}</b>\n` +
         `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n\n` +
         `⚠️ Hozircha to'lov sahifasi havolasi sozlanmaganligi sababli WebApp tugmasini ochib bo'lmadi. ` +
         `E'loningiz qoralama sifatida saqlandi — birozdan so'ng qayta urinib ko'ring yoki administratorga murojaat qiling.`,
-      buildListingPreviewReplyMarkup(null),
+      replyMarkupBuilder(null),
     );
     return;
   }
@@ -695,16 +814,16 @@ async function sendListingPreview(
   await telegramSendMessage(
     token,
     chatId,
-    `<b>📋 E’lon tayyor!</b>\n\n` +
+    `${readyHeader}\n\n` +
       `E’lon joylash to‘lovi: <b>${formatPriceText(feeUzs)}</b>\n` +
       `Joriy balansingiz: <b>${formatPriceText(balanceUzs)}</b>\n\n` +
-      LISTING_READY_PAYMENT_PROMPT,
-    buildListingPreviewReplyMarkup(urlResult.url),
+      (isBuy ? BUY_READY_PAYMENT_PROMPT : LISTING_READY_PAYMENT_PROMPT),
+    replyMarkupBuilder(urlResult.url),
   );
 }
 
 function buildAutoListingTitle(data: BotFsmData): string {
-  const prefix = data.type === 'BUY' ? 'Akkaunt olinadi' : 'eFootball akkaunt';
+  const prefix = data.type === 'BUY' ? 'Akkaunt sotib olish' : 'eFootball akkaunt';
   const desc = (data.description || '').trim().split('\n')[0]?.trim() || '';
   if (desc.length >= 4) {
     return `${prefix} — ${desc.slice(0, 60)}`;
@@ -967,11 +1086,20 @@ async function handleIncomingPhoto(params: {
   const fileId = highest.file_id;
   if (!fileId) return;
 
+  const fsmData = readFsmData(user);
+  if (user.fsmState === 'BUY_BUDGET' || user.fsmState === 'BUY_REQUIREMENTS' || user.fsmState === 'BUY_EXTRAS' || fsmData.type === 'BUY') {
+    await telegramSendMessage(
+      token,
+      chatId,
+      'ℹ️ Akkaunt sotib olish e’lonida rasm yuklash talab qilinmaydi. Iltimos, joriy savolga matn yoki tugma orqali javob bering.',
+    );
+    return;
+  }
   if (user.fsmState !== 'LISTING_PHOTOS') {
     await telegramSendMessage(
       token,
       chatId,
-      'Rasm yuborish uchun avval «➕ Elon berish» bo‘limiga o‘ting va e’lon turini tanlang.',
+      'Rasm yuborish uchun avval «➕ Elon berish» bo‘limiga o‘ting va «🔺 Akkaunt sotish» turini tanlang.',
       MAIN_REPLY_KEYBOARD,
     );
     return;
@@ -1136,7 +1264,11 @@ async function sendMyListingsMessage(params: {
   } else {
     body = slice
       .map((l) => {
-        const price = formatPriceText(l.priceUzs, l.exchangeOnly);
+        const isBuy = l.type === 'BUY';
+        const price = isBuy
+          ? `Budjet: ${formatPriceText(l.priceUzs)}`
+          : formatPriceText(l.priceUzs, l.exchangeOnly);
+        const typeTag = isBuy ? '🛒 Sotib olish' : '🔺 Sotish';
         const statusLabel =
           l.status === 'ACTIVE'
             ? 'Aktiv'
@@ -1145,13 +1277,13 @@ async function sendMyListingsMessage(params: {
               : l.status === 'PENDING_PAYMENT'
                 ? 'To‘lov kutilmoqda'
                 : l.status === 'SOLD'
-                  ? 'Sotilgan'
+                  ? (isBuy ? 'Yakunlangan' : 'Sotilgan')
                   : l.status === 'EXCHANGED'
                     ? 'Obmen qilingan'
                     : l.status === 'REJECTED'
                       ? `Rad etilgan${l.rejectReason ? ` (${escapeHtml(l.rejectReason.slice(0, 50))})` : ''}`
                       : l.status;
-        return `• <b>#${escapeHtml(l.listingCode)}</b> — ${escapeHtml(l.title)}\n  💵 ${escapeHtml(price)} · <i>${statusLabel}</i>`;
+        return `• <b>#${escapeHtml(l.listingCode)}</b> [${typeTag}] — ${escapeHtml(l.title)}\n  💵 ${escapeHtml(price)} · <i>${statusLabel}</i>`;
       })
       .join('\n\n');
   }
@@ -1543,8 +1675,10 @@ async function handleStepBack(params: {
   const current = user.fsmState as BotFsmState | null;
   const data = readFsmData(user);
 
+  const isBuy = data.type === 'BUY';
   const prevMap: Partial<Record<BotFsmState, BotFsmState | null>> = {
     LISTING_TYPE: null,
+    // SELL flow
     LISTING_PHOTOS: 'LISTING_TYPE',
     LISTING_GOOGLE: 'LISTING_PHOTOS',
     LISTING_GAME_CENTER: 'LISTING_GOOGLE',
@@ -1552,7 +1686,12 @@ async function handleStepBack(params: {
     LISTING_PRICE_CHOICE: 'LISTING_EXCHANGE',
     LISTING_PRICE_INPUT: 'LISTING_PRICE_CHOICE',
     LISTING_DESCRIPTION: data.exchangeOnly ? 'LISTING_PRICE_CHOICE' : 'LISTING_PRICE_INPUT',
-    LISTING_PREVIEW: 'LISTING_DESCRIPTION',
+    // BUY flow
+    BUY_BUDGET: 'LISTING_TYPE',
+    BUY_REQUIREMENTS: 'BUY_BUDGET',
+    BUY_EXTRAS: 'BUY_REQUIREMENTS',
+    // Shared terminal steps
+    LISTING_PREVIEW: isBuy ? 'BUY_EXTRAS' : 'LISTING_DESCRIPTION',
     LISTING_PAYMENT: 'LISTING_PREVIEW',
     TOPUP_AMOUNT: null,
   };
@@ -1609,6 +1748,11 @@ async function handleCallbackQuery(params: {
 
   if (cbData === 'fsm:photos_done') {
     const fsmData = readFsmData(user);
+    if (fsmData.type === 'BUY') {
+      await setUserFsm(tenantId, user.id, 'BUY_BUDGET', fsmData);
+      await promptForStep(token, chatId, tenantId, user, 'BUY_BUDGET', fsmData, bot, settings);
+      return;
+    }
     const count = fsmData.draftListingId ? await countListingImages(tenantId, fsmData.draftListingId) : 0;
     if (count < 1) {
       await telegramSendMessage(token, chatId, '⚠️ Davom etish uchun kamida 1 ta rasm yuboring.');
@@ -1616,6 +1760,41 @@ async function handleCallbackQuery(params: {
     }
     await setUserFsm(tenantId, user.id, 'LISTING_GOOGLE', fsmData);
     await promptForStep(token, chatId, tenantId, user, 'LISTING_GOOGLE', fsmData, bot, settings);
+    return;
+  }
+
+  if (cbData.startsWith('buy:toggle:')) {
+    const fsmData = readFsmData(user);
+    if (user.fsmState !== 'BUY_EXTRAS' || fsmData.type !== 'BUY') return;
+    const field = cbData.split(':')[2];
+    const nextData: BotFsmData = { ...fsmData };
+    if (field === 'google') nextData.googleLinked = !fsmData.googleLinked;
+    if (field === 'gc') nextData.gameCenterLinked = !fsmData.gameCenterLinked;
+    if (field === 'exchange') nextData.exchangeAllowed = !fsmData.exchangeAllowed;
+    await setUserFsm(tenantId, user.id, 'BUY_EXTRAS', nextData);
+    const nextText = buildBuyExtrasPromptText(nextData);
+    const nextMarkup = buildBuyExtrasMarkup(nextData);
+    if (messageId) {
+      const edited = await telegramEditMessageText(token, chatId, messageId, nextText, nextMarkup);
+      if (edited.ok) return;
+    }
+    await telegramSendMessage(token, chatId, nextText, nextMarkup);
+    return;
+  }
+
+  if (cbData === 'buy:extras_done') {
+    const fsmData = readFsmData(user);
+    if (fsmData.type !== 'BUY') return;
+    await setUserFsm(tenantId, user.id, 'LISTING_PREVIEW', fsmData);
+    await promptForStep(token, chatId, tenantId, user, 'LISTING_PREVIEW', fsmData, bot, settings);
+    return;
+  }
+
+  if (cbData === 'buy:edit') {
+    const fsmData = readFsmData(user);
+    if (fsmData.type !== 'BUY') return;
+    await setUserFsm(tenantId, user.id, 'BUY_BUDGET', fsmData);
+    await promptForStep(token, chatId, tenantId, user, 'BUY_BUDGET', fsmData, bot, settings);
     return;
   }
 
@@ -1892,13 +2071,105 @@ export async function processTelegramWebhookUpdate(params: {
   const data = readFsmData(user);
 
   if (state === 'LISTING_TYPE') {
-    if (text === BTN_SELL || text === BTN_BUY) {
-      const nextData: BotFsmData = { ...data, type: text === BTN_BUY ? 'BUY' : 'SELL' };
+    const isSell = text === BTN_SELL || text === BTN_SELL_LEGACY;
+    const isBuy = text === BTN_BUY || text === BTN_BUY_LEGACY;
+    if (isSell) {
+      if (data.type && data.type !== 'SELL') {
+        await deleteDraftIfExists(tenantId, user.id, data);
+      }
+      const nextData: BotFsmData = {
+        draftListingId: data.type === 'SELL' ? data.draftListingId : undefined,
+        type: 'SELL',
+        googleLinked: false,
+        gameCenterLinked: false,
+        exchangeAllowed: false,
+        exchangeOnly: false,
+        teamStrength: null,
+        priceUzs: undefined,
+        description: undefined,
+      };
       await setUserFsm(tenantId, user.id, 'LISTING_PHOTOS', nextData);
       await promptForStep(token, chatId, tenantId, user, 'LISTING_PHOTOS', nextData, bot, settings || null);
       return;
     }
+    if (isBuy) {
+      if (data.type && data.type !== 'BUY') {
+        await deleteDraftIfExists(tenantId, user.id, data);
+      }
+      const nextData: BotFsmData = {
+        draftListingId: data.type === 'BUY' ? data.draftListingId : undefined,
+        type: 'BUY',
+        googleLinked: false,
+        gameCenterLinked: false,
+        exchangeAllowed: false,
+        exchangeOnly: false,
+        teamStrength: null,
+        priceUzs: undefined,
+        description: undefined,
+      };
+      await setUserFsm(tenantId, user.id, 'BUY_BUDGET', nextData);
+      await promptForStep(token, chatId, tenantId, user, 'BUY_BUDGET', nextData, bot, settings || null);
+      return;
+    }
     await promptForStep(token, chatId, tenantId, user, 'LISTING_TYPE', data, bot, settings || null);
+    return;
+  }
+
+  if (state === 'BUY_BUDGET') {
+    const parsedBudget = parseTelegramNumericPrice(text);
+    if (!parsedBudget) {
+      await telegramSendMessage(
+        token,
+        chatId,
+        '⚠️ Budjet formati noto‘g‘ri. Faqat musbat son kiriting.\n\nMasalan: <code>500.000</code> yoki <code>500 000</code>',
+        fsmNavKeyboard([]),
+      );
+      return;
+    }
+    const feeUzs = await calcTenantFee(tenantId, parsedBudget);
+    const nextData: BotFsmData = {
+      ...data,
+      type: 'BUY',
+      exchangeOnly: false,
+      priceUzs: parsedBudget,
+      feeUzs,
+    };
+    await setUserFsm(tenantId, user.id, 'BUY_REQUIREMENTS', nextData);
+    await promptForStep(token, chatId, tenantId, user, 'BUY_REQUIREMENTS', nextData, bot, settings || null);
+    return;
+  }
+
+  if (state === 'BUY_REQUIREMENTS') {
+    if (text.length < 3 || text.length > 1500) {
+      await telegramSendMessage(
+        token,
+        chatId,
+        '⚠️ Iltimos, qanday akkaunt kerakligini batafsil yozing (3–1500 belgi).',
+        fsmNavKeyboard([]),
+      );
+      return;
+    }
+    const nextData: BotFsmData = { ...data, type: 'BUY', description: text };
+    await setUserFsm(tenantId, user.id, 'BUY_EXTRAS', nextData);
+    await promptForStep(token, chatId, tenantId, user, 'BUY_EXTRAS', nextData, bot, settings || null);
+    return;
+  }
+
+  if (state === 'BUY_EXTRAS') {
+    const cleanDigits = text.replace(/\D/g, '');
+    const parsedOvr = cleanDigits ? Number(cleanDigits) : 0;
+    if (Number.isInteger(parsedOvr) && parsedOvr >= 1000 && parsedOvr <= 4000) {
+      const nextData: BotFsmData = { ...data, type: 'BUY', teamStrength: parsedOvr };
+      await setUserFsm(tenantId, user.id, 'BUY_EXTRAS', nextData);
+      await promptForStep(token, chatId, tenantId, user, 'BUY_EXTRAS', nextData, bot, settings || null);
+      return;
+    }
+    await telegramSendMessage(
+      token,
+      chatId,
+      'Ixtiyoriy OVR/strength talabi uchun 1000–4000 oralig‘ida son kiriting yoki «➡️ Davom etish» tugmasini bosing.',
+      buildBuyExtrasMarkup(data),
+    );
     return;
   }
 

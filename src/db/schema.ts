@@ -437,6 +437,7 @@ export const listings = pgTable(
   },
   (table) => [
     index('listings_tenant_status_idx').on(table.tenantId, table.status),
+    index('listings_tenant_type_status_idx').on(table.tenantId, table.type, table.status),
     index('listings_tenant_user_idx').on(table.tenantId, table.userId),
     index('listings_created_idx').on(table.createdAt),
   ],

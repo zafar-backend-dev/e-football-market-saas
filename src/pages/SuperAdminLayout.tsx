@@ -7,7 +7,9 @@ import {
   CreditCard,
   ExternalLink,
   FileText,
+  Images,
   KeyRound,
+  Layers,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -15,9 +17,11 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   ShieldBan,
   ShieldCheck,
+  ShoppingCart,
   Sun,
   Trash2,
   Users,
@@ -35,12 +39,14 @@ import {
 import { useAuth } from '../contexts/AuthContext.tsx';
 import {
   EmptyState,
+  ImageWithFallback,
   Modal,
   StatCard,
   TableSkeleton,
   ToastHost,
   useToasts,
 } from '../components/ui.tsx';
+import { ListingImageGallery } from '../components/ImageUploader.tsx';
 import SystemSettingsPanel from '../components/SystemSettingsPanel.tsx';
 import { HamyonMonitoringPanel } from '../components/HamyonMonitoringPanel.tsx';
 import { HamyonSettingsTab } from '../components/HamyonSettingsTab.tsx';
@@ -52,6 +58,7 @@ import {
   formatDateTime,
   formatShortDate,
   formatUzs,
+  LISTING_STATUS_LABEL,
   statusTextColor,
   TENANT_STATUS_LABEL,
 } from '../lib/format.ts';
@@ -109,6 +116,7 @@ const NAV_ITEMS = [
   { to: '/super-admin/dashboard', label: 'Umumiy ko‘rinish', icon: LayoutDashboard, helpKey: 'sa.nav.dashboard' },
   { to: '/super-admin/bots', label: 'Bot Constructor', icon: Bot, helpKey: 'sa.nav.bots' },
   { to: '/super-admin/clients', label: 'Client Adminlar', icon: Users, helpKey: 'sa.nav.clients' },
+  { to: '/super-admin/listings', label: 'E’lonlar', icon: Layers, helpKey: 'sa.nav.listings' },
   { to: '/super-admin/hamyon', label: 'Hamyon to‘lovlari', icon: CreditCard, helpKey: 'sa.nav.hamyon' },
   { to: '/super-admin/settings', label: 'Tizim sozlamalari', icon: Settings, helpKey: 'sa.nav.settings' },
   { to: '/super-admin/templates', label: 'Global shablonlar', icon: FileText, helpKey: 'sa.nav.templates' },
@@ -271,6 +279,10 @@ export default function SuperAdminLayout() {
             <Route
               path="clients"
               element={<ClientAdminsView authFetch={authFetch} toast={push} />}
+            />
+            <Route
+              path="listings"
+              element={<SuperListingsView authFetch={authFetch} wsSeq={wsEvent?.seq || 0} />}
             />
             <Route
               path="hamyon"
@@ -1432,6 +1444,319 @@ function MonitoringView({ authFetch }: { authFetch: (u: string, i?: RequestInit)
           </table>
         )}
       </div>
+    </div>
+  );
+}
+
+// ==================== 8. ALL TENANTS LISTINGS (SELL & BUY) ====================
+interface SuperListingRow {
+  id: number;
+  tenantId: number;
+  tenantName: string;
+  tenantSlug: string;
+  listingCode: string;
+  type: 'SELL' | 'BUY';
+  title: string;
+  priceUzs: number;
+  feeUzs: number;
+  teamStrength: number | null;
+  exchangeAllowed: boolean;
+  exchangeOnly: boolean;
+  googleLinked: boolean;
+  gameCenterLinked: boolean;
+  description: string;
+  status: string;
+  rejectReason: string | null;
+  lastPublishError: string | null;
+  telegramMessageId: string | null;
+  ownerName: string;
+  ownerUsername: string | null;
+  images: string[];
+  createdAt: string;
+}
+
+function SuperListingsView({
+  authFetch,
+  wsSeq,
+}: {
+  authFetch: (u: string, i?: RequestInit) => Promise<Response>;
+  wsSeq: number;
+}) {
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'SELL' | 'BUY'>('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [tenantId, setTenantId] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [rows, setRows] = useState<SuperListingRow[]>([]);
+  const [tenantOptions, setTenantOptions] = useState<Array<{ id: number; name: string; slug: string }>>([]);
+  const [counts, setCounts] = useState({ total: 0, sell: 0, buy: 0 });
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<SuperListingRow | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (typeFilter !== 'ALL') qs.set('type', typeFilter);
+      if (statusFilter !== 'ALL') qs.set('status', statusFilter);
+      if (tenantId !== 'ALL') qs.set('tenantId', tenantId);
+      if (search.trim()) qs.set('search', search.trim());
+      const res = await authFetch(`/api/v1/super-admin/listings?${qs.toString()}`);
+      if (res.ok) {
+        const d = (await res.json()) as {
+          listings: SuperListingRow[];
+          tenants: Array<{ id: number; name: string; slug: string }>;
+          counts: { total: number; sell: number; buy: number };
+        };
+        setRows(d.listings);
+        setTenantOptions(d.tenants);
+        setCounts(d.counts);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [authFetch, typeFilter, statusFilter, tenantId, search]);
+
+  useEffect(() => {
+    void load();
+  }, [load, wsSeq]);
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <StatCard label="Jami ko‘rsatilgan" value={counts.total} />
+        <StatCard label="Akkaunt sotish (SELL)" value={counts.sell} />
+        <StatCard label="Akkaunt sotib olish (BUY)" value={counts.buy} />
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-1">
+            {(
+              [
+                ['ALL', 'Barchasi', 'Barcha tenantlardagi SELL va BUY e’lonlarini birgalikda ko‘rsatadi.'],
+                ['SELL', 'Akkaunt sotish', 'Faqat sotuvchi (SELL, rasmli va sotuv narxli) e’lonlarni filtrlaydi.'],
+                ['BUY', 'Akkaunt sotib olish', 'Faqat xaridor (BUY, rasmsiz, budjet va talabli) e’lonlarni filtrlaydi.'],
+              ] as const
+            ).map(([k, label, desc]) => (
+              <div
+                key={k}
+                className={`inline-flex items-center gap-0.5 rounded-md pr-1 ${
+                  typeFilter === k ? 'bg-white dark:bg-slate-950 shadow-sm' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setTypeFilter(k)}
+                  className={`px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    typeFilter === k
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {label}
+                </button>
+                <HelpButton page="E’lonlar" section="Tur filtri" elementType="MENU" field={label} fieldKey={`sa_list_type_${k}`} description={desc} />
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1">
+              <select
+                value={tenantId}
+                onChange={(e) => setTenantId(e.target.value)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              >
+                <option value="ALL">Barcha tenantlar</option>
+                {tenantOptions.map((t) => (
+                  <option key={t.id} value={String(t.id)}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <HelpButton page="E’lonlar" section="Filtrlar" elementType="SELECT" field="Tenant filtri" fieldKey="sa_list_tenant" description="Tanlangan client bot (tenant) bo‘yicha e’lonlarni ajratib ko‘rsatadi." />
+            </div>
+
+            <div className="inline-flex items-center gap-1">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              >
+                <option value="ALL">Barcha holatlar</option>
+                <option value="PENDING_MODERATION">Moderatsiyada</option>
+                <option value="ACTIVE">Faol</option>
+                <option value="PENDING_PAYMENT">To‘lov kutilmoqda</option>
+                <option value="SOLD">Sotilgan / Yakunlangan</option>
+                <option value="REJECTED">Rad etilgan</option>
+              </select>
+              <HelpButton page="E’lonlar" section="Filtrlar" elementType="SELECT" field="Holat filtri" fieldKey="sa_list_status" description="E’lon holati bo‘yicha saralash." />
+            </div>
+
+            <div className="flex items-center gap-1">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Kod, nom, talab..."
+                  className="w-48 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-3 py-2 text-xs"
+                />
+              </div>
+              <HelpButton page="E’lonlar" section="Qidiruv" elementType="INPUT" field="E’lon qidirish" fieldKey="sa_list_search" description="Kod, sarlavha, talab, tenant yoki username bo‘yicha qidirish." />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+        {loading ? (
+          <div className="p-6"><TableSkeleton rows={6} /></div>
+        ) : rows.length === 0 ? (
+          <div className="p-6"><EmptyState title="E’lonlar topilmadi" description="Tanlangan filtr bo‘yicha e’lon mavjud emas." /></div>
+        ) : (
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-500">
+              <tr>
+                <th className="px-5 py-3.5"><ColLabel label="E’lon" page="E’lonlar" section="Jadval" elementType="TABLE_COLUMN" fieldKey="sa_list_col_item" description="E’lon kodi, turi (Sotish / Sotib olish) va nomi yoki xaridor talabi." /></th>
+                <th className="px-4 py-3.5"><ColLabel label="Tenant" page="E’lonlar" section="Jadval" elementType="TABLE_COLUMN" fieldKey="sa_list_col_tenant" description="E’lon tegishli bo‘lgan client marketplace." /></th>
+                <th className="px-4 py-3.5"><ColLabel label="Egasi" page="E’lonlar" section="Jadval" elementType="TABLE_COLUMN" fieldKey="sa_list_col_owner" description="E’lon bergan Telegram foydalanuvchi." /></th>
+                <th className="px-4 py-3.5 text-right"><ColLabel align="right" label="Narx / Budjet" page="E’lonlar" section="Jadval" elementType="TABLE_COLUMN" fieldKey="sa_list_col_price" description="SELL uchun sotuv narxi, BUY uchun xaridor budjeti." /></th>
+                <th className="px-4 py-3.5"><ColLabel label="Holat" page="E’lonlar" section="Jadval" elementType="TABLE_COLUMN" fieldKey="sa_list_col_status" description="E’lonning joriy holati." /></th>
+                <th className="px-5 py-3.5 text-right"><ColLabel align="right" label="Amal" page="E’lonlar" section="Jadval" elementType="TABLE_COLUMN" fieldKey="sa_list_col_action" description="To‘liq tafsilotlarni ochish." /></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {rows.map((l) => {
+                const isBuy = l.type === 'BUY';
+                return (
+                  <tr key={l.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-3">
+                        {isBuy ? (
+                          <div className="flex h-10 w-12 rounded-md shrink-0 items-center justify-center bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300 border border-sky-200/70 dark:border-sky-900/60">
+                            <ShoppingCart className="h-4 w-4" />
+                          </div>
+                        ) : (
+                          <div className="relative h-10 w-12 rounded-md overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-800">
+                            <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-full w-full object-cover" />
+                            {l.images.length > 1 && (
+                              <span className="absolute bottom-0.5 right-0.5 inline-flex items-center gap-0.5 rounded bg-slate-950/80 px-1 text-[9px] font-mono text-white">
+                                <Images className="h-2.5 w-2.5" /> {l.images.length}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-medium truncate max-w-[230px]">
+                            {isBuy ? l.description || l.title : l.title}
+                          </p>
+                          <p className="font-mono text-xs text-slate-500">
+                            {l.listingCode} ·{' '}
+                            <span className={isBuy ? 'text-sky-600 dark:text-sky-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400 font-semibold'}>
+                              {isBuy ? 'Sotib olish' : 'Sotish'}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs">
+                      <p className="font-medium">{l.tenantName}</p>
+                      <p className="font-mono text-slate-500">/{l.tenantSlug}</p>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs">
+                      <p>{l.ownerName}</p>
+                      <p className="font-mono text-slate-500">{l.ownerUsername ? `@${l.ownerUsername}` : '—'}</p>
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-mono tabular-nums whitespace-nowrap text-xs">
+                      {isBuy ? (
+                        <span className="text-sky-700 dark:text-sky-300 font-semibold">Budjet: {formatUzs(l.priceUzs)}</span>
+                      ) : l.exchangeOnly ? (
+                        'Faqat obmen'
+                      ) : (
+                        formatUzs(l.priceUzs)
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs font-medium whitespace-nowrap">
+                      <span className={statusTextColor(l.status)}>
+                        {isBuy && l.status === 'SOLD'
+                          ? 'Yakunlangan'
+                          : LISTING_STATUS_LABEL[l.status] || l.status}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelected(l)}
+                        className="rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        Ko‘rish
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <Modal
+        open={Boolean(selected)}
+        title={
+          selected
+            ? `${selected.listingCode} · ${selected.type === 'BUY' ? 'Akkaunt sotib olish' : selected.title}`
+            : ''
+        }
+        onClose={() => setSelected(null)}
+        maxWidth="max-w-lg"
+      >
+        {selected && (
+          <div className="space-y-4">
+            {selected.type === 'BUY' ? (
+              <div className="flex items-center gap-2 rounded-lg border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 px-3.5 py-2.5 text-xs font-medium text-sky-800 dark:text-sky-200">
+                <ShoppingCart className="h-4 w-4 shrink-0" />
+                <span>Akkaunt sotib olish (BUY) — rasm talab qilinmaydi.</span>
+              </div>
+            ) : (
+              <ListingImageGallery images={selected.images} alt={selected.title} className="h-56" />
+            )}
+            <div className="grid grid-cols-2 gap-3 text-xs border-y border-slate-100 dark:border-slate-800 py-3">
+              <div><span className="text-slate-500">Tenant:</span> <span className="font-medium">{selected.tenantName}</span></div>
+              <div><span className="text-slate-500">Murojaat:</span> <span className="font-mono">{selected.ownerUsername ? `@${selected.ownerUsername}` : selected.ownerName}</span></div>
+              <div>
+                <span className="text-slate-500">{selected.type === 'BUY' ? 'Budjet:' : 'Narx:'}</span>{' '}
+                <span className="font-mono font-semibold">
+                  {selected.type === 'BUY'
+                    ? formatUzs(selected.priceUzs)
+                    : selected.exchangeOnly
+                      ? 'Faqat obmen'
+                      : formatUzs(selected.priceUzs)}
+                </span>
+              </div>
+              <div><span className="text-slate-500">Komissiya:</span> <span className="font-mono">{formatUzs(selected.feeUzs)}</span></div>
+              <div><span className="text-slate-500">{selected.type === 'BUY' ? 'Min OVR:' : 'Jamoa kuchi:'}</span> <span className="font-mono">{selected.teamStrength || '—'}</span></div>
+              <div><span className="text-slate-500">Sana:</span> <span className="font-mono">{formatShortDate(selected.createdAt)}</span></div>
+              <div>
+                <span className="text-slate-500">Google:</span>{' '}
+                {selected.type === 'BUY' ? (selected.googleLinked ? 'Kerak' : 'Farqi yo‘q') : selected.googleLinked ? 'Ulangan' : 'Yo‘q'}
+              </div>
+              <div>
+                <span className="text-slate-500">Game Center:</span>{' '}
+                {selected.type === 'BUY' ? (selected.gameCenterLinked ? 'Kerak' : 'Farqi yo‘q') : selected.gameCenterLinked ? 'Ulangan' : 'Yo‘q'}
+              </div>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                {selected.type === 'BUY' ? 'Xaridor talabi' : 'Tavsif'}
+              </p>
+              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                {selected.description}
+              </p>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

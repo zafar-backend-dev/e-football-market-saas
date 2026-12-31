@@ -23,6 +23,7 @@ import {
   Send,
   Settings,
   Shield,
+  ShoppingCart,
   Sun,
   Tag,
   Trash2,
@@ -438,6 +439,7 @@ function ListingsView({
   wsSeq: number;
 }) {
   const [status, setStatus] = useState('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'SELL' | 'BUY'>('ALL');
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState<ListingRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -465,6 +467,7 @@ function ListingsView({
     try {
       const qs = new URLSearchParams();
       if (status !== 'ALL') qs.set('status', status);
+      if (typeFilter !== 'ALL') qs.set('type', typeFilter);
       if (search.trim()) qs.set('search', search.trim());
       const res = await authFetch(`/api/v1/admin/listings?${qs.toString()}`);
       if (res.ok) {
@@ -474,7 +477,7 @@ function ListingsView({
     } finally {
       setLoading(false);
     }
-  }, [authFetch, status, search]);
+  }, [authFetch, status, typeFilter, search]);
 
   useEffect(() => {
     void load();
@@ -505,15 +508,16 @@ function ListingsView({
     if (!selected) return;
     setEditSaving(true);
     try {
+      const isBuyEdit = editForm.type === 'BUY';
       const res = await authFetch(`/api/v1/admin/listings/${selected.id}`, {
         method: 'PUT',
         body: JSON.stringify({
-          title: editForm.title,
+          title: isBuyEdit && editForm.title.trim().length < 4 ? 'Akkaunt sotib olish' : editForm.title,
           type: editForm.type,
-          priceUzs: editForm.exchangeOnly ? 0 : Number(editForm.priceUzs) || 0,
+          priceUzs: !isBuyEdit && editForm.exchangeOnly ? 0 : Number(editForm.priceUzs) || 0,
           teamStrength: editForm.teamStrength.trim() ? Number(editForm.teamStrength) : null,
           exchangeAllowed: editForm.exchangeAllowed,
-          exchangeOnly: editForm.exchangeOnly,
+          exchangeOnly: isBuyEdit ? false : editForm.exchangeOnly,
           googleLinked: editForm.googleLinked,
           gameCenterLinked: editForm.gameCenterLinked,
           description: editForm.description,
@@ -586,14 +590,59 @@ function ListingsView({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-1">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-1">
+            {(
+              [
+                ['ALL', 'Barchasi', 'Ham sotish (SELL), ham sotib olish (BUY) e’lonlarini ko‘rsatadi.'],
+                ['SELL', 'Akkaunt sotish', 'Faqat rasmli va sotuv narxiga ega sotuvchi e’lonlarini ko‘rsatadi.'],
+                ['BUY', 'Akkaunt sotib olish', 'Faqat rasmsiz, budjet va talab ko‘rsatilgan xaridor e’lonlarini ko‘rsatadi.'],
+              ] as const
+            ).map(([k, label, desc]) => (
+              <div
+                key={k}
+                className={`inline-flex items-center gap-0.5 rounded-md pr-1 ${
+                  typeFilter === k ? 'bg-white dark:bg-slate-950 shadow-sm' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setTypeFilter(k)}
+                  className={`px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    typeFilter === k
+                      ? 'text-slate-900 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {label}
+                </button>
+                <HelpButton page="E’lonlar" section="E’lon turi filtri" elementType="MENU" field={label} fieldKey={`ca_list_type_${k}`} description={desc} />
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 w-full lg:w-72">
+            <div className="relative flex-1">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="ID, nom yoki talab bo‘yicha qidirish..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 py-2 text-xs"
+              />
+            </div>
+            <HelpButton page="E’lonlar" section="Qidiruv" elementType="INPUT" field="E’lon qidirish" fieldKey="ca_list_search" description="E’lon kodi (masalan EF-0001), sarlavhasi yoki xaridor talabi bo‘yicha jadvalni tezkor filtrlaydi." />
+          </div>
+        </div>
+
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-1 w-fit">
           {(
             [
               ['ALL', 'Hammasi', 'Tenantdagi barcha e’lonlarni holatidan qat’i nazar ko‘rsatadi.'],
               ['PENDING_MODERATION', 'Moderatsiya', 'Admin tasdig‘ini kutayotgan yoki kanalga joylashda xatolik bergan e’lonlar.'],
               ['ACTIVE', 'Faol', 'Tasdiqlanib kanal va WebApp’da ko‘rinayotgan e’lonlar.'],
-              ['SOLD', 'Sotilgan', 'Sotilgan deb belgilangan arxiv e’lonlar.'],
+              ['SOLD', 'Yakunlangan / Sotilgan', 'Sotilgan yoki yakunlangan deb belgilangan arxiv e’lonlar.'],
               ['REJECTED', 'Rad etilgan', 'Moderatsiyadan o‘tmagan va sababi ko‘rsatilgan e’lonlar.'],
             ] as const
           ).map(([k, label, desc]) => (
@@ -618,19 +667,6 @@ function ListingsView({
             </div>
           ))}
         </div>
-
-        <div className="flex items-center gap-1.5 w-full sm:w-72">
-          <div className="relative flex-1">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="ID yoki nom bo‘yicha qidirish..."
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 py-2 text-xs"
-            />
-          </div>
-          <HelpButton page="E’lonlar" section="Qidiruv" elementType="INPUT" field="E’lon qidirish" fieldKey="ca_list_search" description="E’lon kodi (masalan EF-0001) yoki sarlavhasi bo‘yicha jadvalni tezkor filtrlaydi." />
-        </div>
       </div>
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -644,35 +680,48 @@ function ListingsView({
               <tr>
                 <th className="px-5 py-3.5"><ColLabel label="E’lon" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_item" description="E’lon rasmi, sarlavhasi, noyob kodi va turi (Sotish yoki Olish)." /></th>
                 <th className="px-4 py-3.5"><ColLabel label="Egasi" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_owner" description="E’lon joylagan foydalanuvchining ismi va Telegram username." /></th>
-                <th className="px-4 py-3.5 text-right"><ColLabel align="right" label="Narxi" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_price" description="Akkauntning sotuv narxi yoki Faqat obmen belgisi." /></th>
-                <th className="px-4 py-3.5"><ColLabel label="Ulanishlar" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_links" description="Akkaunt Google yoki Game Center ga ulanganligini ko‘rsatadi." /></th>
+                <th className="px-4 py-3.5 text-right"><ColLabel align="right" label="Narx / Budjet" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_price" description="Sotish e’lonida sotuv narxi (yoki Faqat obmen), sotib olish e’lonida xaridor budjeti ko‘rsatiladi." /></th>
+                <th className="px-4 py-3.5"><ColLabel label="Ulanish / Talab" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_links" description="SELL e’lonida ulangan platformalar, BUY e’lonida ixtiyoriy talablar ko‘rsatiladi." /></th>
                 <th className="px-4 py-3.5 text-right"><ColLabel align="right" label="Komissiya" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_fee" description="Narx tariflari bo‘yicha serverda hisoblangan e’lon joylash to‘lovi." /></th>
-                <th className="px-4 py-3.5"><ColLabel label="Holat" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_status" description="E’lonning joriy bosqichi: Moderatsiya, Faol, Sotilgan, Rad etilgan." /></th>
+                <th className="px-4 py-3.5"><ColLabel label="Holat" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_status" description="E’lonning joriy bosqichi: Moderatsiya, Faol, Sotilgan / Yakunlangan, Rad etilgan." /></th>
                 <th className="px-5 py-3.5 text-right"><ColLabel align="right" label="Boshqaruv" page="E’lonlar" section="Jadval ustunlari" elementType="TABLE_COLUMN" fieldKey="ca_list_col_manage" description="E’lonni batafsil ko‘rish, tahrirlash, tasdiqlash yoki rad etish oynasini ochish." /></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {rows.map((l) => (
+              {rows.map((l) => {
+                const isBuy = l.type === 'BUY';
+                return (
                 <tr key={l.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
-                      <div className="relative h-11 w-14 rounded-md overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-800">
-                        <ImageWithFallback
-                          src={l.images[0] || ''}
-                          alt={l.title}
-                          className="h-full w-full object-cover"
-                        />
-                        {l.images.length > 1 && (
-                          <span className="absolute bottom-0.5 right-0.5 inline-flex items-center gap-0.5 rounded bg-slate-950/80 px-1 py-0.2 text-[9px] font-mono font-semibold text-white">
-                            <Images className="h-2.5 w-2.5" />
-                            {l.images.length}
-                          </span>
-                        )}
-                      </div>
+                      {isBuy ? (
+                        <div className="flex h-11 w-14 rounded-md shrink-0 items-center justify-center bg-sky-50 dark:bg-sky-950/40 text-sky-600 dark:text-sky-300 border border-sky-200/70 dark:border-sky-900/60">
+                          <ShoppingCart className="h-5 w-5" />
+                        </div>
+                      ) : (
+                        <div className="relative h-11 w-14 rounded-md overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-800">
+                          <ImageWithFallback
+                            src={l.images[0] || ''}
+                            alt={l.title}
+                            className="h-full w-full object-cover"
+                          />
+                          {l.images.length > 1 && (
+                            <span className="absolute bottom-0.5 right-0.5 inline-flex items-center gap-0.5 rounded bg-slate-950/80 px-1 py-0.2 text-[9px] font-mono font-semibold text-white">
+                              <Images className="h-2.5 w-2.5" />
+                              {l.images.length}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="min-w-0">
-                        <p className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[240px]">{l.title}</p>
+                        <p className="font-medium text-slate-900 dark:text-slate-100 truncate max-w-[240px]">
+                          {isBuy ? l.description || l.title : l.title}
+                        </p>
                         <p className="font-mono text-xs text-slate-500">
-                          {l.listingCode} · {l.type === 'SELL' ? 'Sotish' : 'Olish'}
+                          {l.listingCode} ·{' '}
+                          <span className={isBuy ? 'text-sky-600 dark:text-sky-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400 font-semibold'}>
+                            {isBuy ? 'Sotib olish' : 'Sotish'}
+                          </span>
                         </p>
                       </div>
                     </div>
@@ -682,17 +731,34 @@ function ListingsView({
                     <p className="text-slate-500 font-mono">{l.ownerUsername ? `@${l.ownerUsername}` : '—'}</p>
                   </td>
                   <td className="px-4 py-3.5 text-right font-mono tabular-nums whitespace-nowrap">
-                    {l.exchangeOnly ? 'Faqat obmen' : formatUzs(l.priceUzs)}
+                    {isBuy ? (
+                      <span className="text-sky-700 dark:text-sky-300">Budjet: {formatUzs(l.priceUzs)}</span>
+                    ) : l.exchangeOnly ? (
+                      'Faqat obmen'
+                    ) : (
+                      formatUzs(l.priceUzs)
+                    )}
                   </td>
                   <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                    {l.googleLinked ? 'Google ✓' : 'Google —'} · {l.gameCenterLinked ? 'GC ✓' : 'GC —'}
+                    {isBuy
+                      ? [
+                          l.teamStrength ? `OVR ≥ ${l.teamStrength}` : null,
+                          l.googleLinked ? 'Google kerak' : null,
+                          l.gameCenterLinked ? 'GC kerak' : null,
+                          l.exchangeAllowed ? 'Obmen ok' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Erkin talab'
+                      : `${l.googleLinked ? 'Google ✓' : 'Google —'} · ${l.gameCenterLinked ? 'GC ✓' : 'GC —'}`}
                   </td>
                   <td className="px-4 py-3.5 text-right font-mono tabular-nums text-xs whitespace-nowrap">
                     {formatUzs(l.feeUzs)}
                   </td>
                   <td className="px-4 py-3.5 text-xs font-medium whitespace-nowrap">
                     <span className={statusTextColor(l.status)}>
-                      {LISTING_STATUS_LABEL[l.status] || l.status}
+                      {isBuy && l.status === 'SOLD'
+                        ? 'Yakunlangan'
+                        : LISTING_STATUS_LABEL[l.status] || l.status}
                     </span>
                     {l.lastPublishError && l.status === 'PENDING_MODERATION' && (
                       <p className="text-[11px] font-normal text-rose-600 dark:text-rose-400 truncate max-w-[160px]">
@@ -709,11 +775,12 @@ function ListingsView({
                       >
                         Ko‘rish
                       </button>
-                      <HelpButton page="E’lonlar" section="Amallar" elementType="BUTTON" field="Ko‘rish" fieldKey="ca_list_btn_view" description="E’lon rasmi, tavsifi, kanal xatosi va moderatsiya tugmalarini ochadi." />
+                      <HelpButton page="E’lonlar" section="Amallar" elementType="BUTTON" field="Ko‘rish" fieldKey="ca_list_btn_view" description="E’lon ma’lumotlari, kanal xatosi va moderatsiya tugmalarini ochadi." />
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -728,63 +795,116 @@ function ListingsView({
       >
         {selected && (
           <div className="space-y-4">
-            <ListingImageGallery images={selected.images} alt={selected.title} className="h-60" />
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-                <span>Rasmlarni boshqarish (yuklash / tartiblash / o‘chirish)</span>
-                <HelpButton
-                  page="E’lonlar"
-                  section="Moderatsiya oynasi"
-                  elementType="INPUT"
-                  field="E’lon rasmlari"
-                  fieldKey="ca_list_images_manage"
-                  description="E’lonning haqiqiy rasmlarini (1–8 ta) ko‘rish, yangisini qo‘shish, o‘chirish va asosiy rasm tartibini o‘zgartirish imkonini beradi. Kanalga barcha rasmlar albom qilib yuboriladi."
-                />
+            {selected.type === 'BUY' ? (
+              <div className="flex items-center gap-2 rounded-lg border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 px-3.5 py-2.5 text-xs font-medium text-sky-800 dark:text-sky-200">
+                <ShoppingCart className="h-4 w-4 shrink-0" />
+                <span>Akkaunt sotib olish (BUY) — rasm talab qilinmaydi, kanalga matnli e’lon sifatida chiqadi.</span>
               </div>
-              <ServerImageUploader
-                listingId={selected.id}
-                items={
-                  selected.imageItems ||
-                  selected.images.map((url, idx) => ({
-                    id: idx,
-                    url,
-                    mimeType: 'image/jpeg',
-                    fileName: null,
-                    fileSize: 0,
-                    sortOrder: idx,
-                    isBinary: false,
-                  }))
-                }
-                fetchFn={authFetch}
-                onChange={(nextItems) => {
-                  const urls = nextItems.map((i) => i.url);
-                  setSelected((prev) =>
-                    prev ? { ...prev, imageItems: nextItems, images: urls } : null,
-                  );
-                  setRows((prev) =>
-                    prev.map((row) =>
-                      row.id === selected.id
-                        ? { ...row, imageItems: nextItems, images: urls }
-                        : row,
-                    ),
-                  );
-                }}
-                onNotify={(msg, type) => toast(msg, type || 'info')}
-              />
-            </div>
+            ) : (
+              <>
+                <ListingImageGallery images={selected.images} alt={selected.title} className="h-60" />
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    <span>Rasmlarni boshqarish (yuklash / tartiblash / o‘chirish)</span>
+                    <HelpButton
+                      page="E’lonlar"
+                      section="Moderatsiya oynasi"
+                      elementType="INPUT"
+                      field="E’lon rasmlari"
+                      fieldKey="ca_list_images_manage"
+                      description="E’lonning haqiqiy rasmlarini (1–8 ta) ko‘rish, yangisini qo‘shish, o‘chirish va asosiy rasm tartibini o‘zgartirish imkonini beradi. Kanalga barcha rasmlar albom qilib yuboriladi."
+                    />
+                  </div>
+                  <ServerImageUploader
+                    listingId={selected.id}
+                    items={
+                      selected.imageItems ||
+                      selected.images.map((url, idx) => ({
+                        id: idx,
+                        url,
+                        mimeType: 'image/jpeg',
+                        fileName: null,
+                        fileSize: 0,
+                        sortOrder: idx,
+                        isBinary: false,
+                      }))
+                    }
+                    fetchFn={authFetch}
+                    onChange={(nextItems) => {
+                      const urls = nextItems.map((i) => i.url);
+                      setSelected((prev) =>
+                        prev ? { ...prev, imageItems: nextItems, images: urls } : null,
+                      );
+                      setRows((prev) =>
+                        prev.map((row) =>
+                          row.id === selected.id
+                            ? { ...row, imageItems: nextItems, images: urls }
+                            : row,
+                        ),
+                      );
+                    }}
+                    onNotify={(msg, type) => toast(msg, type || 'info')}
+                  />
+                </div>
+              </>
+            )}
             <div className="grid grid-cols-2 gap-3 text-xs border-y border-slate-100 dark:border-slate-800 py-3">
-              <div><span className="text-slate-500">Narx:</span> <span className="font-mono font-semibold">{selected.exchangeOnly ? 'Faqat obmen' : formatUzs(selected.priceUzs)}</span></div>
+              <div>
+                <span className="text-slate-500">{selected.type === 'BUY' ? 'Budjet:' : 'Narx:'}</span>{' '}
+                <span className="font-mono font-semibold">
+                  {selected.type === 'BUY'
+                    ? formatUzs(selected.priceUzs)
+                    : selected.exchangeOnly
+                      ? 'Faqat obmen'
+                      : formatUzs(selected.priceUzs)}
+                </span>
+              </div>
               <div><span className="text-slate-500">E’lon to‘lovi:</span> <span className="font-mono">{formatUzs(selected.feeUzs)}</span></div>
-              <div><span className="text-slate-500">Google:</span> {selected.googleLinked ? 'Ulangan' : 'Ulanmagan'}</div>
-              <div><span className="text-slate-500">Game Center:</span> {selected.gameCenterLinked ? 'Ulangan' : 'Ulanmagan'}</div>
-              <div><span className="text-slate-500">Obmen:</span> {selected.exchangeAllowed || selected.exchangeOnly ? 'Mavjud' : 'Yo‘q'}</div>
-              <div><span className="text-slate-500">Jamoa kuchi:</span> <span className="font-mono">{selected.teamStrength || '—'}</span></div>
+              <div><span className="text-slate-500">Murojaat:</span> <span className="font-mono">{selected.ownerUsername ? `@${selected.ownerUsername}` : selected.ownerName}</span></div>
+              <div><span className="text-slate-500">{selected.type === 'BUY' ? 'Min OVR:' : 'Jamoa kuchi:'}</span> <span className="font-mono">{selected.teamStrength || '—'}</span></div>
+              <div>
+                <span className="text-slate-500">Google:</span>{' '}
+                {selected.type === 'BUY'
+                  ? selected.googleLinked
+                    ? 'Kerak'
+                    : 'Farqi yo‘q'
+                  : selected.googleLinked
+                    ? 'Ulangan'
+                    : 'Ulanmagan'}
+              </div>
+              <div>
+                <span className="text-slate-500">Game Center:</span>{' '}
+                {selected.type === 'BUY'
+                  ? selected.gameCenterLinked
+                    ? 'Kerak'
+                    : 'Farqi yo‘q'
+                  : selected.gameCenterLinked
+                    ? 'Ulangan'
+                    : 'Ulanmagan'}
+              </div>
+              <div>
+                <span className="text-slate-500">Obmen:</span>{' '}
+                {selected.type === 'BUY'
+                  ? selected.exchangeAllowed
+                    ? 'Qabul qilinadi'
+                    : 'Faqat sotib olish'
+                  : selected.exchangeAllowed || selected.exchangeOnly
+                    ? 'Mavjud'
+                    : 'Yo‘q'}
+              </div>
               <div><span className="text-slate-500">Sana:</span> <span className="font-mono">{formatShortDate(selected.createdAt)}</span></div>
               {selected.telegramMessageId && (
                 <div><span className="text-slate-500">Post ID:</span> <span className="font-mono">{selected.telegramMessageId}</span></div>
               )}
             </div>
-            <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{selected.description}</p>
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
+                {selected.type === 'BUY' ? 'Xaridor talabi' : 'Tavsif'}
+              </p>
+              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                {selected.description}
+              </p>
+            </div>
             {selected.rejectReason && (
               <p className="text-xs text-rose-600 dark:text-rose-400">Rad etish sababi: {selected.rejectReason}</p>
             )}
@@ -838,20 +958,29 @@ function ListingsView({
                 </div>
               )}
               {selected.status === 'ACTIVE' && (
-                <>
+                selected.type === 'BUY' ? (
                   <div className="inline-flex items-center gap-1">
                     <button type="button" onClick={() => updateStatus(selected.id, 'SOLD')} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium">
-                      Sotilgan
+                      Yakunlangan
                     </button>
-                    <HelpButton page="E’lonlar" section="Moderatsiya oynasi" elementType="BUTTON" field="Sotilgan" fieldKey="ca_list_mark_sold" description="E’lonni sotilgan deb belgilab faol ro‘yxatdan arxivga o‘tkazadi." />
+                    <HelpButton page="E’lonlar" section="Moderatsiya oynasi" elementType="BUTTON" field="Yakunlangan" fieldKey="ca_list_mark_buy_done" description="Xaridor e’lonini yakunlangan deb belgilab arxivga o‘tkazadi." />
                   </div>
-                  <div className="inline-flex items-center gap-1">
-                    <button type="button" onClick={() => updateStatus(selected.id, 'EXCHANGED')} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium">
-                      Obmen qilingan
-                    </button>
-                    <HelpButton page="E’lonlar" section="Moderatsiya oynasi" elementType="BUTTON" field="Obmen qilingan" fieldKey="ca_list_mark_exchanged" description="Akkaunt almashtirilganini qayd etib e’lonni arxivlaydi." />
-                  </div>
-                </>
+                ) : (
+                  <>
+                    <div className="inline-flex items-center gap-1">
+                      <button type="button" onClick={() => updateStatus(selected.id, 'SOLD')} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium">
+                        Sotilgan
+                      </button>
+                      <HelpButton page="E’lonlar" section="Moderatsiya oynasi" elementType="BUTTON" field="Sotilgan" fieldKey="ca_list_mark_sold" description="E’lonni sotilgan deb belgilab faol ro‘yxatdan arxivga o‘tkazadi." />
+                    </div>
+                    <div className="inline-flex items-center gap-1">
+                      <button type="button" onClick={() => updateStatus(selected.id, 'EXCHANGED')} className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium">
+                        Obmen qilingan
+                      </button>
+                      <HelpButton page="E’lonlar" section="Moderatsiya oynasi" elementType="BUTTON" field="Obmen qilingan" fieldKey="ca_list_mark_exchanged" description="Akkaunt almashtirilganini qayd etib e’lonni arxivlaydi." />
+                    </div>
+                  </>
+                )
               )}
               <div className="inline-flex items-center gap-1">
                 <button type="button" onClick={() => updateStatus(selected.id, 'DELETED')} className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs text-slate-500">
@@ -866,19 +995,21 @@ function ListingsView({
 
       <Modal open={editModalOpen} title="E’lonni tahrirlash" onClose={() => setEditModalOpen(false)} maxWidth="max-w-lg">
         <form onSubmit={saveEdit} className="space-y-4">
-          <div>
-            <label className="flex items-center gap-1.5 text-xs font-medium mb-1">
-              <span>Sarlavha</span>
-              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="INPUT" field="Sarlavha" fieldKey="ca_edit_title" description="Kanal va WebApp’da ko‘rinadigan e’lon nomi." validation="Kamida 4 ta belgi." />
-            </label>
-            <input
-              required
-              minLength={4}
-              value={editForm.title}
-              onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-            />
-          </div>
+          {editForm.type !== 'BUY' && (
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-medium mb-1">
+                <span>Sarlavha</span>
+                <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="INPUT" field="Sarlavha" fieldKey="ca_edit_title" description="Kanal va WebApp’da ko‘rinadigan e’lon nomi." validation="Kamida 4 ta belgi." />
+              </label>
+              <input
+                required
+                minLength={4}
+                value={editForm.title}
+                onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="flex items-center gap-1.5 text-xs font-medium mb-1">
@@ -887,16 +1018,23 @@ function ListingsView({
               </label>
               <select
                 value={editForm.type}
-                onChange={(e) => setEditForm({ ...editForm, type: e.target.value === 'BUY' ? 'BUY' : 'SELL' })}
+                onChange={(e) => {
+                  const nextType = e.target.value === 'BUY' ? 'BUY' : 'SELL';
+                  setEditForm({
+                    ...editForm,
+                    type: nextType,
+                    exchangeOnly: nextType === 'BUY' ? false : editForm.exchangeOnly,
+                  });
+                }}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               >
-                <option value="SELL">Sotish</option>
-                <option value="BUY">Olish</option>
+                <option value="SELL">Akkaunt sotish</option>
+                <option value="BUY">Akkaunt sotib olish</option>
               </select>
             </div>
             <div>
               <label className="flex items-center gap-1.5 text-xs font-medium mb-1">
-                <span>Jamoa kuchi</span>
+                <span>{editForm.type === 'BUY' ? 'Min OVR (ixtiyoriy)' : 'Jamoa kuchi'}</span>
                 <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="INPUT" field="Jamoa kuchi" fieldKey="ca_edit_strength" description="eFootball jamoasining umumiy reytingi (masalan 3150)." validation="1000–4000 oralig‘ida." />
               </label>
               <input
@@ -912,14 +1050,15 @@ function ListingsView({
           </div>
           <div>
             <label className="flex items-center gap-1.5 text-xs font-medium mb-1">
-              <span>Narx (so‘m)</span>
-              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="INPUT" field="Narx (so‘m)" fieldKey="ca_edit_price" description="Akkaunt sotuv narxi. Faqat obmen tanlangan bo‘lsa 0 bo‘ladi." />
+              <span>{editForm.type === 'BUY' ? 'Budjet (so‘m)' : 'Narx (so‘m)'}</span>
+              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="INPUT" field="Narx / Budjet (so‘m)" fieldKey="ca_edit_price" description="SELL e’lonida sotuv narxi (Faqat obmen bo‘lsa 0), BUY e’lonida musbat budjet summasi." />
             </label>
             <input
               type="number"
-              min={0}
-              disabled={editForm.exchangeOnly}
-              value={editForm.exchangeOnly ? 0 : editForm.priceUzs}
+              min={editForm.type === 'BUY' ? 1 : 0}
+              required={editForm.type === 'BUY'}
+              disabled={editForm.type !== 'BUY' && editForm.exchangeOnly}
+              value={editForm.type !== 'BUY' && editForm.exchangeOnly ? 0 : editForm.priceUzs}
               onChange={(e) => setEditForm({ ...editForm, priceUzs: Number(e.target.value) })}
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono disabled:opacity-50"
             />
@@ -928,45 +1067,48 @@ function ListingsView({
             <div className="flex items-center gap-1.5">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={editForm.googleLinked} onChange={(e) => setEditForm({ ...editForm, googleLinked: e.target.checked })} />
-                Google ulangan
+                {editForm.type === 'BUY' ? 'Google kerak (ixtiyoriy)' : 'Google ulangan'}
               </label>
-              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Google ulangan" fieldKey="ca_edit_google" description="Akkauntga Google (Konami/Play Games) ulanganligini ko‘rsatadi." />
+              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Google" fieldKey="ca_edit_google" description="SELL uchun Google ulanganligini, BUY uchun Google talab qilinishini bildiradi." />
             </div>
             <div className="flex items-center gap-1.5">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={editForm.gameCenterLinked} onChange={(e) => setEditForm({ ...editForm, gameCenterLinked: e.target.checked })} />
-                Game Center ulangan
+                {editForm.type === 'BUY' ? 'Game Center kerak (ixtiyoriy)' : 'Game Center ulangan'}
               </label>
-              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Game Center ulangan" fieldKey="ca_edit_gc" description="iOS Game Center bog‘lanishi mavjudligini bildiradi." />
+              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Game Center" fieldKey="ca_edit_gc" description="SELL uchun Game Center ulanganligini, BUY uchun iOS talabini bildiradi." />
             </div>
             <div className="flex items-center gap-1.5">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={editForm.exchangeAllowed} onChange={(e) => setEditForm({ ...editForm, exchangeAllowed: e.target.checked })} />
-                Obmen mavjud
+                {editForm.type === 'BUY' ? 'Obmen qabul qilinadi (ixtiyoriy)' : 'Obmen mavjud'}
               </label>
-              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Obmen mavjud" fieldKey="ca_edit_exchange" description="Sotishdan tashqari almashtirish (obmen) ham taklif etiladi." />
+              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Obmen" fieldKey="ca_edit_exchange" description="Almashtirish (obmen) varianti mavjudligini ko‘rsatadi." />
             </div>
-            <div className="flex items-center gap-1.5">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={editForm.exchangeOnly} onChange={(e) => setEditForm({ ...editForm, exchangeOnly: e.target.checked })} />
-                Faqat obmen
-              </label>
-              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Faqat obmen" fieldKey="ca_edit_exchange_only" description="Belgilansa, narx o‘chiriladi va e’lon faqat almashtirish uchun joylanadi." />
-            </div>
+            {editForm.type !== 'BUY' && (
+              <div className="flex items-center gap-1.5">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={editForm.exchangeOnly} onChange={(e) => setEditForm({ ...editForm, exchangeOnly: e.target.checked })} />
+                  Faqat obmen
+                </label>
+                <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="CHECKBOX" field="Faqat obmen" fieldKey="ca_edit_exchange_only" description="Belgilansa, narx o‘chiriladi va e’lon faqat almashtirish uchun joylanadi." />
+              </div>
+            )}
           </div>
           <div>
             <label className="flex items-center gap-1.5 text-xs font-medium mb-1">
-              <span>Tavsif</span>
-              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="INPUT" field="Tavsif" fieldKey="ca_edit_desc" description="O‘yinchilar, coinlar va qo‘shimcha ma’lumotlar matni." />
+              <span>{editForm.type === 'BUY' ? 'Qanday akkaunt kerak? (Talab)' : 'Tavsif'}</span>
+              <HelpButton page="E’lonlar" section="E’lonni tahrirlash" elementType="INPUT" field="Tavsif / Talab" fieldKey="ca_edit_desc" description="SELL e’lonida akkaunt tavsifi, BUY e’lonida xaridorga qanday akkaunt kerakligi matni." />
             </label>
             <textarea
               rows={4}
+              required={editForm.type === 'BUY'}
               value={editForm.description}
               onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
             />
           </div>
-          {selected && (
+          {selected && editForm.type !== 'BUY' && (
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
                 <span>Rasmlarni tahrirlash (1–8 ta)</span>

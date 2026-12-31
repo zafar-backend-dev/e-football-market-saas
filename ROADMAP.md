@@ -1,12 +1,17 @@
 # ROADMAP.md — Keyingi qadamlar
 
 ## 1. Jonli muhitga chiqarishdan oldin
-- PostgreSQL bazani ulash (`SQL_HOST` va bootstrap o‘zgaruvchilari) va `drizzle/0001_media_bytea_and_bot_fsm.sql` migratsiyasini bajarish.
+- PostgreSQL bazani ulash (`SQL_HOST` va bootstrap o‘zgaruvchilari) va idempotent migratsiyalarni ketma-ket bajarish:
+  - `drizzle/0001_media_bytea_and_bot_fsm.sql`
+  - `drizzle/0002_per_tenant_hamyon_api.sql`
+  - `drizzle/0003_buy_sell_indexes.sql`
 - Haqiqiy Telegram bot tokeni va HTTPS domen bilan end-to-end test:
-  - `➕ Elon berish` 10-bosqichli FSM (bitta rasm va 2–8 rasmli albom).
-  - `📁 Elonlarim`, `💰 Balans` + Hamyon API to‘ldirish/tekshirish, `👮 Adminlar`, `💰 Elon narxlari`.
-  - Admin tasdiqlagandan keyin kanalga `sendMediaGroup` albom tushishini tekshirish.
-  - Telegram ichidan WebApp ochib `←` tugmasi yo‘qligi va rasm yuklash/galereyani tekshirish.
+  - `SELL` oqimi (`🔺 Akkaunt sotish`, 1/7–7/7): bitta rasm va 2–8 rasmli albom, kanalga `sendPhoto`/`sendMediaGroup` bilan `#SOTILADI` Premium HTML nashr.
+  - `BUY` oqimi (`🔻 Akkaunt sotib olish`, 1/4–4/4): rasm so‘ralmasligi, rasm yuborilganda rad etilishi, budjet parse (`.`, `,`, bo‘sh joy), talab va ixtiyoriy qo‘shimcha parametrlar, kanalga matnli `🛒 AKKAUNT SOTIB OLISH` nashr.
+  - `SELL ↔ BUY` almashtirishda eski qoralama tozalanishi va dublikat qoralama yaratilmasligi.
+  - Client Admin va Super Admin `E’lonlar` sahifalarida `Barchasi` / `Akkaunt sotish` / `Akkaunt sotib olish` filtrlarini jonli DB bilan tekshirish.
+  - `📁 Elonlarim`, `💰 Balans` + per-tenant Hamyon API to‘ldirish/tekshirish, `👮 Adminlar`, `💰 Elon narxlari`.
+  - Telegram ichidan WebApp ochib `←` tugmasi yo‘qligi va `SELL` rasm yuklash / `BUY` rasmsiz yaratishni tekshirish.
 - Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasini bosish.
 
 ## 2. Kelajakdagi kengaytirishlar

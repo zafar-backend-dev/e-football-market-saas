@@ -81,6 +81,16 @@ export const HELP_REGISTRY: Record<string, Omit<HelpContextMeta, 'currentValue' 
     fieldKey: 'sa_hamyon_monitoring',
     description: 'Barcha tenantlar bo‘yicha rasmiy Hamyon API to‘lovlari, tushum, callback tarixi va asosli izoh bilan qo‘lda muvofiqlashtirish (reconciliation) markazi.',
   },
+  'sa.nav.listings': {
+    key: 'sa.nav.listings',
+    roleScope: 'SUPER_ADMIN',
+    page: 'E’lonlar',
+    section: 'Sidebar menyu',
+    elementType: 'MENU',
+    field: 'E’lonlar (SELL / BUY)',
+    fieldKey: 'sa_listings',
+    description: 'Barcha tenantlar bo‘yicha akkaunt sotish (SELL) va akkaunt sotib olish (BUY) e’lonlarini alohida filtr, budjet/narx va holat bo‘yicha ko‘rish bo‘limi.',
+  },
   'sa.nav.templates': {
     key: 'sa.nav.templates',
     roleScope: 'SUPER_ADMIN',
