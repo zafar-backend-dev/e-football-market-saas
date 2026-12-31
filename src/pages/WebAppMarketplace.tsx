@@ -1753,7 +1753,7 @@ export default function WebAppMarketplace() {
                 alt="eFootball Marketplace"
                 className="h-full w-full object-cover opacity-60"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#070B14] via-[#070B14]/55 to-transparent flex flex-col justify-end p-5 sm:p-7">
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/20 flex flex-col justify-end p-5 sm:p-7">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="space-y-1 max-w-xl">
                     {bootstrap?.bot?.botUsername && (

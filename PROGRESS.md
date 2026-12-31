@@ -180,4 +180,20 @@
 5. **Frontend (`src/components/ImageUploader.tsx`, `src/pages/WebAppMarketplace.tsx`)**: Darhol `FileReader.readAsDataURL` preview saqlangan holda fonda `/api/v1/webapp/:slug/media/upload` ga yuklash, `serverMediaId`/`serverMediaUrl`/`uploadStatus`/`uploadError` holatlari, inline mobil xatolik xabari + `Qayta` tugmasi, delete/unmount abort cleanup va tayyor `mediaIds` bilan JSON yuborish.
 6. **Tekshiruv**: 12 ta unit/mock test (`ALL_12_UNIVERSAL_MEDIA_TESTS_PASSED`), `npm run lint` (`tsc --noEmit`) va `npm run build` (`vite build`) o‘tdi. Eslatma: ushbu muhitda `SQL_HOST` va real Telegram bot token/Private Channel mavjud emas — jonli DB migratsiyasi va real Telegram E2E testlari bajarilmagan.
 
-
+## v2.28.0 — Light Mode WebApp UI tuzatishlari + Markazlashtirilgan Media Storage Bot Token (2026-12-31)
+1. **Light Mode WebApp UI (`src/components/webapp/MarketplaceCards.tsx`, `src/pages/WebAppMarketplace.tsx`)**:
+   - `MarketplaceCategoryFilter`: `Barchasi`, `Sotish`, `Sotib olish`, `Obmen bor` tugmalari `flex-wrap` + ixcham padding (`h-9 sm:h-10`, `px-2.5 sm:px-3.5`, `gap-1.5 sm:gap-2`) bilan 320px–430px ekranlarda qirqilishsiz/gorizontal skrolsiz to‘liq ko‘rinadigan qilindi (Dark rejim va filtr mantiqi o‘zgarmadi).
+   - Hero banner gradient overlay `bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/20` ga kuchaytirildi (`@botUsername` va sarlavha kontrasti uchun).
+   - Rasmsiz `BUY` (`Akkaunt sotib olinadi`) kartalari `h-28 sm:h-32` ixcham balandlikka tushirildi; rasmli `SELL` kartalar `aspect-[16/10]` nisbatida qoldi.
+2. **DB migratsiya & Shifrlangan sozlama API (`drizzle/0006_media_storage_bot_token.sql`, `.down.sql`, `src/lib/config-store.ts`, `src/routes/super-admin.ts`)**:
+   - PostgreSQL `system_settings` ga `platform.media_storage_bot_token` (`value_type = 'secret'`, `is_sensitive = true`, `.env` ga yozilmaydi) qo‘shildi.
+   - `validateSettingValue` token formatini tekshiradi (`/^\d{6,15}:[A-Za-z0-9_-]{30,}$/`); `maskConfigValue` har doim `maskAlwaysHidden` qaytaradi; `GET /settings` va `GET /settings/:key` hech qachon plaintext yoki qisman hint qaytarmaydi (`value: ''`, `isSet`, `configured`).
+   - Bo‘sh qiymat bilan `PUT` mavjud tokenni o‘chirmaydi; Super Admin uchun alohida `DELETE /api/v1/super-admin/settings/platform.media_storage_bot_token` endpointi va `SETTING_CLEARED` audit yozuvi qo‘shildi; `notifyConfigChanged` keshni darhol yangilaydi; `reloadConfigFromDb` decrypt xatoligida serverni yiqitmaydi.
+3. **Super Admin Settings UI (`src/components/SystemSettingsPanel.tsx`)**:
+   - `platform.media_storage_channel_id` yoniga `Media saqlash bot tokeni (Storage Bot Token)` parol maydoni (`type="password"`, accessible `aria-label` show/hide toggle, `Sozlangan` badji, aniq helper matn va 2-bosqichli `Tokenni o‘chirish` tasdiqlashi) qo‘shildi.
+4. **Markaziy Token Resolution & Self-Healing (`src/lib/media-service.ts`, `src/routes/webapp.ts`)**:
+   - `getMediaStorageBotToken(tenantBotToken)` avval `platform.media_storage_bot_token` ni oladi, bo‘lmasa tenant bot tokeniga tushadi, ikkalasi ham yo‘q bo‘lsa `503 BOT_TOKEN_NOT_CONFIGURED` xavfsiz xato beradi.
+   - `uploadViaPrivateChannelBridge` tokenni bir marta aniqlaydi — `sendPhoto`/`sendAnimation`/`sendDocument`, `getFile` va `downloadFile` aynan bitta token bilan ishlaydi (upload o‘rtasida token almashtirilmaydi).
+   - `healMediaBinaryWithTokenFallback` (`healMediaAssetBinary` va `healLegacyListingImageBinary` uchun umumiy helper) avval Storage Bot tokeni bilan urinadi, muvaffaqiyatsiz bo‘lsa eski media uchun faqat egasi bo‘lgan tenant bot tokeni bilan 1 marta fallback qiladi (boshqa tenant tokeni hech qachon ishlatilmaydi, tokenlar `[REDACTED]` bilan tozalanadi).
+   - `POST /webapp/:slug/media/upload` tenant bot tokenini yumshoq decrypt qiladi (Storage Bot sozlangan bo‘lsa tenant bot tokeni yetishmasa ham upload ishlaydi) va `bot?.id ?? null` uzatadi.
+5. **Tekshiruv**: 10 ta unit/mock test (`ALL_10_STORAGE_BOT_TOKEN_TESTS_PASSED`), `tsc --noEmit` (`npm run lint`) va `vite build` (`npm run build`). Jonli `SQL_HOST`, real Telegram Storage Bot va real mobil brauzer screenshot tekshiruvlari konteynerda mavjud emasligi sababli bajarilmagan.

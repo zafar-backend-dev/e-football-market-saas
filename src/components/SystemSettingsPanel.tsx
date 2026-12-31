@@ -4,6 +4,8 @@ import {
   Briefcase,
   CheckCircle2,
   CreditCard,
+  Eye,
+  EyeOff,
   Globe,
   History,
   KeyRound,
@@ -28,6 +30,7 @@ interface SettingItem {
   description: string;
   value: string;
   isSet: boolean;
+  configured?: boolean;
   updatedAt: string;
 }
 
@@ -170,6 +173,9 @@ export default function SystemSettingsPanel({
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [savingCategory, setSavingCategory] = useState<string | null>(null);
   const [testingTarget, setTestingTarget] = useState<string | null>(null);
+  const [showStorageBotToken, setShowStorageBotToken] = useState(false);
+  const [confirmClearStorageToken, setConfirmClearStorageToken] = useState(false);
+  const [clearingStorageToken, setClearingStorageToken] = useState(false);
 
   // Bot modals/states
   const [tokenTarget, setTokenTarget] = useState<BotConfigRow | null>(null);
@@ -193,9 +199,12 @@ export default function SystemSettingsPanel({
       const nextDraft: Record<string, string> = {};
       for (const def of payload.definitions) {
         const found = payload.settings.find((s) => s.key === def.key);
-        nextDraft[def.key] = found ? found.value : def.defaultValue;
+        // Never pre-populate sensitive secret fields (keeps UI blank; blank save never wipes existing secret)
+        nextDraft[def.key] = def.isSensitive ? '' : found ? found.value : def.defaultValue;
       }
       setDraft(nextDraft);
+      setShowStorageBotToken(false);
+      setConfirmClearStorageToken(false);
 
       const nextWh: Record<number, string> = {};
       const nextWa: Record<number, string> = {};
@@ -220,10 +229,16 @@ export default function SystemSettingsPanel({
   const saveCategorySettings = async (category: 'PLATFORM' | 'TELEGRAM' | 'SECURITY' | 'BUSINESS') => {
     if (!data) return;
     const defs = data.definitions.filter((d) => d.category === category);
-    const items = defs.map((d) => ({
-      key: d.key,
-      value: draft[d.key] ?? '',
-    }));
+    const items = defs
+      .filter((d) => !(d.isSensitive && !(draft[d.key] ?? '').trim()))
+      .map((d) => ({
+        key: d.key,
+        value: draft[d.key] ?? '',
+      }));
+    if (items.length === 0) {
+      toast('O‘zgarishlar aniqlanmadi', 'info');
+      return;
+    }
     setSavingCategory(category);
     try {
       const res = await authFetch('/api/v1/super-admin/settings', {
@@ -236,9 +251,39 @@ export default function SystemSettingsPanel({
         return;
       }
       toast(body.message || 'Sozlamalar saqlandi', 'success');
+      // Clear any typed secret value from state immediately after successful save
+      setDraft((prev) => {
+        const next = { ...prev };
+        for (const d of defs) {
+          if (d.isSensitive) next[d.key] = '';
+        }
+        return next;
+      });
+      setShowStorageBotToken(false);
       void load();
     } finally {
       setSavingCategory(null);
+    }
+  };
+
+  const handleClearStorageBotToken = async () => {
+    setClearingStorageToken(true);
+    try {
+      const res = await authFetch('/api/v1/super-admin/settings/platform.media_storage_bot_token', {
+        method: 'DELETE',
+      });
+      const body = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) {
+        toast(body.error || 'Tokenni o‘chirib bo‘lmadi', 'error');
+        return;
+      }
+      toast(body.message || 'Media saqlash bot tokeni o‘chirildi', 'success');
+      setConfirmClearStorageToken(false);
+      setDraft((prev) => ({ ...prev, 'platform.media_storage_bot_token': '' }));
+      setShowStorageBotToken(false);
+      void load();
+    } finally {
+      setClearingStorageToken(false);
     }
   };
 
@@ -377,20 +422,37 @@ export default function SystemSettingsPanel({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {defs.map((def) => {
             const val = draft[def.key] ?? '';
+            const settingMeta = data.settings.find((s) => s.key === def.key);
+            const isConfigured = Boolean(settingMeta?.configured ?? settingMeta?.isSet);
+            const isStorageBotToken = def.key === 'platform.media_storage_bot_token';
             return (
               <div key={def.key} className="space-y-1">
-                <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                  <span>{def.description}</span>
-                  <HelpButton
-                    page="Tizim sozlamalari"
-                    section={title}
-                    elementType={def.valueType === 'boolean' ? 'CHECKBOX' : def.allowedValues ? 'SELECT' : 'INPUT'}
-                    field={def.description}
-                    fieldKey={def.key}
-                    description={`PostgreSQL da saqlanuvchi ${def.category} sozlamasi (${def.key}).`}
-                    currentValue={def.isSensitive ? '[YASHIRILGAN]' : val}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <span>{def.description}</span>
+                    <HelpButton
+                      page="Tizim sozlamalari"
+                      section={title}
+                      elementType={def.valueType === 'boolean' ? 'CHECKBOX' : def.allowedValues ? 'SELECT' : 'INPUT'}
+                      field={def.description}
+                      fieldKey={def.key}
+                      description={`PostgreSQL da saqlanuvchi ${def.category} sozlamasi (${def.key}).`}
+                      currentValue={def.isSensitive ? (isConfigured ? 'Sozlangan [YASHIRILGAN]' : 'Sozlanmagan') : val}
+                    />
+                  </label>
+                  {isStorageBotToken && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        isConfigured
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {isConfigured && <CheckCircle2 className="h-3 w-3" />}
+                      {isConfigured ? 'Sozlangan' : 'Sozlanmagan'}
+                    </span>
+                  )}
+                </div>
                 {def.valueType === 'boolean' ? (
                   <label className="flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm text-slate-800 dark:text-slate-200 cursor-pointer">
                     <input
@@ -413,9 +475,72 @@ export default function SystemSettingsPanel({
                       </option>
                     ))}
                   </select>
+                ) : isStorageBotToken ? (
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <input
+                        type={showStorageBotToken ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        value={val}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, [def.key]: e.target.value }))}
+                        placeholder={
+                          isConfigured
+                            ? 'O‘zgartirish uchun yangi token kiriting (bo‘sh qoldirilsa saqlanib qoladi)'
+                            : '123456789:AAH...'
+                        }
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-3 pr-10 py-2 text-sm text-slate-900 dark:text-slate-100 font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowStorageBotToken((prev) => !prev)}
+                        aria-label={showStorageBotToken ? 'Tokenni yashirish' : 'Tokenni ko‘rsatish'}
+                        aria-pressed={showStorageBotToken}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                      >
+                        {showStorageBotToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    {isConfigured && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!confirmClearStorageToken ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearStorageToken(true)}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-2.5 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Tokenni o‘chirish
+                          </button>
+                        ) : (
+                          <>
+                            <span className="text-[11px] text-rose-600 dark:text-rose-300">
+                              Haqiqatan o‘chirmoqchimisiz?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={clearingStorageToken}
+                              onClick={() => void handleClearStorageBotToken()}
+                              className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 disabled:opacity-60"
+                            >
+                              {clearingStorageToken && <Loader2 className="h-3 w-3 animate-spin" />}
+                              Ha, o‘chirish
+                            </button>
+                            <button
+                              type="button"
+                              disabled={clearingStorageToken}
+                              onClick={() => setConfirmClearStorageToken(false)}
+                              className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              Bekor
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <input
-                    type={def.valueType === 'number' ? 'number' : 'text'}
+                    type={def.valueType === 'number' ? 'number' : def.isSensitive ? 'password' : 'text'}
                     min={def.minNumber}
                     max={def.maxNumber}
                     value={val}
@@ -437,6 +562,11 @@ export default function SystemSettingsPanel({
                 {def.key === 'platform.media_storage_channel_id' && (
                   <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
                     WebApp&apos;dan yuklangan rasmlar avval shu private kanalga yuboriladi, file_id olinadi va Telegram API orqali yuklab olinib bazaga saqlanadi. Bot shu kanalga admin qilingan bo&apos;lishi kerak.
+                  </p>
+                )}
+                {isStorageBotToken && (
+                  <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    Barcha tenantlarning WebApp rasmlari shu bitta bot orqali yuqoridagi kanal/guruhga yuboriladi va file_id orqali bazaga yuklab olinadi. Shu botni kanal/guruhga Admin qilib qo‘shing.
                   </p>
                 )}
                 <p className="font-mono text-[11px] text-slate-400">{def.key}</p>

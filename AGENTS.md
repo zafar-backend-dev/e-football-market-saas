@@ -60,4 +60,8 @@ Ushbu fayl ushbu loyihada ishlaydigan barcha AI agentlar va dasturchilar uchun *
     - Private Channel ID faqat PostgreSQL `system_settings` da (`platform.media_storage_channel_id`, Super Admin → Tizim sozlamalari) saqlansin — **hech qachon `.env` ga yozilmasin**. Bot kanalda admin bo‘lishi va post yuborish huquqiga ega bo‘lishi shart; aks holda `Media saqlash kanali sozlanmagan yoki bot kanalda admin emas` xatosi (`503`) qaytariladi.
     - Permanent binary ombor: PostgreSQL `media_assets.data BYTEA` (UUID PK) + `listing_images.media_asset_id`. Brauzer har doim `/api/v1/media/<id>` orqali yuklaydi (Telegram URL yoki bot token frontend/loglarga hech qachon chiqmaydi).
     - `GET` va `HEAD /api/v1/media/:id` UUID (`media_assets`) va eski butun son (`listing_images`, HMAC/session bilan) ID larini qo‘llab-quvvatlaydi hamda DB `data` bo‘sh bo‘lsa `telegram_file_id` dan deduplikatsiyalangan self-healing bajaradi.
-
+14. **Markazlashtirilgan Media Storage Bot Token standarti (`v2.28.0` / `ADR-034`)**:
+    - `platform.media_storage_bot_token` faqat PostgreSQL `system_settings` da AES-256-GCM bilan shifrlangan holda saqlansin (**hech qachon `.env` ga yozilmasin**, `GET` API javobida na plaintext, na qisman hint qaytmasin).
+    - Bo‘sh qiymat bilan saqlash mavjud tokenni o‘chirmaydi; tozalash faqat Super Admin `DELETE /api/v1/super-admin/settings/platform.media_storage_bot_token` orqali bajariladi.
+    - Private Channel Bridge yuklash boshida `getMediaStorageBotToken` orqali bitta token tanlaydi (`platform` → `tenant` fallback) va `sendPhoto`/`sendAnimation`/`sendDocument`, `getFile`, `downloadFile` bosqichlarining barchasida o‘zgartirmasdan o‘sha tokenni ishlatadi.
+    - Self-healing avval Storage Bot tokeni bilan urinadi; muvaffaqiyatsiz bo‘lsa eski media mosligi uchun faqat egasi bo‘lgan tenant bot tokeni bilan 1 marta fallback qiladi (boshqa tenant tokeni hech qachon ishlatilmaydi).

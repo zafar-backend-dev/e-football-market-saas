@@ -7,8 +7,9 @@
   - `drizzle/0003_buy_sell_indexes.sql`
   - `drizzle/0004_ready_to_submit.sql`
   - `drizzle/0005_universal_media_storage.sql` (bekor qilish uchun: `drizzle/0005_universal_media_storage.down.sql`)
+  - `drizzle/0006_media_storage_bot_token.sql` (bekor qilish uchun: `drizzle/0006_media_storage_bot_token.down.sql`)
 - Haqiqiy Telegram bot tokeni va HTTPS domen bilan end-to-end test:
-  - **Private Channel Bridge (`v2.27.0`)**: Telegramda yopiq kanal yaratib, tenant botini admin (post yuborish huquqi bilan) qilib qo‘shish, Super Admin → **Tizim sozlamalari** → `Media saqlash kanali ID (Private Channel)` (`-100...`) ga kiritish; WebApp dan JPEG/PNG/WebP/GIF yuklab `POST /api/v1/webapp/:slug/media/upload`, `GET`/`HEAD /api/v1/media/<uuid>`, Bot `photo` / `animation` (GIF) qabul qilish va self-healing (`data = ''` holatdan tiklash) testlarini jonli muhitda bajarish.
+  - **Private Channel Bridge & Storage Bot (`v2.27.0`–`v2.28.0`)**: Telegramda yopiq kanal yaratib, bitta markaziy Storage Botni admin (post yuborish huquqi bilan) qilib qo‘shish, Super Admin → **Tizim sozlamalari** → `Media saqlash kanali ID (Private Channel)` (`-100...`) va `Media saqlash bot tokeni (Storage Bot Token)` maydonlariga kiritish; WebApp dan JPEG/PNG/WebP/GIF yuklab `POST /api/v1/webapp/:slug/media/upload`, `GET`/`HEAD /api/v1/media/<uuid>`, tokenni o‘zgartirish/bo‘sh saqlash/o‘chirish, legacy self-healing fallback va 320–430px Light Mode filtr/hero/BUY karta vizual tekshiruvlarini jonli muhitda bajarish.
   - `SELL` oqimi (`🔺 Akkaunt sotish`, 1/7–7/7): bitta rasm va 2–8 rasmli albom, kanalga `sendPhoto`/`sendMediaGroup` bilan `#SOTILADI` Premium HTML nashr.
   - `BUY` oqimi (`🔻 Akkaunt sotib olish`, 1/4–4/4): rasm so‘ralmasligi, rasm yuborilganda rad etilishi, budjet parse (`.`, `,`, bo‘sh joy), talab va ixtiyoriy qo‘shimcha parametrlar, kanalga matnli `🛒 AKKAUNT SOTIB OLISH` nashr.
   - `SELL ↔ BUY` almashtirishda eski qoralama tozalanishi va dublikat qoralama yaratilmasligi.

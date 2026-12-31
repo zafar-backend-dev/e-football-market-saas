@@ -1115,16 +1115,25 @@ router.get('/settings', async (_req, res) => {
     const bootstrap = await getBootstrapState();
     const runtime = getRuntimeConfig();
 
-    const formattedSettings = settingRows.map((r) => ({
-      key: r.settingKey,
-      category: r.category,
-      valueType: r.valueType,
-      isSensitive: r.isSensitive,
-      description: r.description,
-      value: r.isSensitive ? maskConfigValue(r.settingKey, r.settingValue ? 'configured' : '', true) : r.settingValue,
-      isSet: Boolean(r.settingValue),
-      updatedAt: r.updatedAt,
-    }));
+    const formattedSettings = settingRows.map((r) => {
+      const isStorageBotToken = r.settingKey === 'platform.media_storage_bot_token';
+      const isSet = Boolean(r.settingValue);
+      return {
+        key: r.settingKey,
+        category: r.category,
+        valueType: r.valueType,
+        isSensitive: r.isSensitive,
+        description: r.description,
+        value: isStorageBotToken
+          ? ''
+          : r.isSensitive
+            ? maskConfigValue(r.settingKey, isSet ? 'configured' : '', true)
+            : r.settingValue,
+        isSet,
+        configured: isSet,
+        updatedAt: r.updatedAt,
+      };
+    });
 
     const formattedBots = botRows.map((b) => {
       const tenant = tenantRows.find((t) => t.id === b.tenantId);
@@ -1366,6 +1375,8 @@ router.get('/settings/:key', async (req, res) => {
       res.status(404).json({ error: 'Sozlama topilmadi.' });
       return;
     }
+    const isStorageBotToken = row.settingKey === 'platform.media_storage_bot_token';
+    const isSet = Boolean(row.settingValue);
     res.json({
       setting: {
         key: row.settingKey,
@@ -1373,8 +1384,13 @@ router.get('/settings/:key', async (req, res) => {
         valueType: row.valueType,
         isSensitive: row.isSensitive,
         description: row.description,
-        value: row.isSensitive ? maskConfigValue(row.settingKey, row.settingValue ? 'configured' : '', true) : row.settingValue,
-        isSet: Boolean(row.settingValue),
+        value: isStorageBotToken
+          ? ''
+          : row.isSensitive
+            ? maskConfigValue(row.settingKey, isSet ? 'configured' : '', true)
+            : row.settingValue,
+        isSet,
+        configured: isSet,
         updatedAt: row.updatedAt,
       },
     });
@@ -1452,10 +1468,78 @@ router.put('/settings/:key', async (req: AuthedRequest, res) => {
       },
     });
     await notifyConfigChanged('GLOBAL', 'global');
-    res.json({ ok: true, key: def.key, version });
+    res.json({ ok: true, key: def.key, version, configured: def.isSensitive ? true : undefined });
   } catch (error) {
     console.error('Update single setting error:', error);
     res.status(500).json({ error: 'Sozlamani saqlab bo‘lmadi.' });
+  }
+});
+
+// Explicit Super Admin clear endpoint for clearable sensitive platform settings
+router.delete('/settings/:key', async (req: AuthedRequest, res) => {
+  const key = req.params['key'] || '';
+  if (key !== 'platform.media_storage_bot_token') {
+    res.status(400).json({ error: 'Ushbu sozlamani o‘chirishga ruxsat berilmagan.' });
+    return;
+  }
+  const def = getSettingDefinition(key);
+  if (!def) {
+    res.status(404).json({ error: 'Sozlama topilmadi.' });
+    return;
+  }
+
+  try {
+    const [existing] = await db
+      .select({ settingValue: systemSettings.settingValue })
+      .from(systemSettings)
+      .where(eq(systemSettings.settingKey, def.key))
+      .limit(1);
+
+    await db
+      .insert(systemSettings)
+      .values({
+        settingKey: def.key,
+        category: def.category,
+        settingValue: '',
+        valueType: def.valueType,
+        isSensitive: def.isSensitive,
+        description: def.description,
+        updatedBy: req.auth!.userId,
+      })
+      .onConflictDoUpdate({
+        target: systemSettings.settingKey,
+        set: { settingValue: '', updatedBy: req.auth!.userId, updatedAt: new Date() },
+      });
+
+    await recordConfigAudit({
+      actorId: req.auth!.userId,
+      settingKey: def.key,
+      scopeType: 'GLOBAL',
+      scopeId: 'global',
+      action: 'SETTING_CLEARED',
+      oldValueMasked: maskAlwaysHidden(Boolean(existing?.settingValue)),
+      newValueMasked: '',
+      ipAddress: reqIp(req),
+    });
+    const version = await bumpConfigVersion({
+      scopeType: 'GLOBAL',
+      scopeId: 'global',
+      changedBy: req.auth!.userId,
+      snapshotMasked: { [def.key]: '' },
+    });
+    await notifyConfigChanged('GLOBAL', 'global');
+    broadcastToSuperAdmin('config:updated', { scopeType: 'GLOBAL', version, changedKeys: [def.key] });
+
+    res.json({
+      ok: true,
+      key: def.key,
+      version,
+      configured: false,
+      message: 'Media saqlash bot tokeni o‘chirildi. Endi tenant bot tokeni fallback sifatida ishlatiladi.',
+    });
+  } catch (error) {
+    console.error('Clear sensitive setting error:', error);
+    res.status(500).json({ error: 'Sozlamani o‘chirib bo‘lmadi.' });
   }
 });
 

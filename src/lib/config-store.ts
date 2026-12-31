@@ -40,6 +40,7 @@ export const SETTING_DEFINITIONS: SettingDefinition[] = [
   { key: 'platform.default_language', category: 'PLATFORM', valueType: 'string', isSensitive: false, defaultValue: 'uz', description: 'Standart til', allowedValues: ['uz', 'ru', 'en'] },
   { key: 'platform.status', category: 'PLATFORM', valueType: 'string', isSensitive: false, defaultValue: 'ACTIVE', description: 'Platforma holati', allowedValues: ['ACTIVE', 'MAINTENANCE'] },
   { key: 'platform.media_storage_channel_id', category: 'PLATFORM', valueType: 'string', isSensitive: false, defaultValue: '', description: 'Media saqlash kanali ID (Private Channel)' },
+  { key: 'platform.media_storage_bot_token', category: 'PLATFORM', valueType: 'secret', isSensitive: true, defaultValue: '', description: 'Media saqlash bot tokeni (Storage Bot Token)' },
 
   // B. Telegram global endpoint
   { key: 'telegram.api_base_url', category: 'TELEGRAM', valueType: 'url', isSensitive: false, defaultValue: 'https://api.telegram.org', description: 'Telegram Bot API bazaviy URL' },
@@ -199,6 +200,16 @@ export function validateSettingValue(
     }
   }
 
+  if (def?.key === 'platform.media_storage_bot_token' && value) {
+    if (!/^\d{6,15}:[A-Za-z0-9_-]{30,}$/.test(value)) {
+      return {
+        ok: false,
+        normalized: '',
+        error: 'Bot tokeni formati noto‘g‘ri (masalan: 123456789:AAH...).',
+      };
+    }
+  }
+
   return { ok: true, normalized: value };
 }
 
@@ -229,7 +240,12 @@ export function validatePasswordByPolicy(password: string): { ok: boolean; error
 export function maskConfigValue(key: string, value: string, isSensitive: boolean): string {
   if (!isSensitive) return value;
   if (!value) return '';
-  if (key.toLowerCase().includes('secret') || key.toLowerCase().includes('password')) {
+  if (
+    key === 'platform.media_storage_bot_token' ||
+    key.toLowerCase().includes('secret') ||
+    key.toLowerCase().includes('password') ||
+    key.toLowerCase().includes('bot_token')
+  ) {
     return maskAlwaysHidden(Boolean(value));
   }
   if (key.toLowerCase().includes('api_key')) {
@@ -324,6 +340,45 @@ export async function getFreshMediaStorageChannelId(): Promise<string> {
     // Fallback to latest in-memory DB snapshot if transient query issue occurs
   }
   return getRuntimeSetting('platform.media_storage_channel_id', '').trim();
+}
+
+const STORAGE_BOT_TOKEN_RE = /^\d{6,15}:[A-Za-z0-9_-]{30,}$/;
+
+/**
+ * Returns the always-fresh decrypted platform.media_storage_bot_token strictly from PostgreSQL
+ * (with snapshot fallback on transient DB failure). Never reads from .env and never logs the token.
+ */
+export async function getFreshMediaStorageBotToken(): Promise<string> {
+  try {
+    const [row] = await db
+      .select({
+        settingValue: systemSettings.settingValue,
+        isSensitive: systemSettings.isSensitive,
+      })
+      .from(systemSettings)
+      .where(eq(systemSettings.settingKey, 'platform.media_storage_bot_token'))
+      .limit(1);
+    if (row) {
+      const stored = (row.settingValue || '').trim();
+      if (!stored) return '';
+      let plaintext = '';
+      if (row.isSensitive) {
+        try {
+          plaintext = decryptSecret(stored).trim();
+        } catch {
+          console.error('[ConfigStore] platform.media_storage_bot_token decrypt failed');
+          return '';
+        }
+      } else {
+        plaintext = stored;
+      }
+      return STORAGE_BOT_TOKEN_RE.test(plaintext) ? plaintext : '';
+    }
+  } catch {
+    // Fallback to latest in-memory DB snapshot if transient query issue occurs
+  }
+  const fallback = getRuntimeSetting('platform.media_storage_bot_token', '').trim();
+  return STORAGE_BOT_TOKEN_RE.test(fallback) ? fallback : '';
 }
 
 export function parseDecryptedCredentials(encrypted: string): {
@@ -454,9 +509,30 @@ export async function reloadConfigFromDb(): Promise<{ ok: boolean; error?: strin
 
     for (const row of settingRows) {
       const def = getSettingDefinition(row.settingKey);
-      const raw = row.isSensitive && row.settingValue ? decryptSecret(row.settingValue) : row.settingValue;
+      let raw = row.settingValue;
+      if (row.isSensitive && row.settingValue) {
+        try {
+          raw = decryptSecret(row.settingValue);
+        } catch {
+          if (row.settingKey === 'platform.media_storage_bot_token') {
+            console.error('[ConfigStore] Failed to decrypt platform.media_storage_bot_token during reload; falling back to empty');
+            nextSettings.set(row.settingKey, '');
+            continue;
+          }
+          return {
+            ok: false,
+            error: `Konfiguratsiya shifrdan chiqarish xatosi (${row.settingKey})`,
+            version: currentSnapshot.version,
+          };
+        }
+      }
       const check = validateSettingValue(row.valueType as SettingValueType, raw, def);
       if (!check.ok) {
+        if (row.settingKey === 'platform.media_storage_bot_token') {
+          console.error('[ConfigStore] Invalid persisted platform.media_storage_bot_token format; falling back to empty');
+          nextSettings.set(row.settingKey, '');
+          continue;
+        }
         // Keep last-known-good snapshot on invalid persisted configuration
         return {
           ok: false,

@@ -90,7 +90,7 @@ export function MarketplaceCategoryFilter({
     <div
       role="group"
       aria-label="Kategoriyalar bo‘yicha filtrlash"
-      className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 -mx-4 px-4 sm:mx-0 sm:px-0"
+      className="flex flex-wrap items-center gap-1.5 sm:gap-2 py-0.5"
     >
       <button
         type="button"
@@ -99,7 +99,7 @@ export function MarketplaceCategoryFilter({
           onSelectFilterType('ALL');
           if (onlyExchange) onToggleExchange();
         }}
-        className={`h-10 shrink-0 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
+        className={`h-9 sm:h-10 min-w-0 shrink-0 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
           isAllActive
             ? 'bg-slate-900 text-white shadow-sm dark:bg-white dark:text-slate-950'
             : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white'
@@ -112,7 +112,7 @@ export function MarketplaceCategoryFilter({
         type="button"
         aria-pressed={filterType === 'SELL'}
         onClick={() => onSelectFilterType(filterType === 'SELL' ? 'ALL' : 'SELL')}
-        className={`h-10 shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
+        className={`h-9 sm:h-10 min-w-0 shrink-0 inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
           filterType === 'SELL'
             ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20 dark:bg-emerald-500 dark:text-slate-950'
             : 'border border-slate-200 bg-white text-slate-600 hover:border-emerald-500/40 hover:text-emerald-700 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-emerald-500/40 dark:hover:text-emerald-300'
@@ -126,7 +126,7 @@ export function MarketplaceCategoryFilter({
         type="button"
         aria-pressed={filterType === 'BUY'}
         onClick={() => onSelectFilterType(filterType === 'BUY' ? 'ALL' : 'BUY')}
-        className={`h-10 shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+        className={`h-9 sm:h-10 min-w-0 shrink-0 inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
           filterType === 'BUY'
             ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20 dark:bg-blue-500 dark:text-white'
             : 'border border-slate-200 bg-white text-slate-600 hover:border-blue-500/40 hover:text-blue-700 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300'
@@ -140,7 +140,7 @@ export function MarketplaceCategoryFilter({
         type="button"
         aria-pressed={onlyExchange}
         onClick={onToggleExchange}
-        className={`h-10 shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
+        className={`h-9 sm:h-10 min-w-0 shrink-0 inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
           onlyExchange
             ? 'bg-emerald-500/15 border border-emerald-500 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
             : 'border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-[#1E293B] dark:bg-[#0F172A] dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white'
@@ -171,12 +171,16 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
       onClick={() => onClick(item)}
       className="wa-card wa-card-interactive group w-full text-left overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
     >
-      {/* Media Area (strictly unified aspect ratio across SELL and BUY) */}
-      <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100 dark:bg-[#111C30] shrink-0">
+      {/* Media Area: full 16:10 for SELL cards with photos; compact header for BUY cards without images */}
+      <div
+        className={`relative w-full overflow-hidden bg-slate-100 dark:bg-[#111C30] shrink-0 ${
+          isBuy ? 'h-28 sm:h-32' : 'aspect-[16/10]'
+        }`}
+      >
         {isBuy ? (
-          <div className="relative h-full w-full flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-blue-50 via-sky-50 to-slate-100 dark:from-[#0c1d3d] dark:via-[#0f2247] dark:to-[#0a1428] px-4 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 transition-transform duration-200 group-hover:scale-105">
-              <ShoppingBag className="h-6 w-6" aria-hidden="true" />
+          <div className="relative h-full w-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-blue-50 via-sky-50 to-slate-100 dark:from-[#0c1d3d] dark:via-[#0f2247] dark:to-[#0a1428] px-4 py-3 text-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/15 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400 transition-transform duration-200 group-hover:scale-105">
+              <ShoppingBag className="h-5 w-5" aria-hidden="true" />
             </div>
             <p className="font-display text-xs font-semibold text-blue-800 dark:text-blue-200">
               Akkaunt sotib olinadi

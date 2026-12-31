@@ -758,30 +758,17 @@ router.post('/webapp/:slug/media/upload', async (req, res) => {
     return;
   }
 
-  if (!bot?.encryptedToken) {
-    res.status(503).json({
-      error: 'Tenant boti ulanmagan yoki token topilmadi.',
-      code: 'BOT_NOT_CONFIGURED',
-    });
-    return;
-  }
-
+  // Decrypt tenant bot token softly: centralized platform.media_storage_bot_token takes priority inside MediaService.
   let botToken = '';
-  try {
-    botToken = decryptSecret(bot.encryptedToken);
-  } catch {
-    res.status(502).json({
-      error: 'Bot tokenini shifrdan chiqarib bo‘lmadi.',
-      code: 'BOT_TOKEN_INVALID',
-    });
-    return;
-  }
-  if (!isValidBotTokenFormat(botToken)) {
-    res.status(502).json({
-      error: 'Bot tokeni noto‘g‘ri yoki bekor qilingan.',
-      code: 'BOT_TOKEN_INVALID',
-    });
-    return;
+  if (bot?.encryptedToken) {
+    try {
+      const candidate = decryptSecret(bot.encryptedToken).trim();
+      if (isValidBotTokenFormat(candidate)) {
+        botToken = candidate;
+      }
+    } catch {
+      botToken = '';
+    }
   }
 
   const ct = String(req.headers['content-type'] || '').toLowerCase();
@@ -836,7 +823,7 @@ router.post('/webapp/:slug/media/upload', async (req, res) => {
   try {
     const stored = await MediaService.uploadViaPrivateChannelBridge({
       tenantId: tenant.id,
-      botId: bot.id,
+      botId: bot?.id ?? null,
       botToken,
       uploaderUserId: ctx.user.id,
       buffer: file.buffer,

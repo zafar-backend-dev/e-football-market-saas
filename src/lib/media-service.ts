@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { listingImages, mediaAssets, telegramBots } from '../db/schema.ts';
-import { getFreshMediaStorageChannelId } from './config-store.ts';
+import { getFreshMediaStorageBotToken, getFreshMediaStorageChannelId } from './config-store.ts';
 import { decryptSecret } from './crypto.ts';
 import {
   type AllowedImageMime,
@@ -65,6 +65,8 @@ export interface StoredMediaAssetResult {
 
 export interface MediaBridgeDependencies {
   getStorageChannelId?: () => Promise<string>;
+  getStorageBotToken?: () => Promise<string>;
+  getOwnerTenantBotToken?: () => Promise<string | null>;
   getFile?: typeof telegramGetFile;
   downloadFile?: typeof telegramDownloadFile;
   sendPhoto?: typeof telegramSendPhotoForStorage;
@@ -186,6 +188,152 @@ async function resolveBotTokenForMedia(params: {
     if (isValidBotTokenFormat(token)) return { botId: tenantBot.id, token };
   } catch {
     return null;
+  }
+  return null;
+}
+
+/**
+ * Centralized bot token resolution for media bridge uploads:
+ * 1) platform.media_storage_bot_token (DB-stored, AES-256-GCM decrypted) if non-empty & valid format
+ * 2) Current tenant's bot token fallback if valid format
+ * 3) Throws safe MediaServiceError (no token leaked) if neither exists
+ */
+export async function getMediaStorageBotToken(
+  tenantBotToken?: string | null,
+  deps?: { getPlatformToken?: () => Promise<string> },
+): Promise<{ token: string; source: 'platform' | 'tenant' }> {
+  const getPlatformToken = deps?.getPlatformToken ?? getFreshMediaStorageBotToken;
+  let platformToken = '';
+  try {
+    platformToken = (await getPlatformToken()).trim();
+  } catch {
+    platformToken = '';
+  }
+
+  if (platformToken && isValidBotTokenFormat(platformToken)) {
+    return { token: platformToken, source: 'platform' };
+  }
+
+  const cleanTenantToken = (tenantBotToken || '').trim();
+  if (cleanTenantToken && isValidBotTokenFormat(cleanTenantToken)) {
+    return { token: cleanTenantToken, source: 'tenant' };
+  }
+
+  throw new MediaServiceError({
+    statusCode: 503,
+    code: 'BOT_TOKEN_NOT_CONFIGURED',
+    userMessage: 'Media saqlash bot tokeni sozlanmagan yoki bot tokeni yaroqsiz.',
+    internalReason: platformToken
+      ? 'platform.media_storage_bot_token format invalid and tenant bot token missing/invalid'
+      : 'Neither platform.media_storage_bot_token nor valid tenant bot token is available',
+  });
+}
+
+/**
+ * Pure injectable self-healing helper:
+ * 1) Tries platform.media_storage_bot_token first (if configured & valid).
+ * 2) If missing OR getFile/download/validation fails, falls back ONCE to the owning tenant's own bot token
+ *    (strictly if distinct from platform token) for backward compatibility with pre-centralization media.
+ * Never tries other tenants' tokens and scrubs every token from logs.
+ */
+export async function healMediaBinaryWithTokenFallback(params: {
+  mediaLabel: string;
+  telegramFileId: string;
+  fileName: string;
+  getPlatformToken: () => Promise<string>;
+  getOwnerTenantToken: () => Promise<string | null>;
+  deps?: Pick<MediaBridgeDependencies, 'getFile' | 'downloadFile' | 'fetchImpl'>;
+}): Promise<{ buffer: Buffer; mimeType: AllowedImageMime; fileSize: number; usedSource: 'platform' | 'tenant' } | null> {
+  const getFileFn = params.deps?.getFile ?? telegramGetFile;
+  const downloadFileFn = params.deps?.downloadFile ?? telegramDownloadFile;
+  const tgFetchImpl = params.deps?.fetchImpl as unknown as TelegramFetchFn | undefined;
+
+  let platformToken = '';
+  try {
+    platformToken = (await params.getPlatformToken()).trim();
+  } catch {
+    platformToken = '';
+  }
+
+  const candidates: Array<{ token: string; source: 'platform' | 'tenant' }> = [];
+  if (platformToken && isValidBotTokenFormat(platformToken)) {
+    candidates.push({ token: platformToken, source: 'platform' });
+  }
+
+  const tryCandidate = async (candidate: {
+    token: string;
+    source: 'platform' | 'tenant';
+  }): Promise<{ buffer: Buffer; mimeType: AllowedImageMime; fileSize: number; usedSource: 'platform' | 'tenant' } | null> => {
+    try {
+      const info = await getFileFn(candidate.token, params.telegramFileId, tgFetchImpl);
+      if (!info.ok || !info.filePath) {
+        console.error('[MediaService] Self-heal getFile failed', {
+          media: params.mediaLabel,
+          source: candidate.source,
+          error: scrubBotToken(info.error || 'unknown', candidate.token),
+        });
+        return null;
+      }
+
+      const dl = await downloadFileFn(candidate.token, info.filePath, {
+        maxBytes: MAX_LISTING_IMAGE_BYTES,
+        fetchImpl: params.deps?.fetchImpl,
+      });
+      if (!dl.ok || !dl.buffer) {
+        console.error('[MediaService] Self-heal download failed', {
+          media: params.mediaLabel,
+          source: candidate.source,
+          error: scrubBotToken(dl.error || 'unknown', candidate.token),
+        });
+        return null;
+      }
+
+      const check = validateImageBuffer(dl.buffer, undefined, params.fileName, MAX_LISTING_IMAGE_BYTES);
+      if (!check.ok) {
+        console.error('[MediaService] Self-heal validation failed', {
+          media: params.mediaLabel,
+          source: candidate.source,
+          error: check.error,
+        });
+        return null;
+      }
+
+      return {
+        buffer: check.buffer,
+        mimeType: check.mimeType,
+        fileSize: check.fileSize,
+        usedSource: candidate.source,
+      };
+    } catch (err) {
+      console.error('[MediaService] Self-heal attempt exception', {
+        media: params.mediaLabel,
+        source: candidate.source,
+        error: err instanceof Error ? scrubBotToken(err.message, candidate.token) : 'unknown error',
+      });
+      return null;
+    }
+  };
+
+  if (candidates.length > 0) {
+    const healed = await tryCandidate(candidates[0]!);
+    if (healed) return healed;
+  }
+
+  let tenantToken = '';
+  try {
+    tenantToken = ((await params.getOwnerTenantToken()) || '').trim();
+  } catch {
+    tenantToken = '';
+  }
+
+  if (tenantToken && isValidBotTokenFormat(tenantToken) && tenantToken !== platformToken) {
+    return tryCandidate({ token: tenantToken, source: 'tenant' });
+  }
+
+  if (candidates.length === 0) {
+    console.error('[MediaService] Self-heal skipped: no valid storage or tenant bot token', {
+      media: params.mediaLabel,
+    });
   }
   return null;
 }
@@ -349,7 +497,7 @@ export const MediaService = {
   async uploadViaPrivateChannelBridge(params: {
     tenantId: number;
     botId: number | null;
-    botToken: string;
+    botToken?: string | null;
     uploaderUserId?: number | null;
     buffer: Buffer;
     declaredMime?: string;
@@ -413,8 +561,14 @@ export const MediaService = {
       };
     }
 
+    // Resolve ONCE for the entire upload lifecycle: sendPhoto/sendAnimation/sendDocument, getFile, and downloadFile
+    // strictly share this exact same bot token (never switch Storage Bot -> Tenant Bot mid-upload).
+    const resolvedBot = await getMediaStorageBotToken(params.botToken, {
+      getPlatformToken: params.deps?.getStorageBotToken,
+    });
+
     const bridged = await bridgeUploadThroughTelegramChannel({
-      botToken: params.botToken,
+      botToken: resolvedBot.token,
       storageChannelId,
       buffer: preCheck.buffer,
       declaredMime: preCheck.mimeType,
@@ -778,7 +932,10 @@ export const MediaService = {
    */
   async healMediaAssetBinary(
     mediaId: string,
-    deps?: Pick<MediaBridgeDependencies, 'getFile' | 'downloadFile' | 'fetchImpl'>,
+    deps?: Pick<
+      MediaBridgeDependencies,
+      'getStorageBotToken' | 'getOwnerTenantBotToken' | 'getFile' | 'downloadFile' | 'fetchImpl'
+    >,
   ): Promise<Buffer | null> {
     const lockKey = `asset:${mediaId}`;
     const existingPromise = inFlightHealMap.get(lockKey);
@@ -805,59 +962,32 @@ export const MediaService = {
         }
         if (!row.telegramFileId) return null;
 
-        const botCtx = await resolveBotTokenForMedia({ tenantId: row.tenantId, botId: row.botId });
-        if (!botCtx) {
-          console.error('[MediaService] Self-heal skipped: bot token unavailable', {
-            mediaId,
-            tenantId: row.tenantId,
-          });
-          return null;
-        }
-
-        const getFileFn = deps?.getFile ?? telegramGetFile;
-        const downloadFileFn = deps?.downloadFile ?? telegramDownloadFile;
-        const info = await getFileFn(
-          botCtx.token,
-          row.telegramFileId,
-          deps?.fetchImpl as unknown as TelegramFetchFn | undefined,
-        );
-        if (!info.ok || !info.filePath) {
-          console.error('[MediaService] Self-heal getFile failed', {
-            mediaId,
-            error: scrubBotToken(info.error || 'unknown', botCtx.token),
-          });
-          return null;
-        }
-
-        const dl = await downloadFileFn(botCtx.token, info.filePath, {
-          maxBytes: MAX_LISTING_IMAGE_BYTES,
-          fetchImpl: deps?.fetchImpl,
+        const healed = await healMediaBinaryWithTokenFallback({
+          mediaLabel: `asset:${mediaId}`,
+          telegramFileId: row.telegramFileId,
+          fileName: row.fileName,
+          getPlatformToken: deps?.getStorageBotToken ?? getFreshMediaStorageBotToken,
+          getOwnerTenantToken:
+            deps?.getOwnerTenantBotToken ??
+            (async () => {
+              const botCtx = await resolveBotTokenForMedia({ tenantId: row.tenantId, botId: row.botId });
+              return botCtx?.token ?? null;
+            }),
+          deps,
         });
-        if (!dl.ok || !dl.buffer) {
-          console.error('[MediaService] Self-heal download failed', {
-            mediaId,
-            error: scrubBotToken(dl.error || 'unknown', botCtx.token),
-          });
-          return null;
-        }
-
-        const check = validateImageBuffer(dl.buffer, undefined, row.fileName, MAX_LISTING_IMAGE_BYTES);
-        if (!check.ok) {
-          console.error('[MediaService] Self-heal validation failed', { mediaId, error: check.error });
-          return null;
-        }
+        if (!healed) return null;
 
         await db
           .update(mediaAssets)
           .set({
-            data: check.buffer,
-            mimeType: check.mimeType,
-            fileSize: check.fileSize,
+            data: healed.buffer,
+            mimeType: healed.mimeType,
+            fileSize: healed.fileSize,
             updatedAt: new Date(),
           })
           .where(eq(mediaAssets.id, mediaId));
 
-        return check.buffer;
+        return healed.buffer;
       } catch (err) {
         console.error('[MediaService] Self-heal exception', {
           mediaId,
@@ -878,7 +1008,10 @@ export const MediaService = {
    */
   async healLegacyListingImageBinary(
     imageId: number,
-    deps?: Pick<MediaBridgeDependencies, 'getFile' | 'downloadFile' | 'fetchImpl'>,
+    deps?: Pick<
+      MediaBridgeDependencies,
+      'getStorageBotToken' | 'getOwnerTenantBotToken' | 'getFile' | 'downloadFile' | 'fetchImpl'
+    >,
   ): Promise<Buffer | null> {
     const lockKey = `legacy:${imageId}`;
     const existingPromise = inFlightHealMap.get(lockKey);
@@ -905,37 +1038,31 @@ export const MediaService = {
         }
         if (!row.telegramFileId) return null;
 
-        const botCtx = await resolveBotTokenForMedia({ tenantId: row.tenantId, botId: row.botId });
-        if (!botCtx) return null;
-
-        const getFileFn = deps?.getFile ?? telegramGetFile;
-        const downloadFileFn = deps?.downloadFile ?? telegramDownloadFile;
-        const info = await getFileFn(
-          botCtx.token,
-          row.telegramFileId,
-          deps?.fetchImpl as unknown as TelegramFetchFn | undefined,
-        );
-        if (!info.ok || !info.filePath) return null;
-
-        const dl = await downloadFileFn(botCtx.token, info.filePath, {
-          maxBytes: MAX_LISTING_IMAGE_BYTES,
-          fetchImpl: deps?.fetchImpl,
+        const healed = await healMediaBinaryWithTokenFallback({
+          mediaLabel: `legacy:${imageId}`,
+          telegramFileId: row.telegramFileId,
+          fileName: row.fileName,
+          getPlatformToken: deps?.getStorageBotToken ?? getFreshMediaStorageBotToken,
+          getOwnerTenantToken:
+            deps?.getOwnerTenantBotToken ??
+            (async () => {
+              const botCtx = await resolveBotTokenForMedia({ tenantId: row.tenantId, botId: row.botId });
+              return botCtx?.token ?? null;
+            }),
+          deps,
         });
-        if (!dl.ok || !dl.buffer) return null;
-
-        const check = validateImageBuffer(dl.buffer, undefined, row.fileName, MAX_LISTING_IMAGE_BYTES);
-        if (!check.ok) return null;
+        if (!healed) return null;
 
         await db
           .update(listingImages)
           .set({
-            imageData: check.buffer,
-            mimeType: check.mimeType,
-            fileSize: check.fileSize,
+            imageData: healed.buffer,
+            mimeType: healed.mimeType,
+            fileSize: healed.fileSize,
           })
           .where(eq(listingImages.id, imageId));
 
-        return check.buffer;
+        return healed.buffer;
       } catch (err) {
         console.error('[MediaService] Legacy self-heal exception', {
           imageId,
