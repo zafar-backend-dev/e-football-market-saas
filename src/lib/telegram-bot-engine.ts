@@ -1528,6 +1528,186 @@ async function sendPricingMessage(token: string, chatId: string, tenantId: numbe
   );
 }
 
+export type StartDeepLink =
+  | { kind: 'new_listing' }
+  | { kind: 'listing'; code: string }
+  | { kind: 'garant'; code: string }
+  | { kind: 'none' };
+
+export function parseStartDeepLink(rawText: string | null | undefined): StartDeepLink {
+  const parts = (rawText || '').trim().split(/\s+/);
+  const payload = (parts[1] || '').trim();
+  if (!payload) return { kind: 'none' };
+  if (payload === 'new_listing') return { kind: 'new_listing' };
+  if (payload.startsWith('listing_')) {
+    const code = payload.slice('listing_'.length).trim();
+    if (code && /^[a-zA-Z0-9_-]{1,48}$/.test(code)) {
+      return { kind: 'listing', code };
+    }
+  }
+  if (payload.startsWith('garant_')) {
+    const code = payload.slice('garant_'.length).trim();
+    if (code && /^[a-zA-Z0-9_-]{1,48}$/.test(code)) {
+      return { kind: 'garant', code };
+    }
+  }
+  return { kind: 'none' };
+}
+
+async function sendDeepLinkListingInfo(params: {
+  token: string;
+  chatId: string;
+  tenantId: number;
+  tenantSlug: string;
+  listingCode: string;
+}) {
+  const { token, chatId, tenantId, tenantSlug, listingCode } = params;
+  const [found] = await db
+    .select()
+    .from(listings)
+    .where(and(eq(listings.tenantId, tenantId), eq(listings.listingCode, listingCode)))
+    .limit(1);
+
+  if (!found || found.status !== 'ACTIVE') {
+    await telegramSendMessage(
+      token,
+      chatId,
+      `ℹ️ <b>#${escapeHtml(listingCode)}</b> raqamli e’lon topilmadi yoki hozircha faol emas.`,
+      buildMainReplyKeyboard({ tenantSlug }),
+    );
+    return;
+  }
+
+  const [owner] = await db
+    .select({ username: tenantUsers.username })
+    .from(tenantUsers)
+    .where(and(eq(tenantUsers.id, found.userId), eq(tenantUsers.tenantId, tenantId)))
+    .limit(1);
+
+  const guarantors = await db
+    .select()
+    .from(tenantGuarantorAdmins)
+    .where(
+      and(
+        eq(tenantGuarantorAdmins.tenantId, tenantId),
+        eq(tenantGuarantorAdmins.isActive, true),
+      ),
+    )
+    .orderBy(asc(tenantGuarantorAdmins.sortOrder), asc(tenantGuarantorAdmins.id))
+    .limit(1);
+
+  const isBuy = found.type === 'BUY';
+  const priceLine =
+    !isBuy && found.exchangeOnly
+      ? '♻️ Faqat obmen'
+      : found.priceUzs > 0
+        ? escapeHtml(formatUzs(found.priceUzs))
+        : 'Kelishiladi';
+  const excerpt = (found.description || '').trim().slice(0, 260);
+  const lines = [
+    isBuy
+      ? `🛒 <b>Akkaunt sotib olish — #${escapeHtml(found.listingCode)}</b>`
+      : `🎮 <b>Akkaunt sotiladi — #${escapeHtml(found.listingCode)}</b>`,
+    '',
+    isBuy ? `💵 <b>Budjet:</b> ${priceLine}` : `💵 <b>Narx:</b> ${priceLine}`,
+  ];
+  if (found.teamStrength) {
+    lines.push(`⚡ <b>OVR:</b> ${escapeHtml(String(found.teamStrength))}`);
+  }
+  if (excerpt) {
+    lines.push('', `<blockquote>${escapeHtml(excerpt)}</blockquote>`);
+  }
+
+  const webAppUrl = buildTenantWebAppTabUrl({
+    frontendPublicUrl: getRuntimeSetting('platform.frontend_public_url'),
+    webappDomain: getRuntimeSetting('platform.webapp_domain'),
+    tenantSlug,
+    tab: 'home',
+    listingId: found.id,
+  });
+
+  const inline_keyboard: Array<Array<Record<string, unknown>>> = [];
+  if (webAppUrl.ok) {
+    inline_keyboard.push([{ text: '🌐 WebApp’da ko‘rish', web_app: { url: webAppUrl.url } }]);
+  }
+  const contactRow: Array<Record<string, unknown>> = [];
+  const sellerHandle = stripLeadingAt(owner?.username || '');
+  if (sellerHandle && /^[a-zA-Z0-9_]{3,64}$/.test(sellerHandle)) {
+    contactRow.push({ text: '💬 Sotuvchiga yozish', url: `https://t.me/${sellerHandle}` });
+  }
+  const garantHandle = stripLeadingAt(guarantors[0]?.telegramUsername || '');
+  if (garantHandle && /^[a-zA-Z0-9_]{3,64}$/.test(garantHandle)) {
+    contactRow.push({ text: '🛡 Garant orqali', url: `https://t.me/${garantHandle}` });
+  }
+  if (contactRow.length > 0) inline_keyboard.push(contactRow);
+
+  await telegramSendMessage(
+    token,
+    chatId,
+    lines.join('\n'),
+    inline_keyboard.length > 0 ? { inline_keyboard } : buildMainReplyKeyboard({ tenantSlug }),
+  );
+}
+
+async function sendDeepLinkGarantInfo(params: {
+  token: string;
+  chatId: string;
+  tenantId: number;
+  tenantSlug: string;
+  listingCode: string;
+  settings: typeof tenantSettings.$inferSelect | null;
+}) {
+  const { token, chatId, tenantId, tenantSlug, listingCode, settings } = params;
+  const admins = await db
+    .select()
+    .from(tenantGuarantorAdmins)
+    .where(
+      and(
+        eq(tenantGuarantorAdmins.tenantId, tenantId),
+        eq(tenantGuarantorAdmins.isActive, true),
+      ),
+    )
+    .orderBy(asc(tenantGuarantorAdmins.sortOrder), asc(tenantGuarantorAdmins.id));
+
+  const lines = [
+    `🛡 <b>Garant orqali xavfsiz savdo</b>`,
+    '',
+    `E’lon kodi: <code>#${escapeHtml(listingCode)}</code>`,
+    `Savdoni xavfsiz yakunlash uchun faqat rasmiy garant adminlar orqali ishlang. To‘lov va akkaunt tekshiruvi garant ishtirokida amalga oshiriladi.`,
+  ];
+
+  const inline_keyboard: Array<Array<{ text: string; url: string }>> = [];
+  if (admins.length > 0) {
+    lines.push('', '<b>Faol garant adminlar:</b>');
+    for (const a of admins) {
+      const handle = stripLeadingAt(a.telegramUsername);
+      const url = a.profileUrl || (handle ? `https://t.me/${handle}` : '');
+      lines.push(`• <b>${escapeHtml(a.name)}</b>${handle ? ` — @${escapeHtml(handle)}` : ''}`);
+      if (url && /^https?:\/\//i.test(url)) {
+        inline_keyboard.push([{ text: `🛡 ${a.name}`, url }]);
+      }
+    }
+  } else {
+    lines.push('', 'Hozircha faol garant admin biriktirilmagan.');
+  }
+
+  if (settings?.ownerContactUrl || settings?.ownerUsername) {
+    const ownerLabel = settings.ownerName || settings.ownerUsername || 'Bot egasi';
+    const ownerHandle = stripLeadingAt(settings.ownerUsername || '');
+    const ownerUrl = settings.ownerContactUrl || (ownerHandle ? `https://t.me/${ownerHandle}` : '');
+    if (ownerUrl && /^https?:\/\//i.test(ownerUrl)) {
+      inline_keyboard.push([{ text: `👤 ${ownerLabel}`, url: ownerUrl }]);
+    }
+  }
+
+  await telegramSendMessage(
+    token,
+    chatId,
+    lines.join('\n'),
+    inline_keyboard.length > 0 ? { inline_keyboard } : buildMainReplyKeyboard({ tenantSlug }),
+  );
+}
+
 const PAYMENT_ORDER_TECH_RE =
   /hamyon|provider|provayder|gateway|\bapi\b|anti[\s-]?collision|payment[\s_-]?id|providertxid|tx[\s_-]?id|reconciliation|webhook/i;
 
@@ -2422,6 +2602,47 @@ export async function processTelegramWebhookUpdate(params: {
     await deleteDraftIfExists(tenantId, user.id, data);
     await setUserFsm(tenantId, user.id, null, null);
     await TelegramMenuButtonService.ensureMenuButtonOnStart(bot.id, chatId, { reqBase }).catch(() => {});
+
+    if (cmd === '/start') {
+      const deepLink = parseStartDeepLink(text);
+      if (deepLink.kind === 'new_listing') {
+        const nextData: BotFsmData = {};
+        await setUserFsm(tenantId, user.id, 'LISTING_TYPE', nextData);
+        await promptForStep(
+          token,
+          chatId,
+          tenantId,
+          user,
+          'LISTING_TYPE',
+          nextData,
+          bot,
+          settings || null,
+        );
+        return;
+      }
+      if (deepLink.kind === 'listing') {
+        await sendDeepLinkListingInfo({
+          token,
+          chatId,
+          tenantId,
+          tenantSlug: tenant.slug,
+          listingCode: deepLink.code,
+        });
+        return;
+      }
+      if (deepLink.kind === 'garant') {
+        await sendDeepLinkGarantInfo({
+          token,
+          chatId,
+          tenantId,
+          tenantSlug: tenant.slug,
+          listingCode: deepLink.code,
+          settings: settings || null,
+        });
+        return;
+      }
+    }
+
     const welcomeRaw =
       settings?.welcomeMessage ||
       'Assalomu alaykum! eFootball Market botiga xush kelibsiz.';

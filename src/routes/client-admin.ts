@@ -28,6 +28,7 @@ import {
   loadListingImageBinariesForTelegram,
 } from '../lib/image-storage.ts';
 import {
+  buildChannelListingInlineKeyboard,
   buildTelegramListingHtml,
   buildTelegramProfileUrl,
   escapeHtml,
@@ -470,14 +471,28 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
       maxVisibleLength: isBuyListing ? 4096 : 1024,
     });
 
-    // Step 9: BUY listings are strictly text-only (no images); SELL uses real BYTEA images
+    // Step 9: Build URL-only channel inline buttons (Telegram channels forbid web_app buttons)
+    const channelReplyMarkup = buildChannelListingInlineKeyboard({
+      listingCode: listing.listingCode,
+      sellerUsername: ownerRow?.username || null,
+      garantUsername: activeGuarantors[0]?.telegramUsername || null,
+      botUsername: bot.botUsername,
+    });
+
+    // BUY listings are strictly text-only (no images); SELL uses real BYTEA images
     let sent: { ok: boolean; messageId?: string; error?: string; errorCode?: string };
     if (isBuyListing) {
-      sent = await telegramSendMessage(token, targetChannelId, postHtml);
+      sent = await telegramSendMessage(token, targetChannelId, postHtml, channelReplyMarkup);
     } else {
       const binaryImages = await loadListingImageBinariesForTelegram(tenantId, listingId);
       if (binaryImages.length === 1) {
-        sent = await telegramSendPhotoBinary(token, targetChannelId, binaryImages[0]!, postHtml);
+        sent = await telegramSendPhotoBinary(
+          token,
+          targetChannelId,
+          binaryImages[0]!,
+          postHtml,
+          channelReplyMarkup,
+        );
       } else if (binaryImages.length >= 2) {
         sent = await telegramSendMediaGroupBinary(
           token,
@@ -485,13 +500,37 @@ router.post('/listings/:id/approve', async (req: AuthedRequest, res) => {
           binaryImages.slice(0, 8),
           postHtml,
         );
+        // Telegram sendMediaGroup does not support reply_markup -> attach via reply_to_message_id follow-up
+        if (sent.ok && sent.messageId && channelReplyMarkup) {
+          const followUp = await telegramSendMessage(
+            token,
+            targetChannelId,
+            '👇 Kerakli bo‘limni tanlang:',
+            channelReplyMarkup,
+            undefined,
+            sent.messageId,
+          );
+          if (!followUp.ok) {
+            console.error('[client-admin] channel media group button follow-up failed', {
+              tenantId,
+              listingId,
+              errorCode: followUp.errorCode,
+            });
+          }
+        }
       } else {
         const imgs = await db
           .select({ url: listingImages.url })
           .from(listingImages)
           .where(and(eq(listingImages.listingId, listingId), eq(listingImages.tenantId, tenantId)))
           .orderBy(asc(listingImages.sortOrder), asc(listingImages.id));
-        sent = await telegramSendPhoto(token, targetChannelId, imgs[0]?.url, postHtml);
+        sent = await telegramSendPhoto(
+          token,
+          targetChannelId,
+          imgs[0]?.url,
+          postHtml,
+          channelReplyMarkup,
+        );
       }
     }
 

@@ -910,7 +910,12 @@ export async function telegramSendMessage(
   text: string,
   replyMarkup?: Record<string, unknown>,
   fetchImpl?: TelegramFetchFn,
+  replyToMessageId?: number | string,
 ): Promise<TelegramPostResult> {
+  const numericReplyId =
+    replyToMessageId !== undefined && replyToMessageId !== null
+      ? Number(replyToMessageId)
+      : NaN;
   const sendOnce = async (msgText: string) => {
     const payload: Record<string, unknown> = {
       chat_id: chatId,
@@ -919,6 +924,10 @@ export async function telegramSendMessage(
       disable_web_page_preview: true,
     };
     if (replyMarkup) payload['reply_markup'] = replyMarkup;
+    if (Number.isInteger(numericReplyId) && numericReplyId > 0) {
+      payload['reply_to_message_id'] = numericReplyId;
+      payload['allow_sending_without_reply'] = true;
+    }
     return telegramRequest<{ message_id: number }>(
       botToken,
       'sendMessage',
@@ -1329,3 +1338,63 @@ export async function telegramSendMediaGroupBinary(
     messageIds,
   };
 }
+
+const CHANNEL_TG_USERNAME_RE = /^[a-zA-Z0-9_]{3,64}$/;
+
+function sanitizeChannelTgUsername(raw: string | null | undefined): string | null {
+  const cleaned = (raw || '').trim().replace(/^@+/, '');
+  if (!cleaned || !CHANNEL_TG_USERNAME_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * Builds the URL-only inline keyboard attached beneath published Telegram channel listing posts.
+ * Telegram Bot API forbids `web_app` buttons inside channels, so every button uses `url`.
+ *
+ * Row 1 (side-by-side): `💬 Sotuvchiga yozish` | `🛡 Garant orqali`
+ * Row 2 (full-width):   `➕ E’lon berish`
+ */
+export function buildChannelListingInlineKeyboard(params: {
+  listingCode: string;
+  sellerUsername?: string | null;
+  garantUsername?: string | null;
+  botUsername?: string | null;
+}): Record<string, unknown> | undefined {
+  const safeSeller = sanitizeChannelTgUsername(params.sellerUsername);
+  const safeGarant = sanitizeChannelTgUsername(params.garantUsername);
+  const safeBot = sanitizeChannelTgUsername(params.botUsername);
+  const safeStartCode = (params.listingCode || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 48);
+
+  const row1: Array<{ text: string; url: string }> = [];
+  if (safeSeller) {
+    row1.push({ text: '💬 Sotuvchiga yozish', url: `https://t.me/${safeSeller}` });
+  } else if (safeBot && safeStartCode) {
+    row1.push({
+      text: '💬 Sotuvchiga yozish',
+      url: `https://t.me/${safeBot}?start=listing_${safeStartCode}`,
+    });
+  }
+
+  if (safeGarant) {
+    row1.push({ text: '🛡 Garant orqali', url: `https://t.me/${safeGarant}` });
+  } else if (safeBot && safeStartCode) {
+    row1.push({
+      text: '🛡 Garant orqali',
+      url: `https://t.me/${safeBot}?start=garant_${safeStartCode}`,
+    });
+  }
+
+  const inline_keyboard: Array<Array<{ text: string; url: string }>> = [];
+  if (row1.length > 0) inline_keyboard.push(row1);
+  if (safeBot) {
+    inline_keyboard.push([
+      { text: '➕ E’lon berish', url: `https://t.me/${safeBot}?start=new_listing` },
+    ]);
+  }
+
+  return inline_keyboard.length > 0 ? { inline_keyboard } : undefined;
+}
+

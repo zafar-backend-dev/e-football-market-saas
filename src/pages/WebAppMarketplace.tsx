@@ -391,6 +391,17 @@ export default function WebAppMarketplace() {
       }
     }
   }, [standalonePaymentMode, searchParams, highlightListingId]);
+
+  const openedHomeListingRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (standalonePaymentMode || tab !== 'home' || !highlightListingId) return;
+    if (openedHomeListingRef.current === highlightListingId) return;
+    const match = listings.find((item) => item.id === highlightListingId);
+    if (match) {
+      openedHomeListingRef.current = highlightListingId;
+      setSelectedListing(match);
+    }
+  }, [standalonePaymentMode, tab, highlightListingId, listings]);
   const [editingListing, setEditingListing] = useState<MarketplaceListing | null>(null);
   const [editDraft, setEditDraft] = useState({
     title: '',
