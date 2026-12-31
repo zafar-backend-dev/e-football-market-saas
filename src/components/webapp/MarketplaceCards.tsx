@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { ImageWithFallback } from '../ui.tsx';
+import { getExchangeBadgeLabel } from '../../lib/exchange.ts';
 import { formatShortDate, formatUzs } from '../../lib/format.ts';
 
 export type MarketplaceTabKey = 'home' | 'add' | 'mine' | 'balance' | 'admins' | 'prices' | 'payment';
@@ -161,6 +162,8 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
   const isBuy = item.type === 'BUY';
   const hasImages = !isBuy && item.images.length > 0;
   const displayTitle = isBuy ? item.description || item.title : item.title;
+  const exchangeBadge = getExchangeBadgeLabel(item, item.type);
+  const isExchangeOnly = !isBuy && item.exchangeOnly;
 
   return (
     <button
@@ -253,12 +256,12 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
                   <Check className="h-3 w-3" aria-hidden="true" /> GC
                 </span>
               )}
-              {item.exchangeAllowed && (
+              {exchangeBadge && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                  <Repeat className="h-3 w-3" aria-hidden="true" /> Obmen
+                  <Repeat className="h-3 w-3" aria-hidden="true" /> {exchangeBadge}
                 </span>
               )}
-              {!item.googleLinked && !item.gameCenterLinked && !item.exchangeAllowed && (
+              {!item.googleLinked && !item.gameCenterLinked && !exchangeBadge && (
                 <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
                   Erkin talablar
                 </span>
@@ -294,9 +297,15 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
                 )}
                 GC
               </span>
-              {item.exchangeAllowed && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-                  <Repeat className="h-3 w-3" aria-hidden="true" /> Obmen
+              {exchangeBadge && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                    isExchangeOnly
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'bg-blue-500/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+                  }`}
+                >
+                  <Repeat className="h-3 w-3" aria-hidden="true" /> {exchangeBadge}
                 </span>
               )}
             </>

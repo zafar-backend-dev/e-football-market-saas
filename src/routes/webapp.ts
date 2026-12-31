@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { and, asc, desc, eq, gte, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
@@ -37,7 +37,13 @@ import {
   safeCardNumberOrEmpty,
 } from '../lib/hamyon-engine.ts';
 import {
+  normalizeExchangeState,
+  parseBooleanField,
+  validateExchangeInput,
+} from '../lib/exchange.ts';
+import {
   type AllowedImageMime,
+  getListingImagesMeta,
   getTenantListingImagesMetaMap,
   MAX_LISTING_IMAGE_BYTES,
   MAX_LISTING_IMAGES,
@@ -478,7 +484,7 @@ router.get('/webapp/:slug/bootstrap', async (req, res) => {
   }
 });
 
-// Active listings feed with filters (public catalog)
+// Active listings feed with DB-level filters & pagination (public catalog)
 router.get('/webapp/:slug/listings', async (req, res) => {
   const lookup = await resolveTenantAndBotBySlug(req.params['slug'] || '');
   if (!lookup.ok) {
@@ -487,21 +493,83 @@ router.get('/webapp/:slug/listings', async (req, res) => {
   }
   const { tenant } = lookup;
 
-  const type = typeof req.query['type'] === 'string' ? req.query['type'] : 'ALL';
-  const search = typeof req.query['search'] === 'string' ? req.query['search'].trim().toLowerCase() : '';
-  const exchange = req.query['exchange'] === 'true';
-  const google = typeof req.query['google'] === 'string' ? req.query['google'] : '';
-  const gameCenter = typeof req.query['gameCenter'] === 'string' ? req.query['gameCenter'] : '';
+  const rawType = typeof req.query['type'] === 'string' ? req.query['type'].trim().toUpperCase() : 'ALL';
+  if (rawType !== 'ALL' && rawType !== 'SELL' && rawType !== 'BUY') {
+    res.status(400).json({ error: 'E’lon turi filtri noto‘g‘ri.' });
+    return;
+  }
+  const rawExchange = typeof req.query['exchange'] === 'string' ? req.query['exchange'].trim().toLowerCase() : '';
+  const exchangeOnlyFilter = rawExchange === 'true' || rawExchange === '1';
+  if (rawExchange && !['true', 'false', '1', '0'].includes(rawExchange)) {
+    res.status(400).json({ error: 'Obmen filtri noto‘g‘ri.' });
+    return;
+  }
+
+  const search = typeof req.query['search'] === 'string' ? req.query['search'].trim() : '';
+  const google = typeof req.query['google'] === 'string' ? req.query['google'].trim().toLowerCase() : '';
+  const gameCenter = typeof req.query['gameCenter'] === 'string' ? req.query['gameCenter'].trim().toLowerCase() : '';
   const minPrice = req.query['minPrice'] ? normalizeUzsPrice(String(req.query['minPrice'])) : 0;
   const maxPrice = req.query['maxPrice'] ? normalizeUzsPrice(String(req.query['maxPrice'])) : 0;
-  const sort = typeof req.query['sort'] === 'string' ? req.query['sort'] : 'newest';
+  const sort = typeof req.query['sort'] === 'string' ? req.query['sort'].trim().toLowerCase() : 'newest';
+
+  const rawPage = Number(req.query['page'] ?? 1);
+  const rawLimit = Number(req.query['limit'] ?? 24);
+  const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+  const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 60) : 24;
+  const offset = (page - 1) * limit;
 
   try {
+    const conditions: SQL[] = [
+      eq(listings.tenantId, tenant.id),
+      eq(listings.status, 'ACTIVE'),
+    ];
+
+    if (rawType !== 'ALL') {
+      conditions.push(eq(listings.type, rawType));
+    }
+    if (exchangeOnlyFilter) {
+      conditions.push(or(eq(listings.exchangeAllowed, true), eq(listings.exchangeOnly, true))!);
+    }
+    if (google === 'yes') conditions.push(eq(listings.googleLinked, true));
+    if (google === 'no') conditions.push(eq(listings.googleLinked, false));
+    if (gameCenter === 'yes') conditions.push(eq(listings.gameCenterLinked, true));
+    if (gameCenter === 'no') conditions.push(eq(listings.gameCenterLinked, false));
+    if (minPrice > 0) conditions.push(gte(listings.priceUzs, minPrice));
+    if (maxPrice > 0) conditions.push(lte(listings.priceUzs, maxPrice));
+    if (search) {
+      const escapedSearch = search.replace(/[%_\\]/g, '\\$&');
+      const pattern = `%${escapedSearch}%`;
+      conditions.push(
+        or(
+          ilike(listings.listingCode, pattern),
+          ilike(listings.title, pattern),
+          ilike(listings.description, pattern),
+        )!,
+      );
+    }
+
+    const whereClause = and(...conditions);
+
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(listings)
+      .where(whereClause);
+    const total = Number(countRow?.count ?? 0);
+
+    const orderExpr =
+      sort === 'price_asc'
+        ? [asc(listings.priceUzs), desc(listings.createdAt)]
+        : sort === 'price_desc'
+          ? [desc(listings.priceUzs), desc(listings.createdAt)]
+          : [desc(listings.createdAt), desc(listings.id)];
+
     const rows = await db
       .select()
       .from(listings)
-      .where(and(eq(listings.tenantId, tenant.id), eq(listings.status, 'ACTIVE')))
-      .orderBy(desc(listings.createdAt));
+      .where(whereClause)
+      .orderBy(...orderExpr)
+      .limit(limit)
+      .offset(offset);
 
     const imageMap = await getTenantListingImagesMetaMap(tenant.id, false);
     const users = await db
@@ -512,39 +580,33 @@ router.get('/webapp/:slug/listings', async (req, res) => {
       })
       .from(tenantUsers)
       .where(eq(tenantUsers.tenantId, tenant.id));
+    const userMap = new Map(users.map((u) => [u.id, u]));
 
-    let items = rows
-      .map((l) => {
-        const owner = users.find((u) => u.id === l.userId);
-        const imageItems = imageMap.get(l.id) || [];
-        return {
-          ...l,
-          ownerName: owner?.firstName || 'Sotuvchi',
-          ownerUsername: owner?.username || null,
-          images: imageItems.map((im) => im.url),
-          imageItems,
-        };
-      })
-      .filter((l) => {
-        if (type !== 'ALL' && l.type !== type) return false;
-        if (exchange && !l.exchangeAllowed && !l.exchangeOnly) return false;
-        if (google === 'yes' && !l.googleLinked) return false;
-        if (google === 'no' && l.googleLinked) return false;
-        if (gameCenter === 'yes' && !l.gameCenterLinked) return false;
-        if (gameCenter === 'no' && l.gameCenterLinked) return false;
-        if (minPrice > 0 && l.priceUzs < minPrice) return false;
-        if (maxPrice > 0 && l.priceUzs > maxPrice) return false;
-        if (search) {
-          const blob = `${l.listingCode} ${l.title} ${l.description}`.toLowerCase();
-          if (!blob.includes(search)) return false;
-        }
-        return true;
-      });
+    const items = rows.map((l) => {
+      const owner = userMap.get(l.userId);
+      const imageItems = imageMap.get(l.id) || [];
+      const normalizedExchange = normalizeExchangeState(
+        { exchangeAllowed: l.exchangeAllowed, exchangeOnly: l.exchangeOnly },
+        l.type,
+      );
+      return {
+        ...l,
+        exchangeAllowed: normalizedExchange.exchangeAllowed,
+        exchangeOnly: normalizedExchange.exchangeOnly,
+        ownerName: owner?.firstName || 'Sotuvchi',
+        ownerUsername: owner?.username || null,
+        images: imageItems.map((im) => im.url),
+        imageItems,
+      };
+    });
 
-    if (sort === 'price_asc') items = items.sort((a, b) => a.priceUzs - b.priceUzs);
-    if (sort === 'price_desc') items = items.sort((a, b) => b.priceUzs - a.priceUzs);
-
-    res.json({ listings: items });
+    res.json({
+      listings: items,
+      total,
+      page,
+      limit,
+      hasMore: offset + items.length < total,
+    });
   } catch (error) {
     console.error('WebApp listings error:', error);
     res.status(500).json({ error: 'E’lonlarni yuklab bo‘lmadi.' });
@@ -712,16 +774,17 @@ router.post('/webapp/:slug/listings', async (req, res) => {
       }
     }
 
-    const toBool = (val: string | undefined) => val === 'true' || val === '1' || val === 'on';
     const rawStrength = parsedForm.fields['teamStrength']?.trim();
+    const parsedExchangeAllowed = parseBooleanField(parsedForm.fields['exchangeAllowed']);
+    const parsedExchangeOnly = parseBooleanField(parsedForm.fields['exchangeOnly']);
     rawPayload = {
       type: isBuyMultipart ? 'BUY' : 'SELL',
       title: parsedForm.fields['title'] || '',
       price: parsedForm.fields['price'] || '0',
-      exchangeAllowed: toBool(parsedForm.fields['exchangeAllowed']),
-      exchangeOnly: isBuyMultipart ? false : toBool(parsedForm.fields['exchangeOnly']),
-      googleLinked: toBool(parsedForm.fields['googleLinked']),
-      gameCenterLinked: toBool(parsedForm.fields['gameCenterLinked']),
+      exchangeAllowed: parsedExchangeAllowed ?? false,
+      exchangeOnly: isBuyMultipart ? false : (parsedExchangeOnly ?? false),
+      googleLinked: parseBooleanField(parsedForm.fields['googleLinked']) ?? false,
+      gameCenterLinked: parseBooleanField(parsedForm.fields['gameCenterLinked']) ?? false,
       teamStrength: rawStrength ? Number(rawStrength) : undefined,
       description: parsedForm.fields['description'] || '',
       paymentMethod: parsedForm.fields['paymentMethod'] || 'BALANCE',
@@ -752,8 +815,18 @@ router.post('/webapp/:slug/listings', async (req, res) => {
 
   const d = parsed.data;
   const isBuy = d.type === 'BUY';
+  const exchangeCheck = validateExchangeInput(
+    { exchangeAllowed: d.exchangeAllowed, exchangeOnly: d.exchangeOnly },
+    d.type,
+  );
+  if (!exchangeCheck.ok) {
+    res.status(400).json({ error: exchangeCheck.error });
+    return;
+  }
+  d.exchangeAllowed = exchangeCheck.value.exchangeAllowed;
+  d.exchangeOnly = exchangeCheck.value.exchangeOnly;
+
   if (isBuy) {
-    d.exchangeOnly = false;
     if (d.description.trim().length < 3) {
       res.status(400).json({ error: 'Qanday akkaunt kerakligini batafsil yozing (kamida 3 ta belgi).' });
       return;
@@ -803,8 +876,13 @@ router.post('/webapp/:slug/listings', async (req, res) => {
         .where(and(eq(paymentOrders.tenantId, tenant.id), eq(paymentOrders.listingId, recentDup.id)))
         .orderBy(desc(paymentOrders.createdAt))
         .limit(1);
+      const dupImages = await getListingImagesMeta(tenant.id, recentDup.id, true);
       res.status(200).json({
-        listing: recentDup,
+        listing: {
+          ...recentDup,
+          images: dupImages.map((im) => im.url),
+          imageItems: dupImages,
+        },
         paymentOrder: existingOrder || null,
         duplicate: true,
         newBalanceUzs: null,
@@ -974,21 +1052,32 @@ router.post('/webapp/:slug/listings', async (req, res) => {
       return { listing, paymentOrder: null, newBalanceUzs: null };
     });
 
-    if (d.paymentMethod === 'HAMYON' && out.listing) {
+    const hydratedImages = out.listing
+      ? await getListingImagesMeta(tenant.id, out.listing.id, true)
+      : [];
+    const hydratedListing = out.listing
+      ? {
+          ...out.listing,
+          images: hydratedImages.map((im) => im.url),
+          imageItems: hydratedImages,
+        }
+      : null;
+
+    if (d.paymentMethod === 'HAMYON' && hydratedListing) {
       const hamyonOut = await PaymentOrchestrator.createOrder({
         tenantId: tenant.id,
         userId: user.id,
         paymentType: 'LISTING_PAYMENT',
         baseAmountUzs: serverFeeUzs,
-        listingId: out.listing.id,
+        listingId: hydratedListing.id,
         orderPrefix: 'ORD',
       });
       broadcastToTenant(tenant.id, 'listing:created', {
-        listingId: out.listing.id,
-        status: out.listing.status,
+        listingId: hydratedListing.id,
+        status: hydratedListing.status,
       });
       res.status(201).json({
-        listing: out.listing,
+        listing: hydratedListing,
         paymentOrder: hamyonOut.order,
         newBalanceUzs: null,
         paymentMessage: hamyonOut.message,
@@ -998,10 +1087,13 @@ router.post('/webapp/:slug/listings', async (req, res) => {
     }
 
     broadcastToTenant(tenant.id, 'listing:created', {
-      listingId: out.listing?.id,
-      status: out.listing?.status,
+      listingId: hydratedListing?.id,
+      status: hydratedListing?.status,
     });
-    res.status(201).json(out);
+    res.status(201).json({
+      ...out,
+      listing: hydratedListing,
+    });
   } catch (error) {
     if (error instanceof Error && error.message === 'INSUFFICIENT_BALANCE') {
       res.status(400).json({ error: 'Balansingizda yetarli mablag‘ yo‘q.' });
@@ -1035,6 +1127,7 @@ router.put('/webapp/:slug/listings/:listingId', async (req, res) => {
     price: z.union([z.string(), z.number()]).optional(),
     description: z.string().trim().max(1500).optional(),
     exchangeAllowed: z.boolean().optional(),
+    exchangeOnly: z.boolean().optional(),
     googleLinked: z.boolean().optional(),
     gameCenterLinked: z.boolean().optional(),
   });
@@ -1062,12 +1155,37 @@ router.put('/webapp/:slug/listings/:listingId', async (req, res) => {
     res.status(400).json({ error: 'Qanday akkaunt kerakligini kamida 3 ta belgi bilan yozing.' });
     return;
   }
+
+  const candidateExchangeAllowed = d.exchangeAllowed ?? existing.exchangeAllowed;
+  const candidateExchangeOnly =
+    d.exchangeOnly !== undefined
+      ? d.exchangeOnly
+      : d.exchangeAllowed === false
+        ? false
+        : existing.exchangeOnly;
+  const exchangeCheck = validateExchangeInput(
+    {
+      exchangeAllowed: candidateExchangeAllowed,
+      exchangeOnly: candidateExchangeOnly,
+    },
+    existing.type,
+  );
+  if (!exchangeCheck.ok) {
+    res.status(400).json({ error: exchangeCheck.error });
+    return;
+  }
+
+  const nextExchange = exchangeCheck.value;
   const nextPrice =
-    d.price !== undefined && (isBuy || !existing.exchangeOnly)
-      ? normalizeUzsPrice(d.price)
-      : existing.priceUzs;
-  if (isBuy && nextPrice <= 0) {
-    res.status(400).json({ error: 'Budjet musbat son bo‘lishi kerak.' });
+    !isBuy && nextExchange.exchangeOnly
+      ? 0
+      : d.price !== undefined
+        ? normalizeUzsPrice(d.price)
+        : existing.priceUzs;
+  if ((isBuy || !nextExchange.exchangeOnly) && nextPrice <= 0) {
+    res.status(400).json({
+      error: isBuy ? 'Budjet musbat son bo‘lishi kerak.' : 'Akkaunt narxi musbat son bo‘lishi kerak.',
+    });
     return;
   }
   const [updated] = await db
@@ -1076,15 +1194,24 @@ router.put('/webapp/:slug/listings/:listingId', async (req, res) => {
       title: d.title ?? existing.title,
       priceUzs: nextPrice,
       description: d.description ?? existing.description,
-      exchangeOnly: isBuy ? false : existing.exchangeOnly,
-      exchangeAllowed: d.exchangeAllowed ?? existing.exchangeAllowed,
+      exchangeOnly: nextExchange.exchangeOnly,
+      exchangeAllowed: nextExchange.exchangeAllowed,
       googleLinked: d.googleLinked ?? existing.googleLinked,
       gameCenterLinked: d.gameCenterLinked ?? existing.gameCenterLinked,
       updatedAt: new Date(),
     })
-    .where(eq(listings.id, existing.id))
+    .where(and(eq(listings.id, existing.id), eq(listings.tenantId, tenant.id), eq(listings.userId, ctx.user.id)))
     .returning();
-  res.json({ listing: updated });
+  const updatedImages = updated ? await getListingImagesMeta(tenant.id, updated.id, true) : [];
+  res.json({
+    listing: updated
+      ? {
+          ...updated,
+          images: updatedImages.map((im) => im.url),
+          imageItems: updatedImages,
+        }
+      : null,
+  });
 });
 
 // Cancel owner listing (soft delete)
@@ -1290,9 +1417,14 @@ router.post('/webapp/:slug/listings/:listingId/pay-balance', async (req, res) =>
       status: 'READY_TO_SUBMIT',
     });
 
+    const paidImages = await getListingImagesMeta(tenant.id, result.listing.id, true);
     res.json({
       ok: true,
-      listing: result.listing,
+      listing: {
+        ...result.listing,
+        images: paidImages.map((im) => im.url),
+        imageItems: paidImages,
+      },
       paymentOrder: result.order,
       feeUzs: result.feeUzs,
       newBalanceUzs: result.newBalanceUzs,

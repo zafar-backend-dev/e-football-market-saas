@@ -143,8 +143,17 @@
 3. **Media Uploader & WebApp (`src/components/ImageUploader.tsx`, `src/pages/WebAppMarketplace.tsx`)**: Drag-and-drop dropzone, progress bar + `0/8` badge, GIF badge, `Asosiy` rasm tanlash, touch-friendly o‘chirish/spinner, max limit va lightbox integratsiyasi. `Bozor`, `Yangi e’lon`, `Mening`, `Balans`, `Adminlar`, `Narxlar` tablari va `confirmListing` modali yagona `--wa-*` dizayn tizimiga o‘tkazildi, `overflow-x-clip` qo‘shildi va ishlatilmagan importlar (`Clock`, `ImageIcon`) tozalandi.
 4. **O‘zgartirilmagan doira**: Backend endpointlar, DB sxema, `initData` auth, `READY_TO_SUBMIT`, balansdan to‘lash/yechish va JPG/PNG/WebP/GIF (max 8 ta, 5 MB) yuklash cheklovlari o‘zgartirilmadi.
 
-
-
-
-
-
+## v2.25.0 — WebApp Media Preview Repair + Complete Exchange (`Obmen`) Feature (2026-12-31)
+1. **Shared Media & Exchange helperlari**:
+   - `src/lib/media-url.ts`: `normalizeMediaUrl`, `buildRetryMediaUrl` (HMAC `?exp=...&sig=...` saqlanadi, `blob:` o‘zgartirilmaydi), `isGifMedia`, `isVideoMedia`, double-prefix va xavfli sxema (`javascript:`/`vbscript:`/`data:`/`file:`) bloklanishi.
+   - `src/lib/exchange.ts`: Kanonik `exchangeAllowed`/`exchangeOnly` invariantlari (`parseBooleanField`, `normalizeExchangeState`, `validateExchangeInput`, `toggleExchangeAllowed`, `toggleExchangeOnly`, `isExchangeEnabled`, `getExchangeBadgeLabel`).
+2. **Media Preview & Upload ta’miri (`src/components/ui.tsx`, `src/components/ImageUploader.tsx`, `src/components/webapp/MediaLightbox.tsx`, `src/routes/media.ts`)**:
+   - `useStableLocalMediaPreviews` bilan yagona `blob:` URL registry (uch karra duplicate creation va premature revoke bartaraf etildi).
+   - `ImageWithFallback`: `src` o‘zgarganda failure state reset, finite 1-step `fallbackSrc` zanjiri, `onLoadSuccess`, `Qayta yuklash` tugmasi.
+   - `ServerImageUploader`: darhol local preview (`local-preview` → `uploading` → `uploaded` / `failed`), retry, `AbortController` + deleted-ID race guard, kanonik `imageIds` reorder.
+   - `src/routes/media.ts`: `PUT /listings/:listingId/images/reorder` endi `imageIds` (kanonik) va `orderedIds` (legacy `ClientAdminLayout`) ni ham qabul qiladi; `GET /listing-images/:imageId` javobiga `Cross-Origin-Resource-Policy: cross-origin` qo‘shildi.
+3. **Complete Exchange & SQL Filtering (`src/routes/webapp.ts`, `src/routes/client-admin.ts`, `src/components/webapp/MarketplaceCards.tsx`, `src/components/webapp/ListingEditorComponents.tsx`, `src/pages/WebAppMarketplace.tsx`)**:
+   - `GET /webapp/:slug/listings` endi SQL `WHERE`, parameterized `ilike`, strict `type`/`exchange` validatsiyasi va `page`/`limit`/`total`/`hasMore` paginatsiyasi bilan ishlaydi.
+   - `POST`/`PUT` (`webapp.ts` va `client-admin.ts`) qat’iy obmen invariantlarini tekshiradi; `POST`/`PUT`/`pay-balance` javoblariga signed `images`/`imageItems` qo‘shildi.
+   - Bozor filtrida `AbortController` + request sequence guard, `Yana yuklash` va `Filtrlarni tozalash`, edit modalda `Faqat obmen` toggle, barcha kartalar/preview/detail/confirm modallarda aniq `Faqat obmen` / `Obmen mumkin` badgelari ulandi.
+4. **Tekshiruv**: Pure Node unit testlar (`ALL_UNIT_TESTS_PASSED`), `tsc --noEmit` va `vite build` o‘tdi. `SQL_HOST` bu muhitda berilmagani uchun jonli PostgreSQL/Telegram E2E tekshirilmagan.

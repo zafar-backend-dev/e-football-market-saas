@@ -40,6 +40,7 @@ import {
   ListingImageGallery,
   LocalImageUploader,
   ServerImageUploader,
+  useStableLocalMediaPreviews,
   type ListingImageItem,
 } from '../components/ImageUploader.tsx';
 import {
@@ -59,6 +60,12 @@ import {
   PaymentSummaryCard,
 } from '../components/webapp/ListingEditorComponents.tsx';
 import { MediaLightbox } from '../components/webapp/MediaLightbox.tsx';
+import {
+  getExchangeBadgeLabel,
+  normalizeExchangeState,
+  toggleExchangeAllowed,
+  toggleExchangeOnly,
+} from '../lib/exchange.ts';
 import {
   formatDateTime,
   formatUzs,
@@ -323,6 +330,13 @@ export default function WebAppMarketplace() {
   } | null>(null);
 
   const [listings, setListings] = useState<MarketplaceListing[]>([]);
+  const [listingsTotal, setListingsTotal] = useState(0);
+  const [listingsPage, setListingsPage] = useState(1);
+  const [listingsHasMore, setListingsHasMore] = useState(false);
+  const [listingsLoading, setListingsLoading] = useState(false);
+  const [listingsError, setListingsError] = useState<string | null>(null);
+  const listingsAbortRef = useRef<AbortController | null>(null);
+  const listingsSeqRef = useRef(0);
   const [filterType, setFilterType] = useState<'ALL' | 'SELL' | 'BUY'>('ALL');
   const [search, setSearch] = useState('');
   const [onlyExchange, setOnlyExchange] = useState(false);
@@ -352,7 +366,8 @@ export default function WebAppMarketplace() {
     paymentMethod: 'HAMYON' as 'BALANCE' | 'HAMYON',
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [previewUrl, setPreviewUrl] = useState<string>('');
+  const localMedia = useStableLocalMediaPreviews(selectedFiles);
+  const previewUrl = localMedia[0]?.localPreviewUrl || '';
   const [addMode, setAddMode] = useState<'edit' | 'preview'>('edit');
   const formRef = useRef<HTMLFormElement | null>(null);
   const submittingRef = useRef(false);
@@ -374,17 +389,6 @@ export default function WebAppMarketplace() {
       ),
     [],
   );
-
-  useEffect(() => {
-    const first = selectedFiles[0];
-    if (!first) {
-      setPreviewUrl('');
-      return;
-    }
-    const url = URL.createObjectURL(first);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [selectedFiles]);
 
   // My listings filter & edit modal
   const [mineFilter, setMineFilter] = useState<MineFilter>('ALL');
@@ -433,20 +437,12 @@ export default function WebAppMarketplace() {
     () => (meData?.listings || []).filter((l) => l.status === 'READY_TO_SUBMIT').length,
     [meData?.listings],
   );
-  const localPreviewUrls = useMemo(
-    () => selectedFiles.map((f) => ({ url: URL.createObjectURL(f), mimeType: f.type, isGif: f.type === 'image/gif' })),
-    [selectedFiles],
-  );
-  useEffect(() => {
-    return () => {
-      for (const item of localPreviewUrls) URL.revokeObjectURL(item.url);
-    };
-  }, [localPreviewUrls]);
   const [editDraft, setEditDraft] = useState({
     title: '',
     price: '',
     description: '',
     exchangeAllowed: false,
+    exchangeOnly: false,
     googleLinked: false,
     gameCenterLinked: false,
   });
@@ -727,18 +723,68 @@ export default function WebAppMarketplace() {
     }
   }, [activeSlug, buildAuthHeaders, authStatus]);
 
-  const loadListings = useCallback(async () => {
-    if (!activeSlug || blockedState) return;
-    const qs = new URLSearchParams();
-    if (filterType !== 'ALL') qs.set('type', filterType);
-    if (search.trim()) qs.set('search', search.trim());
-    if (onlyExchange) qs.set('exchange', 'true');
-    const res = await fetch(`/api/v1/webapp/${activeSlug}/listings?${qs.toString()}`);
-    if (res.ok) {
-      const d = (await res.json()) as { listings: MarketplaceListing[] };
-      setListings(d.listings);
-    }
-  }, [activeSlug, filterType, search, onlyExchange, blockedState]);
+  const loadListings = useCallback(
+    async (opts?: { page?: number; append?: boolean }) => {
+      if (!activeSlug || blockedState) return;
+      const targetPage = opts?.page ?? 1;
+      const append = Boolean(opts?.append && targetPage > 1);
+
+      if (!append) {
+        listingsAbortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      listingsAbortRef.current = controller;
+      const seq = ++listingsSeqRef.current;
+
+      setListingsLoading(true);
+      if (!append) setListingsError(null);
+
+      try {
+        const qs = new URLSearchParams();
+        if (filterType !== 'ALL') qs.set('type', filterType);
+        if (search.trim()) qs.set('search', search.trim());
+        if (onlyExchange) qs.set('exchange', 'true');
+        qs.set('page', String(targetPage));
+        qs.set('limit', '24');
+
+        const res = await fetch(`/api/v1/webapp/${activeSlug}/listings?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        if (seq !== listingsSeqRef.current) return;
+
+        if (!res.ok) {
+          const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+          if (!append) setListingsError(errPayload.error || 'E’lonlarni yuklab bo‘lmadi.');
+          return;
+        }
+        const d = (await res.json()) as {
+          listings: MarketplaceListing[];
+          total?: number;
+          page?: number;
+          hasMore?: boolean;
+        };
+        const nextItems = Array.isArray(d.listings) ? d.listings : [];
+        setListings((prev) => {
+          if (!append) return nextItems;
+          const seen = new Set(prev.map((x) => x.id));
+          return [...prev, ...nextItems.filter((x) => !seen.has(x.id))];
+        });
+        setListingsTotal(typeof d.total === 'number' ? d.total : nextItems.length);
+        setListingsPage(typeof d.page === 'number' ? d.page : targetPage);
+        setListingsHasMore(Boolean(d.hasMore));
+        setListingsError(null);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (seq !== listingsSeqRef.current) return;
+        if (!append) setListingsError('Server bilan aloqa uzildi. Qayta urinib ko‘ring.');
+      } finally {
+        if (seq === listingsSeqRef.current) {
+          setListingsLoading(false);
+        }
+      }
+    },
+    [activeSlug, filterType, search, onlyExchange, blockedState],
+  );
 
   useEffect(() => {
     if (authStatus === 'checking') return;
@@ -746,7 +792,10 @@ export default function WebAppMarketplace() {
   }, [loadStore, authStatus]);
 
   useEffect(() => {
-    void loadListings();
+    void loadListings({ page: 1, append: false });
+    return () => {
+      listingsAbortRef.current?.abort();
+    };
   }, [loadListings]);
 
   // Server-authoritative fee calculation for Add form (never hardcoded)
@@ -1078,12 +1127,17 @@ export default function WebAppMarketplace() {
   };
 
   const openEditListing = (item: MarketplaceListing) => {
+    const normalizedExchange = normalizeExchangeState(
+      { exchangeAllowed: item.exchangeAllowed, exchangeOnly: item.exchangeOnly },
+      item.type,
+    );
     setEditingListing(item);
     setEditDraft({
       title: item.title,
-      price: item.exchangeOnly ? '' : String(item.priceUzs),
+      price: item.type !== 'BUY' && normalizedExchange.exchangeOnly ? '' : String(item.priceUzs),
       description: item.description || '',
-      exchangeAllowed: item.exchangeAllowed,
+      exchangeAllowed: normalizedExchange.exchangeAllowed,
+      exchangeOnly: normalizedExchange.exchangeOnly,
       googleLinked: item.googleLinked,
       gameCenterLinked: item.gameCenterLinked,
     });
@@ -1092,6 +1146,11 @@ export default function WebAppMarketplace() {
   const handleSaveEditListing = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeSlug || !editingListing) return;
+    const isBuyEdit = editingListing.type === 'BUY';
+    const normalizedExchange = normalizeExchangeState(
+      { exchangeAllowed: editDraft.exchangeAllowed, exchangeOnly: editDraft.exchangeOnly },
+      editingListing.type,
+    );
     setListingActionBusyId(editingListing.id);
     try {
       const res = await fetch(`/api/v1/webapp/${activeSlug}/listings/${editingListing.id}`, {
@@ -1100,22 +1159,26 @@ export default function WebAppMarketplace() {
         headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           title: editDraft.title,
-          price: editingListing.exchangeOnly ? undefined : editDraft.price,
+          price: !isBuyEdit && normalizedExchange.exchangeOnly ? 0 : editDraft.price,
           description: editDraft.description,
-          exchangeAllowed: editDraft.exchangeAllowed,
+          exchangeAllowed: normalizedExchange.exchangeAllowed,
+          exchangeOnly: normalizedExchange.exchangeOnly,
           googleLinked: editDraft.googleLinked,
           gameCenterLinked: editDraft.gameCenterLinked,
         }),
       });
-      const d = (await res.json()) as { error?: string };
+      const d = (await res.json()) as { error?: string; listing?: MarketplaceListing };
       if (!res.ok) {
         push(d.error || 'E’lonni tahrirlab bo‘lmadi', 'error');
         return;
       }
+      if (d.listing && confirmListing?.id === d.listing.id) {
+        setConfirmListing(d.listing);
+      }
       push('E’lon yangilandi', 'success');
       setEditingListing(null);
       void loadStore();
-      void loadListings();
+      void loadListings({ page: 1, append: false });
     } finally {
       setListingActionBusyId(null);
     }
@@ -1660,7 +1723,9 @@ export default function WebAppMarketplace() {
                     Bozor
                   </h2>
                   <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-[#94A3B8]">
-                    {listings.length} ta e’lon
+                    {listingsLoading && listings.length === 0
+                      ? 'Yuklanmoqda...'
+                      : `${listingsTotal} ta e’lon`}
                   </span>
                 </div>
                 <button
@@ -1688,35 +1753,90 @@ export default function WebAppMarketplace() {
               </div>
             </div>
 
-            {listings.length === 0 ? (
+            {listingsError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/25 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
+                <span>{listingsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadListings({ page: 1, append: false })}
+                  className="font-semibold underline hover:no-underline"
+                >
+                  Qayta yuklash
+                </button>
+              </div>
+            )}
+
+            {listingsLoading && listings.length === 0 ? (
+              <div className="flex items-center justify-center py-14 gap-2 text-xs text-slate-500">
+                <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+                E’lonlar yuklanmoqda...
+              </div>
+            ) : listings.length === 0 ? (
               <div className="wa-card p-6 sm:p-10">
                 <EmptyState
                   title="E’lonlar topilmadi"
-                  description="Qidiruv so‘zini o‘zgartiring yoki birinchi bo‘lib yangi e’lon joylang."
+                  description={
+                    onlyExchange || filterType !== 'ALL' || search.trim()
+                      ? 'Tanlangan filtr bo‘yicha faol e’lonlar topilmadi.'
+                      : 'Qidiruv so‘zini o‘zgartiring yoki birinchi bo‘lib yangi e’lon joylang.'
+                  }
                   action={
-                    <button
-                      type="button"
-                      onClick={() => setTab('add')}
-                      className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
-                    >
-                      <PlusCircle className="h-4 w-4" aria-hidden="true" />
-                      E’lon berish
-                    </button>
+                    onlyExchange || filterType !== 'ALL' || search.trim() ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterType('ALL');
+                          setOnlyExchange(false);
+                          setSearch('');
+                        }}
+                        className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl border border-slate-300 dark:border-slate-700 px-5 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        Filtrlarni tozalash
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setTab('add')}
+                        className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
+                      >
+                        <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                        E’lon berish
+                      </button>
+                    )
                   }
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                {listings.map((item) => (
-                  <MarketplaceListingCard
-                    key={item.id}
-                    item={item}
-                    onClick={(clicked) => {
-                      const full = listings.find((l) => l.id === clicked.id) || item;
-                      setSelectedListing(full);
-                    }}
-                  />
-                ))}
+              <div className="space-y-4">
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 transition-opacity ${
+                    listingsLoading ? 'opacity-65' : 'opacity-100'
+                  }`}
+                >
+                  {listings.map((item) => (
+                    <MarketplaceListingCard
+                      key={item.id}
+                      item={item}
+                      onClick={(clicked) => {
+                        const full = listings.find((l) => l.id === clicked.id) || item;
+                        setSelectedListing(full);
+                      }}
+                    />
+                  ))}
+                </div>
+                {listingsHasMore && (
+                  <div className="flex justify-center pt-1">
+                    <button
+                      type="button"
+                      disabled={listingsLoading}
+                      onClick={() => void loadListings({ page: listingsPage + 1, append: true })}
+                      className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-[#1E293B] bg-white dark:bg-[#0F172A] px-6 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-emerald-500/50 transition-colors disabled:opacity-60"
+                    >
+                      {listingsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      Yana yuklash
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1801,11 +1921,18 @@ export default function WebAppMarketplace() {
                   <ListingTypeSelector
                     value={form.type}
                     onChange={(t) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        type: t,
-                        exchangeOnly: t === 'BUY' ? false : prev.exchangeOnly,
-                      }))
+                      setForm((prev) => {
+                        const normalized = normalizeExchangeState(
+                          { exchangeAllowed: prev.exchangeAllowed, exchangeOnly: prev.exchangeOnly },
+                          t,
+                        );
+                        return {
+                          ...prev,
+                          type: t,
+                          exchangeAllowed: normalized.exchangeAllowed,
+                          exchangeOnly: normalized.exchangeOnly,
+                        };
+                      })
                     }
                   />
                 </section>
@@ -1928,11 +2055,13 @@ export default function WebAppMarketplace() {
                               active: form.exchangeAllowed,
                               Icon: Repeat,
                               onToggle: () =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  exchangeAllowed: !prev.exchangeAllowed,
-                                  exchangeOnly: false,
-                                })),
+                                setForm((prev) => {
+                                  const next = toggleExchangeAllowed(
+                                    { exchangeAllowed: prev.exchangeAllowed, exchangeOnly: prev.exchangeOnly },
+                                    'BUY',
+                                  );
+                                  return { ...prev, ...next };
+                                }),
                             },
                           ] as const)
                         : ([
@@ -1957,12 +2086,11 @@ export default function WebAppMarketplace() {
                               Icon: Repeat,
                               onToggle: () =>
                                 setForm((prev) => {
-                                  const nextAllowed = !prev.exchangeAllowed;
-                                  return {
-                                    ...prev,
-                                    exchangeAllowed: nextAllowed,
-                                    exchangeOnly: nextAllowed ? prev.exchangeOnly : false,
-                                  };
+                                  const next = toggleExchangeAllowed(
+                                    { exchangeAllowed: prev.exchangeAllowed, exchangeOnly: prev.exchangeOnly },
+                                    'SELL',
+                                  );
+                                  return { ...prev, ...next };
                                 }),
                             },
                             {
@@ -1972,12 +2100,11 @@ export default function WebAppMarketplace() {
                               Icon: ArrowLeftRight,
                               onToggle: () =>
                                 setForm((prev) => {
-                                  const nextOnly = !prev.exchangeOnly;
-                                  return {
-                                    ...prev,
-                                    exchangeOnly: nextOnly,
-                                    exchangeAllowed: nextOnly ? true : prev.exchangeAllowed,
-                                  };
+                                  const next = toggleExchangeOnly(
+                                    { exchangeAllowed: prev.exchangeAllowed, exchangeOnly: prev.exchangeOnly },
+                                    'SELL',
+                                  );
+                                  return { ...prev, ...next };
                                 }),
                             },
                           ] as const)
@@ -1986,10 +2113,15 @@ export default function WebAppMarketplace() {
                         key={key}
                         type="button"
                         aria-pressed={active}
-                        onClick={onToggle}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onToggle();
+                        }}
                         className={`flex min-h-[44px] min-w-0 items-center justify-between gap-2 rounded-xl border px-3 text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
                           active
-                            ? 'border-emerald-500/60 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            ? key === 'exchangeOnly'
+                              ? 'border-emerald-500 bg-emerald-500/18 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500/30'
+                              : 'border-emerald-500/60 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                             : 'border-slate-200 dark:border-[#1E293B] bg-slate-50 dark:bg-[#111C30] text-slate-600 dark:text-[#94A3B8] hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
@@ -2001,6 +2133,11 @@ export default function WebAppMarketplace() {
                       </button>
                     ))}
                   </div>
+                  {form.type === 'SELL' && form.exchangeOnly && (
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300 leading-relaxed">
+                      «Faqat obmen» faol: e’lon bozorda «Obmen bor» filtrida va narx o‘rniga «Faqat obmen» yozuvi bilan ko‘rinadi.
+                    </p>
+                  )}
                 </section>
 
                 {/* 4. Images Uploader (SELL only — BUY never requires images) */}
@@ -2011,6 +2148,7 @@ export default function WebAppMarketplace() {
                     </h3>
                     <LocalImageUploader
                       files={selectedFiles}
+                      previews={localMedia}
                       onChange={setSelectedFiles}
                       disabled={submitting}
                       onWarning={(msg) => push(msg, 'info')}
@@ -2596,11 +2734,13 @@ export default function WebAppMarketplace() {
                     selectedListing.teamStrength ? `OVR ≥ ${selectedListing.teamStrength}` : null,
                     selectedListing.googleLinked ? 'Google kerak' : 'Google: farqi yo‘q',
                     selectedListing.gameCenterLinked ? 'GC kerak' : 'GC: farqi yo‘q',
-                    selectedListing.exchangeAllowed ? 'Obmen qabul qilinadi' : 'Faqat sotib olish',
+                    getExchangeBadgeLabel(selectedListing, 'BUY')
+                      ? 'Obmen qabul qilinadi'
+                      : 'Faqat sotib olish',
                   ]
                     .filter(Boolean)
                     .join(' · ')
-                : `Google: ${selectedListing.googleLinked ? 'Ulangan' : 'Ulanmagan'} · Game Center: ${selectedListing.gameCenterLinked ? 'Ulangan' : 'Ulanmagan'} · Obmen: ${selectedListing.exchangeAllowed ? 'Mavjud' : 'Yo‘q'}`}
+                : `Google: ${selectedListing.googleLinked ? 'Ulangan' : 'Ulanmagan'} · Game Center: ${selectedListing.gameCenterLinked ? 'Ulangan' : 'Ulanmagan'} · Obmen: ${getExchangeBadgeLabel(selectedListing, 'SELL') || 'Yo‘q'}`}
             </p>
             <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
               {selectedListing.description}
@@ -2648,7 +2788,7 @@ export default function WebAppMarketplace() {
                 />
               </div>
             )}
-            {(editingListing.type === 'BUY' || !editingListing.exchangeOnly) && (
+            {(editingListing.type === 'BUY' || !editDraft.exchangeOnly) && (
               <div>
                 <label className="block text-xs font-medium mb-1">
                   {editingListing.type === 'BUY' ? 'Budjet (so‘m)' : 'Narx (so‘m)'}
@@ -2662,7 +2802,7 @@ export default function WebAppMarketplace() {
               </div>
             )}
             <div className="flex flex-wrap gap-4 text-xs">
-              <label className="inline-flex items-center gap-2">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editDraft.googleLinked}
@@ -2670,7 +2810,7 @@ export default function WebAppMarketplace() {
                 />
                 {editingListing.type === 'BUY' ? 'Google kerak' : 'Google'}
               </label>
-              <label className="inline-flex items-center gap-2">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editDraft.gameCenterLinked}
@@ -2678,14 +2818,40 @@ export default function WebAppMarketplace() {
                 />
                 {editingListing.type === 'BUY' ? 'GC kerak' : 'Game Center'}
               </label>
-              <label className="inline-flex items-center gap-2">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editDraft.exchangeAllowed}
-                  onChange={(e) => setEditDraft((p) => ({ ...p, exchangeAllowed: e.target.checked }))}
+                  onChange={() =>
+                    setEditDraft((p) => ({
+                      ...p,
+                      ...toggleExchangeAllowed(
+                        { exchangeAllowed: p.exchangeAllowed, exchangeOnly: p.exchangeOnly },
+                        editingListing.type,
+                      ),
+                    }))
+                  }
                 />
-                {editingListing.type === 'BUY' ? 'Obmen qabul qilinadi' : 'Obmen'}
+                {editingListing.type === 'BUY' ? 'Obmen qabul qilinadi' : 'Obmen mumkin'}
               </label>
+              {editingListing.type !== 'BUY' && (
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editDraft.exchangeOnly}
+                    onChange={() =>
+                      setEditDraft((p) => ({
+                        ...p,
+                        ...toggleExchangeOnly(
+                          { exchangeAllowed: p.exchangeAllowed, exchangeOnly: p.exchangeOnly },
+                          editingListing.type,
+                        ),
+                      }))
+                    }
+                  />
+                  Faqat obmen
+                </label>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">
@@ -2815,11 +2981,15 @@ export default function WebAppMarketplace() {
                     Game Center
                   </span>
                 )}
-                {confirmListing.exchangeAllowed && (
-                  <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
-                    Obmen mumkin
-                  </span>
-                )}
+                {(() => {
+                  const confirmExchangeLabel = getExchangeBadgeLabel(confirmListing, confirmListing.type);
+                  if (!confirmExchangeLabel) return null;
+                  return (
+                    <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
+                      {confirmExchangeLabel}
+                    </span>
+                  );
+                })()}
               </div>
               {confirmListing.description && (
                 <p className="pt-2 border-t border-slate-200/70 dark:border-slate-800 whitespace-pre-wrap text-slate-700 dark:text-slate-300">
@@ -2873,8 +3043,9 @@ export default function WebAppMarketplace() {
         initialIndex={0}
         onClose={() => setPreviewLightboxOpen(false)}
         title={form.title || 'E’lon ko‘rinishi'}
-        items={localPreviewUrls.map((item, idx) => ({
-          url: item.url,
+        items={localMedia.map((item, idx) => ({
+          id: item.id,
+          url: item.localPreviewUrl,
           alt: `Rasm ${idx + 1}`,
           mimeType: item.mimeType,
           isGif: item.isGif,

@@ -322,11 +322,20 @@ router.put('/listings/:listingId/images/reorder', async (req, res) => {
     res.status(400).json({ error: 'E’lon ID noto‘g‘ri.' });
     return;
   }
-  const parsed = z.object({ imageIds: z.array(z.number().int().positive()).min(1).max(MAX_LISTING_IMAGES) }).safeParse(req.body);
+  const parsed = z
+    .object({
+      imageIds: z.array(z.number().int().positive()).min(1).max(MAX_LISTING_IMAGES).optional(),
+      orderedIds: z.array(z.number().int().positive()).min(1).max(MAX_LISTING_IMAGES).optional(),
+    })
+    .refine((v) => (v.imageIds?.length ?? 0) > 0 || (v.orderedIds?.length ?? 0) > 0, {
+      message: 'Rasmlar tartibi noto‘g‘ri.',
+    })
+    .safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Rasmlar tartibi noto‘g‘ri.' });
     return;
   }
+  const nextImageIds = parsed.data.imageIds ?? parsed.data.orderedIds!;
 
   const [listing] = await db
     .select()
@@ -344,7 +353,7 @@ router.put('/listings/:listingId/images/reorder', async (req, res) => {
     return;
   }
 
-  const out = await reorderListingImages(listing.tenantId, listing.id, parsed.data.imageIds);
+  const out = await reorderListingImages(listing.tenantId, listing.id, nextImageIds);
   if (!out.ok) {
     res.status(400).json({ error: out.error || 'Tartibni saqlab bo‘lmadi.' });
     return;
@@ -421,6 +430,7 @@ router.get('/listing-images/:imageId', async (req, res) => {
     res.setHeader('Content-Type', row.mimeType || 'image/jpeg');
     res.setHeader('Content-Length', String(buf.length));
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('ETag', etag);
     res.setHeader(
       'Cache-Control',

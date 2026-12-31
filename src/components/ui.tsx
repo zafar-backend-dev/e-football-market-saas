@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Shield, X } from 'lucide-react';
+import { ImageOff, RotateCcw, X } from 'lucide-react';
 import HelpButton from './HelpButton.tsx';
+import { buildRetryMediaUrl, normalizeMediaUrl } from '../lib/media-url.ts';
 
 export interface ToastMessage {
   id: number;
@@ -107,30 +108,102 @@ export function Modal({
 
 export function ImageWithFallback({
   src,
+  fallbackSrc,
   alt,
   className = '',
+  onLoadSuccess,
+  onRetry,
+  compact = false,
 }: {
   src: string;
+  fallbackSrc?: string | null;
   alt: string;
   className?: string;
+  onLoadSuccess?: () => void;
+  onRetry?: () => void;
+  compact?: boolean;
 }) {
-  const [failed, setFailed] = useState(false);
-  if (failed || !src) {
+  const [phase, setPhase] = useState<'primary' | 'fallback' | 'error'>('primary');
+  const [retryAttempt, setRetryAttempt] = useState(0);
+
+  const normalizedPrimary = normalizeMediaUrl(src);
+  const normalizedFallback = normalizeMediaUrl(fallbackSrc);
+
+  // Reset error/fallback state cleanly whenever the image source changes
+  useEffect(() => {
+    setPhase('primary');
+    setRetryAttempt(0);
+  }, [normalizedPrimary, normalizedFallback]);
+
+  const activeUrl =
+    phase === 'primary'
+      ? retryAttempt > 0
+        ? buildRetryMediaUrl(normalizedPrimary, retryAttempt)
+        : normalizedPrimary
+      : phase === 'fallback'
+        ? normalizedFallback
+        : '';
+
+  const handleImageError = () => {
+    if (phase === 'primary') {
+      if (normalizedFallback && normalizedFallback !== normalizedPrimary) {
+        setPhase('fallback');
+        return;
+      }
+      setPhase('error');
+      return;
+    }
+    setPhase('error');
+  };
+
+  const handleRetryClick = (e: { stopPropagation: () => void; preventDefault: () => void }) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (onRetry) {
+      onRetry();
+    }
+    if (normalizedPrimary) {
+      setRetryAttempt((prev) => prev + 1);
+      setPhase('primary');
+    } else if (normalizedFallback) {
+      setPhase('fallback');
+    }
+  };
+
+  if (!activeUrl || phase === 'error') {
     return (
       <div
-        className={`flex flex-col items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 ${className}`}
+        className={`flex flex-col items-center justify-center gap-1.5 bg-slate-100 dark:bg-[#111C30] text-slate-400 dark:text-slate-500 p-2 text-center ${className}`}
       >
-        <Shield className="h-7 w-7 mb-1.5 opacity-60" />
-        <span className="text-xs px-3 text-center truncate max-w-full">{alt}</span>
+        <ImageOff className={compact ? 'h-4 w-4 opacity-70' : 'h-6 w-6 opacity-70'} aria-hidden="true" />
+        {!compact && (
+          <span className="text-[11px] leading-tight text-slate-500 dark:text-slate-400 max-w-[140px] line-clamp-2">
+            {normalizedPrimary || normalizedFallback ? 'Rasm yuklanmadi' : alt || 'Rasm yo‘q'}
+          </span>
+        )}
+        {(normalizedPrimary || normalizedFallback || onRetry) && !compact && (
+          <button
+            type="button"
+            onClick={handleRetryClick}
+            className="mt-0.5 inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 px-2.5 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            Qayta yuklash
+          </button>
+        )}
       </div>
     );
   }
+
   return (
     <img
-      src={src}
+      src={activeUrl}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onLoad={() => {
+        if (phase === 'primary') onLoadSuccess?.();
+      }}
+      onError={handleImageError}
       className={className}
     />
   );

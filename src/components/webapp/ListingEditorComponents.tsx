@@ -8,6 +8,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { ImageWithFallback } from '../ui.tsx';
+import { getExchangeBadgeLabel } from '../../lib/exchange.ts';
 import { formatUzs } from '../../lib/format.ts';
 
 interface ListingTypeSelectorProps {
@@ -226,6 +228,7 @@ export function LiveListingPreviewCard({
   onOpenPreviewMedia,
 }: LiveListingPreviewCardProps) {
   const isBuy = type === 'BUY';
+  const exchangeBadge = getExchangeBadgeLabel({ exchangeAllowed, exchangeOnly }, type);
 
   return (
     <div className="wa-card overflow-hidden">
@@ -252,7 +255,7 @@ export function LiveListingPreviewCard({
             className="group relative h-full w-full block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
             aria-label="Asosiy rasmni katta ko‘rish"
           >
-            <img
+            <ImageWithFallback
               src={previewUrl}
               alt={title || 'E’lon rasmi'}
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
@@ -347,10 +350,16 @@ export function LiveListingPreviewCard({
             {gameCenterLinked ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
             GC
           </span>
-          {(exchangeAllowed || exchangeOnly) && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+          {exchangeBadge && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                !isBuy && exchangeOnly
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                  : 'bg-blue-500/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+              }`}
+            >
               <Repeat className="h-3 w-3" />
-              {exchangeOnly ? 'Faqat obmen' : 'Obmen'}
+              {exchangeBadge}
             </span>
           )}
         </div>

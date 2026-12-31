@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -7,18 +8,20 @@ import {
   type DragEvent,
 } from 'react';
 import {
+  AlertCircle,
   ChevronLeft,
   ChevronRight,
   ImagePlus,
   Loader2,
   Maximize2,
+  RotateCcw,
   Star,
-  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
 import { ImageWithFallback } from './ui.tsx';
 import { MediaLightbox } from './webapp/MediaLightbox.tsx';
+import { isGifMedia, normalizeMediaUrl } from '../lib/media-url.ts';
 
 export interface ListingImageItem {
   id: number;
@@ -29,6 +32,30 @@ export interface ListingImageItem {
   sortOrder: number;
   hasBinary?: boolean;
   isBinary?: boolean;
+}
+
+export type MediaUploadStatus = 'local-preview' | 'uploading' | 'uploaded' | 'failed' | 'removing';
+
+export interface LocalMediaPreview {
+  id: string;
+  file: File;
+  localPreviewUrl: string;
+  mimeType: string;
+  isGif: boolean;
+  status: MediaUploadStatus;
+}
+
+interface PendingUploadEntry {
+  id: string;
+  file: File;
+  localPreviewUrl: string;
+  mimeType: string;
+  isGif: boolean;
+  status: 'local-preview' | 'uploading' | 'uploaded' | 'failed';
+  error: string | null;
+  serverId: number | null;
+  serverUrl: string | null;
+  serverImageVerified: boolean;
 }
 
 const MAX_IMAGES_DEFAULT = 8;
@@ -56,18 +83,81 @@ function isGifFile(file: File): boolean {
   return file.type.toLowerCase() === 'image/gif' || file.name.toLowerCase().endsWith('.gif');
 }
 
-function isGifUrl(url: string, mimeType?: string): boolean {
-  if (mimeType?.toLowerCase() === 'image/gif') return true;
-  return url.toLowerCase().split('?')[0]!.endsWith('.gif');
+export function getFileSignature(file: File): string {
+  return `${file.name}::${file.size}::${file.lastModified}`;
 }
 
-function getFileSignature(file: File): string {
-  return `${file.name}::${file.size}::${file.lastModified}`;
+function generateClientMediaId(prefix = 'media'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+/**
+ * Stable Object URL registry hook for local File[] lists.
+ * Creates EXACTLY ONE blob: URL per unique file signature, never recreates on
+ * add/reorder/delete/setMain, and revokes ONLY when a file is removed or unmounted.
+ */
+export function useStableLocalMediaPreviews(files: File[]): LocalMediaPreview[] {
+  const urlRegistryRef = useRef<Map<string, { url: string; id: string }>>(new Map());
+
+  const previews = useMemo<LocalMediaPreview[]>(() => {
+    const activeKeys = new Set<string>();
+    const list: LocalMediaPreview[] = [];
+    for (const file of files) {
+      const sig = getFileSignature(file);
+      activeKeys.add(sig);
+      let entry = urlRegistryRef.current.get(sig);
+      if (!entry) {
+        entry = {
+          url: URL.createObjectURL(file),
+          id: generateClientMediaId('local'),
+        };
+        urlRegistryRef.current.set(sig, entry);
+      }
+      list.push({
+        id: entry.id,
+        file,
+        localPreviewUrl: entry.url,
+        mimeType: file.type || 'image/jpeg',
+        isGif: isGifFile(file),
+        status: 'local-preview',
+      });
+    }
+    return list;
+  }, [files]);
+
+  // Revoke URLs strictly for removed files (never during render!)
+  useEffect(() => {
+    const activeKeys = new Set(files.map(getFileSignature));
+    for (const [sig, entry] of urlRegistryRef.current.entries()) {
+      if (!activeKeys.has(sig)) {
+        URL.revokeObjectURL(entry.url);
+        urlRegistryRef.current.delete(sig);
+      }
+    }
+  }, [files]);
+
+  // Revoke any remaining URLs on unmount
+  useEffect(() => {
+    const registry = urlRegistryRef.current;
+    return () => {
+      for (const entry of registry.values()) {
+        URL.revokeObjectURL(entry.url);
+      }
+      registry.clear();
+    };
+  }, []);
+
+  return previews;
 }
 
 interface LocalImageUploaderProps {
   files: File[];
   onChange: (next: File[]) => void;
+  /** Optional externally managed previews (avoids creating duplicate blob URLs in parent). */
+  previews?: LocalMediaPreview[];
   maxImages?: number;
   maxFileBytes?: number;
   onWarning?: (msg: string) => void;
@@ -77,6 +167,7 @@ interface LocalImageUploaderProps {
 export function LocalImageUploader({
   files,
   onChange,
+  previews: externalPreviews,
   maxImages = MAX_IMAGES_DEFAULT,
   maxFileBytes = MAX_BYTES_DEFAULT,
   onWarning,
@@ -87,24 +178,9 @@ export function LocalImageUploader({
   const [isDragging, setIsDragging] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
-  const previews = useMemo(
-    () =>
-      files.map((file) => ({
-        file,
-        key: getFileSignature(file),
-        url: URL.createObjectURL(file),
-        isGif: isGifFile(file),
-      })),
-    [files],
-  );
-
-  useEffect(() => {
-    return () => {
-      for (const p of previews) {
-        URL.revokeObjectURL(p.url);
-      }
-    };
-  }, [previews]);
+  // Only create internal object URLs if parent did not supply canonical previews
+  const internalPreviews = useStableLocalMediaPreviews(externalPreviews ? [] : files);
+  const previews = externalPreviews ?? internalPreviews;
 
   const notifyWarn = (msg: string) => {
     setLocalError(msg);
@@ -187,7 +263,9 @@ export function LocalImageUploader({
     processSelectedFiles(dropped);
   };
 
-  const move = (idx: number, dir: -1 | 1) => {
+  const moveById = (mediaId: string, dir: -1 | 1) => {
+    const idx = previews.findIndex((p) => p.id === mediaId);
+    if (idx < 0) return;
     const target = idx + dir;
     if (target < 0 || target >= files.length) return;
     const copy = [...files];
@@ -197,16 +275,26 @@ export function LocalImageUploader({
     onChange(copy);
   };
 
-  const setAsMain = (idx: number) => {
+  const setAsMainById = (mediaId: string) => {
+    const idx = previews.findIndex((p) => p.id === mediaId);
     if (idx <= 0 || idx >= files.length) return;
     const picked = files[idx]!;
     const rest = files.filter((_, i) => i !== idx);
     onChange([picked, ...rest]);
   };
 
-  const remove = (idx: number) => {
+  const removeById = (mediaId: string) => {
+    const idx = previews.findIndex((p) => p.id === mediaId);
+    if (idx < 0) return;
     setLocalError('');
-    setLightboxIdx(null);
+    setLightboxIdx((prev) => {
+      if (prev === null) return null;
+      const nextCount = files.length - 1;
+      if (nextCount <= 0) return null;
+      if (prev === idx) return Math.min(prev, nextCount - 1);
+      if (prev > idx) return prev - 1;
+      return prev;
+    });
     onChange(files.filter((_, i) => i !== idx));
   };
 
@@ -218,7 +306,7 @@ export function LocalImageUploader({
     <div className="space-y-3.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-slate-500 dark:text-[#94A3B8]">
-          Kamida 1 ta media · Birinchi rasm asosiy bo‘ladi
+          Kamida 1 ta rasm · Birinchi rasm asosiy bo‘ladi
         </span>
         <span
           className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
@@ -315,7 +403,7 @@ export function LocalImageUploader({
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
           {previews.map((item, idx) => (
             <div
-              key={`${item.key}-${idx}`}
+              key={item.id}
               className={`group relative aspect-square overflow-hidden rounded-xl border bg-slate-100 dark:bg-[#111C30] transition-all ${
                 idx === 0
                   ? 'border-emerald-500/70 ring-1 ring-emerald-500/30'
@@ -328,22 +416,23 @@ export function LocalImageUploader({
                 aria-label={`${idx + 1}-rasmni katta ko‘rish`}
                 className="h-full w-full block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
               >
-                <img
-                  src={item.url}
+                <ImageWithFallback
+                  src={item.localPreviewUrl}
                   alt={`Rasm ${idx + 1}`}
+                  compact
                   className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                 />
               </button>
 
               {idx === 0 ? (
-                <span className="pointer-events-none absolute top-1.5 left-1.5 rounded-full bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold leading-none text-white shadow-sm">
-                  Asosiy
+                <span className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold leading-none text-white shadow-sm">
+                  ★ Asosiy
                 </span>
               ) : (
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => setAsMain(idx)}
+                  onClick={() => setAsMainById(item.id)}
                   aria-label={`${idx + 1}-rasmni asosiy qilish`}
                   title="Asosiy qilish"
                   className="absolute top-1.5 left-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-colors hover:bg-emerald-600 disabled:opacity-40"
@@ -353,7 +442,7 @@ export function LocalImageUploader({
               )}
 
               {item.isGif && (
-                <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white backdrop-blur-sm">
+                <span className="pointer-events-none absolute bottom-8 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white backdrop-blur-sm">
                   GIF
                 </span>
               )}
@@ -361,7 +450,7 @@ export function LocalImageUploader({
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => remove(idx)}
+                onClick={() => removeById(item.id)}
                 aria-label={`${idx + 1}-rasmni o‘chirish`}
                 title="Rasmni o‘chirish"
                 className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-colors hover:bg-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40"
@@ -374,10 +463,10 @@ export function LocalImageUploader({
                   <button
                     type="button"
                     disabled={disabled || idx === 0}
-                    onClick={() => move(idx, -1)}
-                    aria-label="Chapga surish"
+                    onClick={() => moveById(item.id, -1)}
+                    aria-label="Oldingi pozitsiyaga surish"
                     title="Chapga surish"
-                    className="flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-emerald-600 disabled:opacity-25"
+                    className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </button>
@@ -387,10 +476,10 @@ export function LocalImageUploader({
                   <button
                     type="button"
                     disabled={disabled || idx === previews.length - 1}
-                    onClick={() => move(idx, 1)}
-                    aria-label="O‘ngga surish"
+                    onClick={() => moveById(item.id, 1)}
+                    aria-label="Keyingi pozitsiyaga surish"
                     title="O‘ngga surish"
-                    className="flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-emerald-600 disabled:opacity-25"
+                    className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
@@ -416,9 +505,10 @@ export function LocalImageUploader({
         onClose={() => setLightboxIdx(null)}
         title="Yuklangan media"
         items={previews.map((p, i) => ({
-          url: p.url,
+          id: p.id,
+          url: p.localPreviewUrl,
           alt: `Rasm ${i + 1}`,
-          mimeType: p.file.type,
+          mimeType: p.mimeType,
           isGif: p.isGif,
         }))}
       />
@@ -450,12 +540,44 @@ export function ServerImageUploader({
   disabled = false,
 }: ServerImageUploaderProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pendingEntries, setPendingEntries] = useState<PendingUploadEntry[]>([]);
   const [removingId, setRemovingId] = useState<number | null>(null);
+  const [reordering, setReordering] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
+  const mountedRef = useRef(true);
+  const deletedPendingIdsRef = useRef<Set<string>>(new Set());
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const pendingUrlsRef = useRef<Map<string, string>>(new Map());
+
   const doFetch = fetchFn || fetch;
+
+  // Cleanup all in-flight uploads & pending object URLs on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    const controllers = abortControllersRef.current;
+    const urls = pendingUrlsRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const ctrl of controllers.values()) {
+        ctrl.abort();
+      }
+      controllers.clear();
+      for (const u of urls.values()) {
+        URL.revokeObjectURL(u);
+      }
+      urls.clear();
+    };
+  }, []);
+
+  const revokePendingUrl = useCallback((entryId: string) => {
+    const url = pendingUrlsRef.current.get(entryId);
+    if (url) {
+      URL.revokeObjectURL(url);
+      pendingUrlsRef.current.delete(entryId);
+    }
+  }, []);
 
   const buildHeaders = (json = false): HeadersInit => {
     const base = (getHeaders ? getHeaders() : {}) as Record<string, string>;
@@ -465,77 +587,183 @@ export function ServerImageUploader({
     return base;
   };
 
-  const uploadFiles = async (selected: File[]) => {
-    if (selected.length === 0 || busy || disabled) return;
+  const uploadSingleEntry = useCallback(
+    async (entry: PendingUploadEntry) => {
+      if (deletedPendingIdsRef.current.has(entry.id) || entry.serverId !== null) return;
+
+      const controller = new AbortController();
+      abortControllersRef.current.set(entry.id, controller);
+
+      setPendingEntries((prev) =>
+        prev.map((p) => (p.id === entry.id ? { ...p, status: 'uploading', error: null } : p)),
+      );
+
+      const formData = new FormData();
+      formData.append('images', entry.file);
+
+      try {
+        const res = await doFetch(`/api/v1/listings/${listingId}/images`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildHeaders(false),
+          body: formData,
+          signal: controller.signal,
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          images?: ListingImageItem[];
+          error?: string;
+        };
+
+        // Ignore late response if component unmounted or user deleted this media mid-flight
+        if (!mountedRef.current || deletedPendingIdsRef.current.has(entry.id)) {
+          return;
+        }
+
+        if (!res.ok) {
+          setPendingEntries((prev) =>
+            prev.map((p) =>
+              p.id === entry.id
+                ? { ...p, status: 'failed', error: body.error || 'Yuklab bo‘lmadi.' }
+                : p,
+            ),
+          );
+          onNotify?.(body.error || 'Rasmni yuklab bo‘lmadi.', 'error');
+          return;
+        }
+
+        if (body.images && body.images.length > 0) {
+          onChange(body.images);
+          // Match the newest uploaded server image URL (preserve local URL as fallback until server <img> loads!)
+          const newest = body.images[body.images.length - 1]!;
+          setPendingEntries((prev) =>
+            prev.map((p) =>
+              p.id === entry.id
+                ? {
+                    ...p,
+                    status: 'uploaded',
+                    error: null,
+                    serverId: newest.id,
+                    serverUrl: normalizeMediaUrl(newest.url),
+                  }
+                : p,
+            ),
+          );
+          onNotify?.('Rasm yuklandi.', 'success');
+        } else {
+          setPendingEntries((prev) =>
+            prev.map((p) =>
+              p.id === entry.id ? { ...p, status: 'failed', error: 'Server rasm URL qaytarmadi.' } : p,
+            ),
+          );
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        if (!mountedRef.current || deletedPendingIdsRef.current.has(entry.id)) return;
+        setPendingEntries((prev) =>
+          prev.map((p) =>
+            p.id === entry.id ? { ...p, status: 'failed', error: 'Tarmoq xatosi.' } : p,
+          ),
+        );
+        onNotify?.('Rasm yuklashda tarmoq xatosi yuz berdi.', 'error');
+      } finally {
+        abortControllersRef.current.delete(entry.id);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [listingId, onChange, onNotify],
+  );
+
+  const enqueueFiles = (selected: File[]) => {
+    if (selected.length === 0 || disabled) return;
 
     const maxMb = Math.round(maxFileBytes / (1024 * 1024));
+    const activePendingCount = pendingEntries.filter((p) => p.status !== 'uploaded').length;
+    const remaining = Math.max(0, maxImages - items.length - activePendingCount);
+    if (remaining <= 0) {
+      onNotify?.(`Maksimal ${maxImages} ta rasm qabul qilinadi.`, 'error');
+      return;
+    }
+
     const accepted: File[] = [];
     for (const file of selected) {
       if (!isAllowedImageFile(file)) {
         onNotify?.('Faqat JPG, PNG, WebP yoki GIF formatdagi rasmlarni yuklash mumkin.', 'error');
-        return;
+        continue;
       }
       if (file.size <= 0 || file.size > maxFileBytes) {
         onNotify?.(`Har bir rasm hajmi maksimal ${maxMb} MB bo‘lishi kerak.`, 'error');
-        return;
+        continue;
       }
       accepted.push(file);
     }
 
-    const remaining = Math.max(0, maxImages - items.length);
-    if (remaining <= 0) {
-      onNotify?.(`Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`, 'error');
-      return;
+    const toAdd = accepted.slice(0, remaining);
+    if (accepted.length > remaining) {
+      onNotify?.(`Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`, 'info');
     }
+    if (toAdd.length === 0) return;
 
-    const toUpload = accepted.slice(0, remaining);
-    const overflowed = accepted.length > remaining;
-
-    const formData = new FormData();
-    for (const file of toUpload) {
-      formData.append('images', file);
-    }
-
-    setBusy(true);
-    try {
-      const res = await doFetch(`/api/v1/listings/${listingId}/images`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: buildHeaders(false),
-        body: formData,
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        images?: ListingImageItem[];
-        error?: string;
+    const created: PendingUploadEntry[] = toAdd.map((file) => {
+      const id = generateClientMediaId('up');
+      const localPreviewUrl = URL.createObjectURL(file);
+      pendingUrlsRef.current.set(id, localPreviewUrl);
+      return {
+        id,
+        file,
+        localPreviewUrl,
+        mimeType: file.type || 'image/jpeg',
+        isGif: isGifFile(file),
+        status: 'local-preview',
+        error: null,
+        serverId: null,
+        serverUrl: null,
+        serverImageVerified: false,
       };
-      if (!res.ok) {
-        onNotify?.(body.error || 'Rasmlarni yuklab bo‘lmadi.', 'error');
-        return;
-      }
-      if (body.images) {
-        onChange(body.images);
-      }
-      if (overflowed) {
-        onNotify?.(`Maksimal ${maxImages} ta rasm qabul qilinadi. Ortiqcha rasmlar qo‘shilmadi.`, 'info');
-      } else {
-        onNotify?.(`${toUpload.length} ta rasm yuklandi.`, 'success');
-      }
-    } catch {
-      onNotify?.('Rasm yuklashda tarmoq xatosi yuz berdi.', 'error');
-    } finally {
-      setBusy(false);
+    });
+
+    setPendingEntries((prev) => [...prev, ...created]);
+    for (const entry of created) {
+      void uploadSingleEntry(entry);
     }
   };
 
-  const handleUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  // Once a server item is rendered and verified loaded, safely drop its matching pending entry & revoke blob URL
+  const markServerImageLoaded = useCallback(
+    (serverId: number) => {
+      setPendingEntries((prev) => {
+        const match = prev.find((p) => p.status === 'uploaded' && p.serverId === serverId);
+        if (!match) return prev;
+        revokePendingUrl(match.id);
+        return prev.filter((p) => p.id !== match.id);
+      });
+    },
+    [revokePendingUrl],
+  );
+
+  const getFallbackUrlForServerItem = (serverId: number): string | null => {
+    const match = pendingEntries.find((p) => p.status === 'uploaded' && p.serverId === serverId);
+    return match ? match.localPreviewUrl : null;
+  };
+
+  const removePendingEntry = (entryId: string) => {
+    deletedPendingIdsRef.current.add(entryId);
+    const ctrl = abortControllersRef.current.get(entryId);
+    if (ctrl) {
+      ctrl.abort();
+      abortControllersRef.current.delete(entryId);
+    }
+    revokePendingUrl(entryId);
+    setPendingEntries((prev) => prev.filter((p) => p.id !== entryId));
+  };
+
+  const handleUploadInput = (e: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(e.target.files || []);
     e.target.value = '';
-    await uploadFiles(selected);
+    enqueueFiles(selected);
   };
 
-  const handleDelete = async (imageId: number) => {
-    if (busy) return;
-    setBusy(true);
+  const handleDeleteServerImage = async (imageId: number) => {
+    if (removingId !== null || reordering) return;
     setRemovingId(imageId);
     try {
       const res = await doFetch(`/api/v1/listing-images/${imageId}`, {
@@ -551,6 +779,12 @@ export function ServerImageUploader({
         onNotify?.(body.error || 'Rasmni o‘chirib bo‘lmadi.', 'error');
         return;
       }
+      // Clean up any matching pending local fallback URL
+      setPendingEntries((prev) => {
+        const match = prev.find((p) => p.serverId === imageId);
+        if (match) revokePendingUrl(match.id);
+        return prev.filter((p) => p.serverId !== imageId);
+      });
       setLightboxIdx(null);
       if (body.images) onChange(body.images);
       else onChange(items.filter((i) => i.id !== imageId));
@@ -558,19 +792,20 @@ export function ServerImageUploader({
     } catch {
       onNotify?.('Rasm o‘chirishda tarmoq xatosi.', 'error');
     } finally {
-      setBusy(false);
       setRemovingId(null);
     }
   };
 
   const persistOrder = async (copy: ListingImageItem[]) => {
-    setBusy(true);
+    setReordering(true);
     try {
+      const ids = copy.map((i) => i.id);
       const res = await doFetch(`/api/v1/listings/${listingId}/images/reorder`, {
         method: 'PUT',
         credentials: 'include',
         headers: buildHeaders(true),
-        body: JSON.stringify({ orderedIds: copy.map((i) => i.id) }),
+        // Send canonical imageIds contract matching src/routes/media.ts
+        body: JSON.stringify({ imageIds: ids }),
       });
       const body = (await res.json().catch(() => ({}))) as {
         images?: ListingImageItem[];
@@ -585,12 +820,12 @@ export function ServerImageUploader({
     } catch {
       onNotify?.('Tartibni saqlashda tarmoq xatosi.', 'error');
     } finally {
-      setBusy(false);
+      setReordering(false);
     }
   };
 
   const handleReorder = async (idx: number, dir: -1 | 1) => {
-    if (busy) return;
+    if (reordering || removingId !== null) return;
     const target = idx + dir;
     if (target < 0 || target >= items.length) return;
     const copy = [...items];
@@ -601,11 +836,34 @@ export function ServerImageUploader({
   };
 
   const handleSetMain = async (idx: number) => {
-    if (busy || idx <= 0 || idx >= items.length) return;
+    if (reordering || removingId !== null || idx <= 0 || idx >= items.length) return;
     const picked = items[idx]!;
     const rest = items.filter((_, i) => i !== idx);
     await persistOrder([picked, ...rest]);
   };
+
+  const visiblePending = pendingEntries.filter((p) => p.status !== 'uploaded');
+  const totalCount = items.length + visiblePending.length;
+  const anyUploading = visiblePending.some((p) => p.status === 'uploading' || p.status === 'local-preview');
+  const busy = reordering || removingId !== null;
+
+  const lightboxItems = [
+    ...items.map((item, i) => ({
+      id: `srv_${item.id}`,
+      url: item.url,
+      fallbackUrl: getFallbackUrlForServerItem(item.id),
+      alt: item.fileName || `Rasm ${i + 1}`,
+      mimeType: item.mimeType,
+      isGif: isGifMedia(item.url, item.mimeType),
+    })),
+    ...visiblePending.map((p, i) => ({
+      id: p.id,
+      url: p.localPreviewUrl,
+      alt: `Yuklanayotgan rasm ${i + 1}`,
+      mimeType: p.mimeType,
+      isGif: p.isGif,
+    })),
+  ];
 
   return (
     <div className="space-y-3">
@@ -614,8 +872,8 @@ export function ServerImageUploader({
           E’lon rasmlari
         </span>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-          {busy && <Loader2 className="h-3 w-3 animate-spin" />}
-          {items.length}/{maxImages}
+          {(busy || anyUploading) && <Loader2 className="h-3 w-3 animate-spin" />}
+          {totalCount}/{maxImages}
         </span>
       </div>
 
@@ -624,19 +882,20 @@ export function ServerImageUploader({
         type="file"
         accept="image/jpeg,image/png,image/webp,image/gif"
         multiple
-        disabled={disabled || busy || items.length >= maxImages}
-        onChange={(e) => void handleUpload(e)}
+        disabled={disabled || totalCount >= maxImages}
+        onChange={handleUploadInput}
         className="sr-only"
       />
 
-      {items.length > 0 ? (
+      {totalCount > 0 ? (
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
           {items.map((item, idx) => {
             const isRemoving = removingId === item.id;
-            const isGif = isGifUrl(item.url, item.mimeType);
+            const isGif = isGifMedia(item.url, item.mimeType);
+            const fallbackUrl = getFallbackUrlForServerItem(item.id);
             return (
               <div
-                key={item.id}
+                key={`srv_${item.id}`}
                 className={`group relative aspect-square overflow-hidden rounded-xl border bg-slate-100 dark:bg-[#111C30] transition-opacity ${
                   idx === 0
                     ? 'border-emerald-500/70 ring-1 ring-emerald-500/25'
@@ -651,13 +910,16 @@ export function ServerImageUploader({
                 >
                   <ImageWithFallback
                     src={item.url}
+                    fallbackSrc={fallbackUrl}
                     alt={item.fileName || `Rasm ${idx + 1}`}
+                    onLoadSuccess={() => markServerImageLoaded(item.id)}
+                    compact
                     className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                   />
                 </button>
                 {idx === 0 ? (
                   <span className="pointer-events-none absolute top-1.5 left-1.5 rounded-full bg-emerald-600/95 px-2 py-0.5 text-[10px] font-semibold leading-none text-white">
-                    Asosiy
+                    ★ Asosiy
                   </span>
                 ) : (
                   !disabled && (
@@ -674,7 +936,7 @@ export function ServerImageUploader({
                   )
                 )}
                 {isGif && (
-                  <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white">
+                  <span className="pointer-events-none absolute bottom-8 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white">
                     GIF
                   </span>
                 )}
@@ -683,15 +945,15 @@ export function ServerImageUploader({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void handleDelete(item.id)}
+                      onClick={() => void handleDeleteServerImage(item.id)}
                       aria-label="Rasmni o‘chirish"
                       title="O‘chirish"
                       className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm hover:bg-rose-600 disabled:opacity-40"
                     >
                       {isRemoving ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Trash2 className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" />
                       )}
                     </button>
                     {items.length > 1 && (
@@ -700,7 +962,7 @@ export function ServerImageUploader({
                           type="button"
                           disabled={busy || idx === 0}
                           onClick={() => void handleReorder(idx, -1)}
-                          className="flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-emerald-600 disabled:opacity-25"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
                           title="Chapga surish"
                           aria-label="Chapga surish"
                         >
@@ -710,7 +972,7 @@ export function ServerImageUploader({
                           type="button"
                           disabled={busy || idx === items.length - 1}
                           onClick={() => void handleReorder(idx, 1)}
-                          className="flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white hover:bg-emerald-600 disabled:opacity-25"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-emerald-600 disabled:opacity-25"
                           title="O‘ngga surish"
                           aria-label="O‘ngga surish"
                         >
@@ -723,19 +985,72 @@ export function ServerImageUploader({
               </div>
             );
           })}
+
+          {/* Pending / Uploading / Failed local previews (shown immediately!) */}
+          {visiblePending.map((entry, pIdx) => (
+            <div
+              key={entry.id}
+              className={`group relative aspect-square overflow-hidden rounded-xl border bg-slate-100 dark:bg-[#111C30] ${
+                entry.status === 'failed'
+                  ? 'border-rose-500/80 ring-1 ring-rose-500/30'
+                  : 'border-slate-200 dark:border-[#1E293B]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(items.length + pIdx)}
+                className="h-full w-full block"
+                aria-label="Rasmni katta ko‘rish"
+              >
+                <img
+                  src={entry.localPreviewUrl}
+                  alt="Yuklanayotgan rasm"
+                  className="h-full w-full object-cover opacity-85"
+                />
+              </button>
+
+              {entry.status === 'uploading' || entry.status === 'local-preview' ? (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[1px]">
+                  <Loader2 className="h-5 w-5 animate-spin text-white" />
+                </div>
+              ) : (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/65 p-1.5 text-center text-white">
+                  <AlertCircle className="h-4 w-4 text-rose-400" />
+                  <span className="text-[9px] leading-tight line-clamp-2">
+                    {entry.error || 'Xatolik'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void uploadSingleEntry(entry)}
+                    className="mt-0.5 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" /> Qayta
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => removePendingEntry(entry.id)}
+                aria-label="Rasmni o‘chirish"
+                className="absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-sm hover:bg-rose-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
         </div>
       ) : (
         <p className="text-xs text-slate-500">Hozircha rasm yuklanmagan.</p>
       )}
 
-      {!disabled && items.length < maxImages && (
+      {!disabled && totalCount < maxImages && (
         <button
           type="button"
-          disabled={busy}
           onClick={() => inputRef.current?.click()}
           onDragOver={(e) => {
             e.preventDefault();
-            if (!busy) setIsDragging(true);
+            setIsDragging(true);
           }}
           onDragLeave={(e) => {
             e.preventDefault();
@@ -744,20 +1059,20 @@ export function ServerImageUploader({
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
-            void uploadFiles(Array.from(e.dataTransfer?.files || []));
+            enqueueFiles(Array.from(e.dataTransfer?.files || []));
           }}
-          className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border-2 border-dashed px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+          className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border-2 border-dashed px-3 py-2.5 text-xs font-semibold transition-colors ${
             isDragging
               ? 'border-emerald-500 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
               : 'border-slate-300 dark:border-[#243249] bg-slate-50/70 dark:bg-[#111C30] text-slate-700 dark:text-slate-200 hover:border-emerald-500'
           }`}
         >
-          {busy ? (
+          {anyUploading ? (
             <Loader2 className="h-4 w-4 animate-spin text-emerald-600 dark:text-emerald-400" />
           ) : (
             <ImagePlus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           )}
-          {busy ? 'Yuklanmoqda...' : `Rasm qo‘shish (${items.length}/${maxImages})`}
+          {anyUploading ? `Yuklanmoqda (${totalCount}/${maxImages})` : `Rasm qo‘shish (${totalCount}/${maxImages})`}
         </button>
       )}
 
@@ -766,12 +1081,7 @@ export function ServerImageUploader({
         initialIndex={lightboxIdx ?? 0}
         onClose={() => setLightboxIdx(null)}
         title="E’lon rasmlari"
-        items={items.map((item, i) => ({
-          url: item.url,
-          alt: item.fileName || `Rasm ${i + 1}`,
-          mimeType: item.mimeType,
-          isGif: isGifUrl(item.url, item.mimeType),
-        }))}
+        items={lightboxItems}
       />
     </div>
   );
@@ -804,7 +1114,7 @@ export function ListingImageGallery({
   }
 
   const safeIdx = Math.min(activeIdx, images.length - 1);
-  const currentUrl = images[safeIdx] || '';
+  const currentUrl = normalizeMediaUrl(images[safeIdx] || '');
 
   return (
     <div className="space-y-2.5">
@@ -832,7 +1142,7 @@ export function ListingImageGallery({
           <Maximize2 className="h-4 w-4" />
         </button>
 
-        {isGifUrl(currentUrl) && (
+        {isGifMedia(currentUrl) && (
           <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-md bg-black/65 px-2 py-0.5 font-mono text-[10px] font-bold text-white backdrop-blur-md">
             GIF
           </span>
@@ -879,6 +1189,7 @@ export function ListingImageGallery({
               <ImageWithFallback
                 src={url}
                 alt={`${alt} miniatura ${idx + 1}`}
+                compact
                 className="h-full w-full object-cover"
               />
             </button>
@@ -892,9 +1203,10 @@ export function ListingImageGallery({
         onClose={() => setLightboxOpen(false)}
         title={alt}
         items={images.map((url, i) => ({
+          id: `gal_${i}_${url}`,
           url,
           alt: `${alt} (${i + 1}/${images.length})`,
-          isGif: isGifUrl(url),
+          isGif: isGifMedia(url),
         }))}
       />
     </div>

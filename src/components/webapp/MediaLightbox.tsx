@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type TouchEvent } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { ImageWithFallback } from '../ui.tsx';
+import { isGifMedia, isVideoMedia, normalizeMediaUrl } from '../../lib/media-url.ts';
 
 export interface LightboxMediaItem {
+  id?: string | number;
   url: string;
+  fallbackUrl?: string | null;
   alt?: string;
   mimeType?: string;
   isGif?: boolean;
@@ -17,18 +20,6 @@ interface MediaLightboxProps {
   title?: string;
 }
 
-function isGifItem(item: LightboxMediaItem): boolean {
-  if (item.isGif) return true;
-  if (item.mimeType?.toLowerCase() === 'image/gif') return true;
-  return item.url.toLowerCase().split('?')[0]!.endsWith('.gif');
-}
-
-function isVideoItem(item: LightboxMediaItem): boolean {
-  if (item.mimeType?.toLowerCase().startsWith('video/')) return true;
-  const clean = item.url.toLowerCase().split('?')[0]!;
-  return clean.endsWith('.mp4') || clean.endsWith('.webm') || clean.endsWith('.mov');
-}
-
 export function MediaLightbox({
   items,
   initialIndex = 0,
@@ -40,11 +31,19 @@ export function MediaLightbox({
   const touchStartXRef = useRef<number | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  // Sync initial index when opened
   useEffect(() => {
     if (open) {
       setIndex(Math.max(0, Math.min(initialIndex, Math.max(0, items.length - 1))));
     }
   }, [open, initialIndex, items.length]);
+
+  // Auto-close gracefully if all items are removed while Lightbox is open
+  useEffect(() => {
+    if (open && items.length === 0) {
+      onClose();
+    }
+  }, [open, items.length, onClose]);
 
   const goPrev = useCallback(() => {
     if (items.length <= 1) return;
@@ -85,8 +84,11 @@ export function MediaLightbox({
 
   const safeIndex = Math.max(0, Math.min(index, items.length - 1));
   const current = items[safeIndex]!;
-  const isVideo = isVideoItem(current);
-  const isGif = isGifItem(current);
+  const currentUrl = normalizeMediaUrl(current.url);
+  const currentFallback = normalizeMediaUrl(current.fallbackUrl);
+  const displayUrl = currentUrl || currentFallback;
+  const isVideo = isVideoMedia(displayUrl, current.mimeType);
+  const isGif = Boolean(current.isGif || isGifMedia(displayUrl, current.mimeType));
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
     touchStartXRef.current = e.touches[0]?.clientX ?? null;
@@ -167,16 +169,17 @@ export function MediaLightbox({
         <div className="max-h-full max-w-full flex items-center justify-center overflow-hidden rounded-2xl">
           {isVideo ? (
             <video
-              key={current.url}
-              src={current.url}
+              key={displayUrl}
+              src={displayUrl}
               controls
               playsInline
               className="max-h-[76vh] max-w-full rounded-2xl bg-black object-contain"
             />
           ) : (
             <ImageWithFallback
-              key={current.url}
+              key={`${current.id ?? safeIndex}-${currentUrl}`}
               src={current.url}
+              fallbackSrc={current.fallbackUrl}
               alt={current.alt || title || `Media ${safeIndex + 1}`}
               className="max-h-[76vh] max-w-full w-auto h-auto rounded-2xl object-contain"
             />
@@ -203,7 +206,7 @@ export function MediaLightbox({
         <div className="shrink-0 px-4 pt-3 pb-1 flex items-center justify-center gap-2 overflow-x-auto no-scrollbar">
           {items.map((item, idx) => (
             <button
-              key={`${item.url}-${idx}`}
+              key={item.id ?? `${item.url}-${idx}`}
               type="button"
               onClick={() => setIndex(idx)}
               aria-label={`${idx + 1}-mediani ko‘rish`}
@@ -216,7 +219,9 @@ export function MediaLightbox({
             >
               <ImageWithFallback
                 src={item.url}
+                fallbackSrc={item.fallbackUrl}
                 alt={item.alt || `Miniatura ${idx + 1}`}
+                compact
                 className="h-full w-full object-cover"
               />
             </button>

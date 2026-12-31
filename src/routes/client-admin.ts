@@ -22,6 +22,7 @@ import {
   webhookLogs,
 } from '../db/schema.ts';
 import { decryptSecret, isSafeUrl } from '../lib/crypto.ts';
+import { validateExchangeInput } from '../lib/exchange.ts';
 import { getTenantHamyonStatus } from '../lib/payments.ts';
 import {
   getTenantListingImagesMetaMap,
@@ -262,9 +263,25 @@ router.put('/listings/:id', async (req: AuthedRequest, res) => {
       return;
     }
 
+    const exchangeCheck = validateExchangeInput(
+      {
+        exchangeAllowed: parsed.data.exchangeAllowed,
+        exchangeOnly: parsed.data.exchangeOnly,
+      },
+      parsed.data.type,
+    );
+    if (!exchangeCheck.ok) {
+      res.status(400).json({ error: exchangeCheck.error });
+      return;
+    }
+
     const isBuy = parsed.data.type === 'BUY';
     if (isBuy && parsed.data.priceUzs <= 0) {
       res.status(400).json({ error: 'Xaridor budjeti musbat son bo‘lishi kerak.' });
+      return;
+    }
+    if (!isBuy && !exchangeCheck.value.exchangeOnly && parsed.data.priceUzs <= 0) {
+      res.status(400).json({ error: 'Akkaunt narxi musbat son bo‘lishi kerak.' });
       return;
     }
     if (isBuy && parsed.data.description.trim().length < 3) {
@@ -277,9 +294,9 @@ router.put('/listings/:id', async (req: AuthedRequest, res) => {
       .set({
         title: parsed.data.title,
         type: parsed.data.type,
-        priceUzs: isBuy ? parsed.data.priceUzs : parsed.data.exchangeOnly ? 0 : parsed.data.priceUzs,
-        exchangeAllowed: parsed.data.exchangeAllowed,
-        exchangeOnly: isBuy ? false : parsed.data.exchangeOnly,
+        priceUzs: isBuy ? parsed.data.priceUzs : exchangeCheck.value.exchangeOnly ? 0 : parsed.data.priceUzs,
+        exchangeAllowed: exchangeCheck.value.exchangeAllowed,
+        exchangeOnly: exchangeCheck.value.exchangeOnly,
         googleLinked: parsed.data.googleLinked,
         gameCenterLinked: parsed.data.gameCenterLinked,
         teamStrength: parsed.data.teamStrength ?? null,
