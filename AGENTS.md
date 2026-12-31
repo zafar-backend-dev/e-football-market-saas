@@ -1,0 +1,37 @@
+# AGENTS.md — eFootball Market SaaS Doimiy Ishlab Chiqish Standarti
+
+Ushbu fayl ushbu loyihada ishlaydigan barcha AI agentlar va dasturchilar uchun **majburiy doimiy qoida** hisoblanadi.
+
+## MAJBURIY QOIDA: Project Knowledge Center (`📚 Loyiha xotirasi`)
+
+**Har safar** loyihada:
+- yangi funksiya yaratilganda,
+- mavjud funksiya o‘zgartirilganda,
+- dizayn yoki UI/UX yangilanganda,
+- yangi API endpoint qo‘shilganda yoki o‘zgartirilganda,
+- database jadvali/ustuni/indeksi o‘zgarganda,
+- xatolik tuzatilganda yoki optimallashtirish qilinganda,
+- texnik yoki biznes qaror qabul qilinganda
+
+**Project Knowledge Center (`src/lib/knowledge-center.ts`) ham yangilanishi SHART.**
+
+### Har bir o‘zgarishdan keyingi majburiy 9 qadam:
+1. Tegishli hujjat bo‘limlarini yangila.
+2. Yangi API endpoint bo‘lsa, `API hujjatlari` bo‘limiga qo‘sh (va scanner real koddan avtomatik tekshiradi).
+3. Yangi sahifa yoki komponent bo‘lsa, `Frontend` va `Dizayn tizimi` bo‘limlariga qo‘sh.
+4. Database o‘zgarsa, `Database` bo‘limini yangila (`src/db/schema.ts` bilan 100% mos bo‘lsin).
+5. Texnik yoki biznes qaror qabul qilinsa, `Qarorlar tarixi` bo‘limiga yoz.
+6. `Bajarilgan ishlar` va `O‘zgarishlar tarixi` bo‘limlariga sana, tavsif va tegishli fayllarni qo‘sh.
+7. `Tugallanmagan ishlar` va `Roadmap` ro‘yxatlarini yangila.
+8. Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasi orqali real kod bilan sinxronlashtir.
+9. Hujjatlar va real kod o‘rtasidagi nomuvofiqliklar yo‘qligini tekshir.
+
+> Hujjatlar yangilanmagan bo‘lsa, vazifani to‘liq yakunlangan deb hisoblama.
+
+## Xavfsizlik va Arxitektura Qat’iy Qoidalari
+1. **Hech qachon maxfiy qiymat yozma**: API kalitlar, `BOT_TOKEN`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, parol hashlar, DB parollari na kodga, na `.env` biznes bo‘limiga, na Knowledge Center eksportiga kiritilmasin. Faqat ularning nomi, vazifasi va qayerda sozlanishi yozilsin.
+2. **RBAC server darajasida majburiy**: Super Admin endpointlari (`src/routes/super-admin.ts`) har doim `requireAdminAuth` va `requireRole('SUPER_ADMIN')` middleware’laridan o‘tsin. Client Admin endpointlari `requireClientTenant` bilan tenant izolyatsiyasini ta’minlasin.
+3. **100% O‘zbek (lotin) interfeys**: UI yozuvlari, xatolik xabarlari va hujjatlar sodda va aniq o‘zbek tilida bo‘lsin.
+4. **Har bir yangi UI elementida `?` yordam tugmasi (`HelpButton`)**: Yangi menyu, tab, jadval ustuni (`ColLabel`), input, checkbox va tugmalar kontekstli AI yordamchiga ulanishi kerak.
+5. **Eski tarixni o‘chirma**: `O‘zgarishlar tarixi`, `Qarorlar tarixi` va `Xatolar va tuzatishlar` yozuvlarini sababsiz o‘chirma — versiyalab bor.
+6. **Nol inline `web_app` tugma va markaziy `TelegramMenuButtonService`**: Telegram bot xabarlarida (`InlineKeyboardMarkup`) hech qachon `web_app` tugmasi ishlatilmasin. WebApp faqat chap pastdagi **`Ilovani ochish`** Telegram Menu Button orqali ochiladi va barcha sinxronlashlar `src/lib/telegram-menu-button.ts` orqali webhook holatidan mustaqil bajariladi.

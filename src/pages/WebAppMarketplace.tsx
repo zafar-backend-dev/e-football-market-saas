@@ -1,0 +1,1698 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BadgeDollarSign,
+  Calculator,
+  Clock,
+  ExternalLink,
+  FolderOpen,
+  Home,
+  Loader2,
+  Moon,
+  Pencil,
+  PlusCircle,
+  Search,
+  Send,
+  Shield,
+  Sun,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext.tsx';
+import {
+  EmptyState,
+  ImageWithFallback,
+  Modal,
+  ToastHost,
+  useToasts,
+} from '../components/ui.tsx';
+import {
+  formatDateTime,
+  formatShortDate,
+  formatUzs,
+  LISTING_STATUS_LABEL,
+  PAYMENT_STATUS_LABEL,
+  statusTextColor,
+} from '../lib/format.ts';
+
+interface PublicTenant {
+  id: number;
+  slug: string;
+  name: string;
+  botUsername: string | null;
+}
+
+interface MarketplaceListing {
+  id: number;
+  listingCode: string;
+  type: string;
+  title: string;
+  priceUzs: number;
+  exchangeAllowed: boolean;
+  exchangeOnly: boolean;
+  googleLinked: boolean;
+  gameCenterLinked: boolean;
+  teamStrength: number | null;
+  description: string;
+  ownerName?: string;
+  ownerUsername?: string | null;
+  images: string[];
+  status: string;
+  createdAt: string;
+}
+
+interface WebAppOrder {
+  id: number;
+  orderCode: string;
+  paymentType: string;
+  providerTxId?: string | null;
+  paymentId?: string | null;
+  baseAmountUzs?: number;
+  paymentAdjustmentUzs?: number;
+  uniqueAmountUzs: number;
+  cardNumber: string;
+  cardHolder: string;
+  status: string;
+  cancelReason?: string | null;
+  lastError?: string | null;
+  expiresAt: string;
+  createdAt?: string;
+}
+
+interface TelegramWebAppInstance {
+  ready?: () => void;
+  expand?: () => void;
+  initData?: string;
+  colorScheme?: 'light' | 'dark';
+  themeParams?: {
+    bg_color?: string;
+    text_color?: string;
+    hint_color?: string;
+    button_color?: string;
+    button_text_color?: string;
+    secondary_bg_color?: string;
+  };
+  BackButton?: {
+    show?: () => void;
+    hide?: () => void;
+    onClick?: (cb: () => void) => void;
+    offClick?: (cb: () => void) => void;
+  };
+  MainButton?: {
+    setText?: (text: string) => void;
+    show?: () => void;
+    hide?: () => void;
+    enable?: () => void;
+    disable?: () => void;
+    showProgress?: (leaveActive?: boolean) => void;
+    hideProgress?: () => void;
+    onClick?: (cb: () => void) => void;
+    offClick?: (cb: () => void) => void;
+  };
+  HapticFeedback?: {
+    impactOccurred?: (style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft') => void;
+    notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
+  };
+}
+
+declare global {
+  interface Window {
+    Telegram?: {
+      WebApp?: TelegramWebAppInstance;
+    };
+  }
+}
+
+type WebTab = 'home' | 'add' | 'mine' | 'balance' | 'admins' | 'prices';
+type MineFilter = 'ALL' | 'PENDING' | 'ACTIVE' | 'WAITING_PAY' | 'CLOSED';
+
+const EDITABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'REJECTED']);
+const CANCELLABLE_STATUSES = new Set(['DRAFT', 'PENDING_PAYMENT', 'PENDING_MODERATION', 'ACTIVE', 'REJECTED']);
+const OPEN_PAYMENT_STATUSES = new Set(['PENDING', 'WAITING', 'PREPARE', 'CREATED', 'CANCEL_REQUESTED']);
+const TOPUP_PRESETS = [10000, 25000, 50000, 100000];
+
+export default function WebAppMarketplace() {
+  const { slug } = useParams();
+  const navigate = useNavigate();
+  const { theme, toggleTheme } = useAuth();
+  const { toasts, push, dismiss } = useToasts();
+
+  const [tenants, setTenants] = useState<PublicTenant[]>([]);
+  const [activeSlug, setActiveSlug] = useState<string>(slug || '');
+  const [tab, setTab] = useState<WebTab>('home');
+
+  // Memory-only session token (NEVER persisted in localStorage or URL query string!)
+  const [sessionToken, setSessionToken] = useState<string>('');
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'browser' | 'error'>('checking');
+  const [authError, setAuthError] = useState<string>('');
+  const [blockedState, setBlockedState] = useState<{ code: string; message: string } | null>(null);
+
+  const [bootstrap, setBootstrap] = useState<{
+    tenant: { id: number; slug: string; name: string };
+    bot: { id: number; botName: string; botUsername: string; menuButtonText?: string; menuButtonActive?: boolean } | null;
+    settings: {
+      marketplaceTitle: string;
+      botDescription: string;
+      bannerUrl: string;
+      cardNumber: string;
+      cardHolder: string;
+      bankName: string;
+      listingFooterText: string;
+      ownerName?: string;
+      ownerUsername?: string;
+      ownerContactUrl: string;
+    } | null;
+    tiers: Array<{ id: number; minPriceUzs: number; maxPriceUzs: number; feeUzs: number }>;
+    guarantors: Array<{ id: number; name: string; telegramUsername: string; profileUrl: string }>;
+    hamyonStatus: { configured: boolean; mode: string };
+  } | null>(null);
+
+  const [listings, setListings] = useState<MarketplaceListing[]>([]);
+  const [filterType, setFilterType] = useState<'ALL' | 'SELL' | 'BUY'>('ALL');
+  const [search, setSearch] = useState('');
+  const [onlyExchange, setOnlyExchange] = useState(false);
+  const [selectedListing, setSelectedListing] = useState<MarketplaceListing | null>(null);
+
+  const [meData, setMeData] = useState<{
+    authenticated: boolean;
+    isTelegramVerified: boolean;
+    user: { id: number; telegramId?: string; firstName: string; lastName?: string | null; username: string | null } | null;
+    balanceUzs: number;
+    listings: MarketplaceListing[];
+    ledger: Array<{ id: number; entryType: string; amountUzs: number; balanceAfterUzs: number; reason: string; createdAt: string }>;
+    orders: WebAppOrder[];
+  } | null>(null);
+
+  // Listing submission form state
+  const [form, setForm] = useState({
+    type: 'SELL' as 'SELL' | 'BUY',
+    title: '',
+    price: '',
+    exchangeAllowed: true,
+    exchangeOnly: false,
+    googleLinked: false,
+    gameCenterLinked: false,
+    teamStrength: '3120',
+    description: '',
+    imageUrl: '/src/assets/images/efootball_card_legend_1798723395465.jpg',
+    paymentMethod: 'BALANCE' as 'BALANCE' | 'HAMYON',
+  });
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const [calculatedFee, setCalculatedFee] = useState<number>(3000);
+  const [submitting, setSubmitting] = useState(false);
+
+  // My listings filter & edit modal
+  const [mineFilter, setMineFilter] = useState<MineFilter>('ALL');
+  const [editingListing, setEditingListing] = useState<MarketplaceListing | null>(null);
+  const [editDraft, setEditDraft] = useState({
+    title: '',
+    price: '',
+    description: '',
+    exchangeAllowed: false,
+    googleLinked: false,
+    gameCenterLinked: false,
+  });
+  const [listingActionBusyId, setListingActionBusyId] = useState<number | null>(null);
+
+  // Prices tab interactive calculator
+  const [calcInputPrice, setCalcInputPrice] = useState('250000');
+  const [calcResultFee, setCalcResultFee] = useState<number | null>(null);
+
+  // Payments modal state
+  const [activeOrder, setActiveOrder] = useState<WebAppOrder | null>(null);
+  const [remainingSec, setRemainingSec] = useState<number>(0);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [topupAmount, setTopupAmount] = useState('25000');
+
+  const getTelegramRawInitData = () => window.Telegram?.WebApp?.initData || '';
+
+  const buildAuthHeaders = useCallback(
+    (extra?: Record<string, string>): HeadersInit => {
+      const headers: Record<string, string> = { ...(extra || {}) };
+      if (sessionToken) {
+        headers['X-WebApp-Session'] = sessionToken;
+      } else {
+        const raw = getTelegramRawInitData();
+        if (raw) headers['X-Telegram-Init-Data'] = raw;
+      }
+      return headers;
+    },
+    [sessionToken],
+  );
+
+  // Initialize Telegram WebApp SDK (ready, expand, theme sync)
+  useEffect(() => {
+    const wa = window.Telegram?.WebApp;
+    if (!wa) return;
+    wa.ready?.();
+    wa.expand?.();
+
+    const tp = wa.themeParams;
+    if (tp) {
+      const root = document.documentElement;
+      if (tp.bg_color) root.style.setProperty('--tg-theme-bg-color', tp.bg_color);
+      if (tp.text_color) root.style.setProperty('--tg-theme-text-color', tp.text_color);
+      if (tp.button_color) root.style.setProperty('--tg-theme-button-color', tp.button_color);
+      if (tp.button_text_color) root.style.setProperty('--tg-theme-button-text-color', tp.button_text_color);
+    }
+  }, []);
+
+  // Telegram BackButton synchronization
+  useEffect(() => {
+    const bb = window.Telegram?.WebApp?.BackButton;
+    if (!bb?.show || !bb?.hide || !bb?.onClick || !bb?.offClick) return;
+    const shouldShow = Boolean(selectedListing || editingListing || activeOrder || tab !== 'home');
+    const handler = () => {
+      if (activeOrder) setActiveOrder(null);
+      else if (editingListing) setEditingListing(null);
+      else if (selectedListing) setSelectedListing(null);
+      else setTab('home');
+    };
+    if (shouldShow) bb.show();
+    else bb.hide();
+    bb.onClick(handler);
+    return () => {
+      bb.offClick?.(handler);
+    };
+  }, [tab, selectedListing, editingListing, activeOrder]);
+
+  // Telegram MainButton on "add" tab when authenticated
+  useEffect(() => {
+    const mb = window.Telegram?.WebApp?.MainButton;
+    if (!mb?.show || !mb?.hide || !mb?.setText || !mb?.onClick || !mb?.offClick) return;
+    const isReady = tab === 'add' && authStatus === 'authenticated' && !selectedListing && !editingListing && !activeOrder;
+    if (!isReady) {
+      mb.hide();
+      return;
+    }
+    mb.setText(`E’lonni yuborish (${formatUzs(calculatedFee)})`);
+    mb.show();
+    if (submitting) {
+      mb.disable?.();
+      mb.showProgress?.(true);
+    } else {
+      mb.enable?.();
+      mb.hideProgress?.();
+    }
+    const handler = () => {
+      formRef.current?.requestSubmit();
+    };
+    mb.onClick(handler);
+    return () => {
+      mb.offClick?.(handler);
+    };
+  }, [tab, authStatus, calculatedFee, submitting, selectedListing, editingListing, activeOrder]);
+
+  // Fetch public tenants list
+  useEffect(() => {
+    fetch('/api/v1/webapp/tenants')
+      .then((r) => r.json())
+      .then((d: { tenants?: PublicTenant[] }) => {
+        const list = d.tenants || [];
+        setTenants(list);
+        if (!slug && list[0]) {
+          setActiveSlug(list[0].slug);
+          navigate(`/webapp/${list[0].slug}`, { replace: true });
+        }
+      })
+      .catch(() => {
+        // Ignore transient network errors
+      });
+  }, [slug, navigate]);
+
+  useEffect(() => {
+    if (slug) {
+      setActiveSlug(slug);
+      setSessionToken('');
+      setMeData(null);
+      setBlockedState(null);
+    }
+  }, [slug]);
+
+  // Authenticate automatically via Telegram initData (zero login/password/SMS!)
+  useEffect(() => {
+    if (!activeSlug) return;
+    let cancelled = false;
+    const rawInitData = getTelegramRawInitData();
+    if (!rawInitData) {
+      setAuthStatus('browser');
+      setAuthError('');
+      return;
+    }
+
+    setAuthStatus('checking');
+    setAuthError('');
+    fetch(`/api/v1/webapp/${activeSlug}/auth/telegram`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: rawInitData }),
+    })
+      .then(async (res) => {
+        const body = (await res.json()) as {
+          ok?: boolean;
+          sessionToken?: string;
+          error?: string;
+          code?: string;
+        };
+        if (cancelled) return;
+        if (res.status === 403 && (body.code === 'TENANT_BLOCKED' || body.code === 'BOT_BLOCKED')) {
+          setBlockedState({
+            code: body.code,
+            message: body.error || 'Ushbu marketplace vaqtincha to‘xtatilgan.',
+          });
+          setAuthStatus('error');
+          return;
+        }
+        if (!res.ok || !body.ok) {
+          setAuthStatus('error');
+          setAuthError(body.error || 'Telegram autentifikatsiyasi amalga oshmadi.');
+          return;
+        }
+        setSessionToken(body.sessionToken || '');
+        setAuthStatus('authenticated');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthStatus('error');
+          setAuthError('Server bilan aloqa o‘rnatib bo‘lmadi.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSlug]);
+
+  const loadStore = useCallback(async () => {
+    if (!activeSlug) return;
+    const [bRes, mRes] = await Promise.all([
+      fetch(`/api/v1/webapp/${activeSlug}/bootstrap`),
+      fetch(`/api/v1/webapp/${activeSlug}/me`, {
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      }),
+    ]);
+
+    if (bRes.status === 403) {
+      const err = (await bRes.json().catch(() => ({}))) as { code?: string; error?: string };
+      setBlockedState({
+        code: err.code || 'TENANT_BLOCKED',
+        message: err.error || 'Ushbu marketplace vaqtincha to‘xtatilgan yoki bloklangan.',
+      });
+      return;
+    }
+
+    if (bRes.ok) {
+      setBlockedState(null);
+      setBootstrap(await bRes.json());
+    }
+    if (mRes.ok) {
+      const payload = await mRes.json();
+      setMeData(payload);
+      if (payload.authenticated && authStatus !== 'authenticated') {
+        setAuthStatus('authenticated');
+      }
+    }
+  }, [activeSlug, buildAuthHeaders, authStatus]);
+
+  const loadListings = useCallback(async () => {
+    if (!activeSlug || blockedState) return;
+    const qs = new URLSearchParams();
+    if (filterType !== 'ALL') qs.set('type', filterType);
+    if (search.trim()) qs.set('search', search.trim());
+    if (onlyExchange) qs.set('exchange', 'true');
+    const res = await fetch(`/api/v1/webapp/${activeSlug}/listings?${qs.toString()}`);
+    if (res.ok) {
+      const d = (await res.json()) as { listings: MarketplaceListing[] };
+      setListings(d.listings);
+    }
+  }, [activeSlug, filterType, search, onlyExchange, blockedState]);
+
+  useEffect(() => {
+    if (authStatus === 'checking') return;
+    void loadStore();
+  }, [loadStore, authStatus]);
+
+  useEffect(() => {
+    void loadListings();
+  }, [loadListings]);
+
+  // Server-authoritative fee calculation for Add form
+  useEffect(() => {
+    if (!activeSlug || blockedState) return;
+    const timer = window.setTimeout(() => {
+      fetch(`/api/v1/webapp/${activeSlug}/calculate-fee`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price: form.exchangeOnly ? 0 : form.price }),
+      })
+        .then((r) => r.json())
+        .then((d: { feeUzs?: number }) => {
+          if (typeof d.feeUzs === 'number') setCalculatedFee(d.feeUzs);
+        })
+        .catch(() => {});
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [activeSlug, form.price, form.exchangeOnly, blockedState]);
+
+  // Server-authoritative fee calculation for Prices tab
+  useEffect(() => {
+    if (!activeSlug || tab !== 'prices' || blockedState) return;
+    const timer = window.setTimeout(() => {
+      fetch(`/api/v1/webapp/${activeSlug}/calculate-fee`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price: calcInputPrice }),
+      })
+        .then((r) => r.json())
+        .then((d: { feeUzs?: number }) => {
+          if (typeof d.feeUzs === 'number') setCalcResultFee(d.feeUzs);
+        })
+        .catch(() => {});
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [activeSlug, tab, calcInputPrice, blockedState]);
+
+  const filteredMyListings = useMemo(() => {
+    const rows = meData?.listings || [];
+    if (mineFilter === 'ALL') return rows;
+    if (mineFilter === 'PENDING') return rows.filter((l) => l.status === 'PENDING_MODERATION' || l.status === 'DRAFT');
+    if (mineFilter === 'ACTIVE') return rows.filter((l) => l.status === 'ACTIVE');
+    if (mineFilter === 'WAITING_PAY') return rows.filter((l) => l.status === 'PENDING_PAYMENT');
+    return rows.filter((l) => ['SOLD', 'EXCHANGED', 'REJECTED', 'DELETED'].includes(l.status));
+  }, [meData?.listings, mineFilter]);
+
+  const handleSubmitListing = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeSlug) return;
+    if (!meData?.authenticated) {
+      push('E’lon joylash uchun ilovani Telegram botidagi “Ilovani ochish” tugmasidan oching.', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/v1/webapp/${activeSlug}/listings`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          ...form,
+          teamStrength: Number(form.teamStrength) || undefined,
+        }),
+      });
+      const d = (await res.json()) as {
+        error?: string;
+        duplicate?: boolean;
+        paymentOrder?: WebAppOrder | null;
+      };
+      if (!res.ok) {
+        window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('error');
+        push(d.error || 'E’lon yuborilmadi', 'error');
+        return;
+      }
+      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
+      if (d.duplicate) {
+        push('E’loningiz allaqachon qabul qilingan (dublikat oldi olindi).', 'info');
+      } else if (d.paymentOrder) {
+        setActiveOrder(d.paymentOrder);
+        push('5 daqiqalik to‘lov buyurtmasi yaratildi', 'info');
+      } else {
+        push('E’lon moderatsiyaga yuborildi', 'success');
+        setTab('mine');
+      }
+      void loadStore();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openEditListing = (item: MarketplaceListing) => {
+    setEditingListing(item);
+    setEditDraft({
+      title: item.title,
+      price: item.exchangeOnly ? '' : String(item.priceUzs),
+      description: item.description || '',
+      exchangeAllowed: item.exchangeAllowed,
+      googleLinked: item.googleLinked,
+      gameCenterLinked: item.gameCenterLinked,
+    });
+  };
+
+  const handleSaveEditListing = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeSlug || !editingListing) return;
+    setListingActionBusyId(editingListing.id);
+    try {
+      const res = await fetch(`/api/v1/webapp/${activeSlug}/listings/${editingListing.id}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          title: editDraft.title,
+          price: editingListing.exchangeOnly ? undefined : editDraft.price,
+          description: editDraft.description,
+          exchangeAllowed: editDraft.exchangeAllowed,
+          googleLinked: editDraft.googleLinked,
+          gameCenterLinked: editDraft.gameCenterLinked,
+        }),
+      });
+      const d = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        push(d.error || 'E’lonni tahrirlab bo‘lmadi', 'error');
+        return;
+      }
+      push('E’lon yangilandi', 'success');
+      setEditingListing(null);
+      void loadStore();
+      void loadListings();
+    } finally {
+      setListingActionBusyId(null);
+    }
+  };
+
+  const handleCancelListing = async (item: MarketplaceListing) => {
+    if (!activeSlug) return;
+    setListingActionBusyId(item.id);
+    try {
+      const res = await fetch(`/api/v1/webapp/${activeSlug}/listings/${item.id}/cancel`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders(),
+      });
+      const d = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        push(d.error || 'E’lonni bekor qilib bo‘lmadi', 'error');
+        return;
+      }
+      push(`E’lon (${item.listingCode}) bekor qilindi`, 'success');
+      void loadStore();
+      void loadListings();
+    } finally {
+      setListingActionBusyId(null);
+    }
+  };
+
+  const handleCheckPayment = useCallback(
+    async (orderId: number) => {
+      if (!activeSlug) return;
+      setPaymentBusy(true);
+      try {
+        const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/${orderId}/check`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        });
+        const d = (await res.json()) as { message?: string; verified?: boolean; error?: string; order?: WebAppOrder };
+        if (d.order) setActiveOrder(d.order);
+        push(d.message || d.error || 'To‘lov tekshirildi', d.verified ? 'success' : 'info');
+        void loadStore();
+      } finally {
+        setPaymentBusy(false);
+      }
+    },
+    [activeSlug, buildAuthHeaders, loadStore, push],
+  );
+
+  const handleCancelPayment = useCallback(
+    async (orderId: number) => {
+      if (!activeSlug) return;
+      setPaymentBusy(true);
+      try {
+        const res = await fetch(`/api/v1/webapp/${activeSlug}/payments/${orderId}/cancel`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: buildAuthHeaders(),
+        });
+        const d = (await res.json()) as { ok?: boolean; message?: string; error?: string; order?: WebAppOrder };
+        if (d.order) setActiveOrder(d.order);
+        push(d.message || d.error || 'So‘rov yuborildi', d.ok ? 'success' : 'info');
+        void loadStore();
+      } finally {
+        setPaymentBusy(false);
+      }
+    },
+    [activeSlug, buildAuthHeaders, loadStore, push],
+  );
+
+  useEffect(() => {
+    if (!activeOrder) {
+      setRemainingSec(0);
+      return;
+    }
+    if (!OPEN_PAYMENT_STATUSES.has(activeOrder.status)) {
+      setRemainingSec(0);
+      return;
+    }
+    const calc = () => Math.max(0, Math.floor((new Date(activeOrder.expiresAt).getTime() - Date.now()) / 1000));
+    const initial = calc();
+    setRemainingSec(initial);
+    if (initial <= 0) return;
+
+    let triggeredExpiryCheck = false;
+    const timer = window.setInterval(() => {
+      const left = calc();
+      setRemainingSec(left);
+      if (left <= 0 && !triggeredExpiryCheck) {
+        triggeredExpiryCheck = true;
+        window.clearInterval(timer);
+        void handleCheckPayment(activeOrder.id);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeOrder?.id, activeOrder?.status, activeOrder?.expiresAt, handleCheckPayment]);
+
+  const handleCreateTopup = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeSlug) return;
+    if (!meData?.authenticated) {
+      push('Balans to‘ldirish uchun ilovani Telegram botidan oching.', 'error');
+      return;
+    }
+    const res = await fetch(`/api/v1/webapp/${activeSlug}/topup`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ amount: topupAmount }),
+    });
+    const d = (await res.json()) as { error?: string; order?: WebAppOrder };
+    if (res.ok && d.order) {
+      setActiveOrder(d.order);
+      void loadStore();
+    } else {
+      push(d.error || 'Buyurtma yaratilmadi', 'error');
+    }
+  };
+
+  const botLink = bootstrap?.bot?.botUsername ? `https://t.me/${bootstrap.bot.botUsername}` : '';
+  const isPrivateTab = tab === 'add' || tab === 'mine' || tab === 'balance';
+  const showBrowserNotice = authStatus !== 'authenticated' && authStatus !== 'checking';
+
+  const renderTelegramRequiredCard = () => (
+    <div className="max-w-lg mx-auto rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-6 text-center space-y-4">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400">
+        <Send className="h-5 w-5" />
+      </div>
+      <div className="space-y-1.5">
+        <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+          Telegram orqali oching
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+          {authError ||
+            'Shaxsiy bo‘limlar (e’lon berish, e’lonlarim va balans) hech qanday login va parolsiz, faqat Telegram botdagi «Ilovani ochish» tugmasi orqali avtomatik ishlaydi.'}
+        </p>
+      </div>
+      {botLink && (
+        <a
+          href={botLink}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
+        >
+          <ExternalLink className="h-4 w-4" /> @{bootstrap?.bot?.botUsername} botini ochish
+        </a>
+      )}
+    </div>
+  );
+
+  // Blocked tenant or bot state
+  if (blockedState) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
+            <AlertTriangle className="h-6 w-6" />
+          </div>
+          <h1 className="font-display text-xl font-bold">Marketplace faol emas</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{blockedState.message}</p>
+          <p className="font-mono text-xs text-slate-400">{blockedState.code}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-10">
+      {/* Compact Sticky Top Header */}
+      <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto h-full px-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link to="/login" className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0" title="Admin kirish">
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+            <div className="min-w-0">
+              <span className="block font-display text-sm font-bold truncate leading-tight">
+                {bootstrap?.settings?.marketplaceTitle || 'eFootball Marketplace'}
+              </span>
+              {meData?.authenticated && meData.user && (
+                <span className="block text-[10px] text-emerald-600 dark:text-emerald-400 truncate leading-tight">
+                  {meData.user.firstName} · {formatUzs(meData.balanceUzs)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-slate-600 dark:text-slate-300">
+            {(
+              [
+                ['home', 'Bozor'],
+                ['add', 'E’lon berish'],
+                ['mine', 'E’lonlarim'],
+                ['balance', 'Balans'],
+                ['admins', 'Adminlar'],
+                ['prices', 'Narxlar'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className={`whitespace-nowrap shrink-0 transition-colors ${
+                  tab === k ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {tenants.length > 1 && !window.Telegram?.WebApp?.initData && (
+              <select
+                value={activeSlug}
+                onChange={(e) => navigate(`/webapp/${e.target.value}`)}
+                className="rounded-md border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-xs max-w-[140px]"
+              >
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.slug} className="dark:bg-slate-900">
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+              aria-label="Mavzu"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 py-5 space-y-5">
+        {/* Safe Browser Notice (no login form, no personal data leak) */}
+        {showBrowserNotice && tab === 'home' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+            <span>
+              Siz katalog ko‘rish rejimidasiz. E’lon berish, e’lonlaringiz va balans uchun Telegram botdagi <strong>«Ilovani ochish»</strong> tugmasidan foydalaning.
+            </span>
+            {botLink && (
+              <a
+                href={botLink}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold underline hover:no-underline shrink-0"
+              >
+                Botga o‘tish <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* TAB 1: HOME / CATALOG */}
+        {tab === 'home' && (
+          <>
+            <div className="relative overflow-hidden rounded-2xl bg-slate-950 h-44 sm:h-56">
+              <ImageWithFallback
+                src={bootstrap?.settings?.bannerUrl || '/src/assets/images/efootball_squad_hero_1798723394821.jpg'}
+                alt="eFootball Marketplace"
+                className="h-full w-full object-cover opacity-65"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-transparent flex flex-col justify-end p-5 sm:p-7">
+                {bootstrap?.bot?.botUsername && (
+                  <p className="font-mono text-xs text-emerald-300">@{bootstrap.bot.botUsername}</p>
+                )}
+                <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-white">
+                  {bootstrap?.settings?.marketplaceTitle || 'eFootball Market'}
+                </h1>
+                {bootstrap?.settings?.botDescription && (
+                  <p className="mt-1 text-xs sm:text-sm text-slate-200 max-w-xl line-clamp-2">
+                    {bootstrap.settings.botDescription}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Messi, Gullit, Division 1..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-9 pr-3 py-2.5 text-sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-1">
+                  {(
+                    [
+                      ['ALL', 'Hammasi'],
+                      ['SELL', 'Sotish'],
+                      ['BUY', 'Olish'],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setFilterType(k)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                        filterType === k
+                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setOnlyExchange((p) => !p)}
+                  className={`rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap ${
+                    onlyExchange
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  Obmen bor
+                </button>
+              </div>
+            </div>
+
+            {listings.length === 0 ? (
+              <EmptyState
+                title="E’lonlar topilmadi"
+                description="Qidiruv so‘zini o‘zgartiring yoki birinchi bo‘lib yangi e’lon joylang."
+                action={
+                  <button
+                    type="button"
+                    onClick={() => setTab('add')}
+                    className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    E’lon berish
+                  </button>
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {listings.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedListing(item)}
+                    className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden hover:border-emerald-500/60 transition-colors"
+                  >
+                    <div className="aspect-[4/3] overflow-hidden bg-slate-100 dark:bg-slate-800">
+                      <ImageWithFallback
+                        src={item.images[0] || ''}
+                        alt={item.title}
+                        className="h-full w-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                      />
+                    </div>
+                    <div className="p-4 space-y-2">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {item.type === 'SELL' ? 'Sotish' : 'Olish'} · {item.listingCode} · {formatShortDate(item.createdAt)}
+                      </p>
+                      <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
+                        {item.title}
+                      </h3>
+                      <p className="font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {item.exchangeOnly ? 'Faqat obmen' : formatUzs(item.priceUzs)}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-2">
+                        {item.googleLinked ? 'Google ulangan' : 'Google yo‘q'} · {item.gameCenterLinked ? 'GC ulangan' : 'GC yo‘q'} · {item.exchangeAllowed ? 'Obmen bor' : 'Obmen yo‘q'}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Loading Auth State for Private Tabs */}
+        {isPrivateTab && authStatus === 'checking' && (
+          <div className="flex flex-col items-center justify-center py-16 gap-3 text-slate-500">
+            <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+            <p className="text-xs">Telegram orqali xavfsiz tekshirilmoqda...</p>
+          </div>
+        )}
+
+        {/* Require Verified Telegram Session for Private Tabs */}
+        {isPrivateTab && authStatus !== 'checking' && !meData?.authenticated && renderTelegramRequiredCard()}
+
+        {/* TAB 2: ADD LISTING */}
+        {tab === 'add' && meData?.authenticated && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+            <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6">
+              <h2 className="font-display text-xl font-bold mb-1">Yangi e’lon joylash</h2>
+              <p className="text-xs text-slate-500 mb-5">
+                E’lon joylash narxi server tomonidan tenantning dinamik tariflariga qarab avtomatik hisoblanadi.
+              </p>
+
+              <form ref={formRef} onSubmit={handleSubmitListing} className="space-y-4">
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['SELL', 'Akkaunt sotish'],
+                      ['BUY', 'Akkaunt olish'],
+                    ] as const
+                  ).map(([t, label]) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setForm({ ...form, type: t })}
+                      className={`rounded-lg border px-3 py-2.5 text-sm font-medium ${
+                        form.type === t
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium mb-1">Sarlavha</label>
+                  <input
+                    required
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    placeholder="Masalan: Epic Gullit + Messi 3180"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Akkaunt narxi (so‘m)</label>
+                    <input
+                      disabled={form.exchangeOnly}
+                      required={!form.exchangeOnly}
+                      value={form.price}
+                      onChange={(e) => setForm({ ...form, price: e.target.value })}
+                      placeholder="299000 yoki 299.000"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Jamoa kuchi</label>
+                    <input
+                      type="number"
+                      min={1000}
+                      max={4000}
+                      value={form.teamStrength}
+                      onChange={(e) => setForm({ ...form, teamStrength: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium mb-1">Rasm havolasi (ixtiyoriy)</label>
+                  <input
+                    value={form.imageUrl}
+                    onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
+                    placeholder="https://... yoki /src/assets/..."
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-4 text-xs">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.googleLinked} onChange={(e) => setForm({ ...form, googleLinked: e.target.checked })} />
+                    Google ulangan
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.gameCenterLinked} onChange={(e) => setForm({ ...form, gameCenterLinked: e.target.checked })} />
+                    Game Center ulangan
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.exchangeAllowed} onChange={(e) => setForm({ ...form, exchangeAllowed: e.target.checked })} />
+                    Obmen mumkin
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={form.exchangeOnly} onChange={(e) => setForm({ ...form, exchangeOnly: e.target.checked })} />
+                    Faqat obmen
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium mb-1">Qo‘shimcha izoh</label>
+                  <textarea
+                    rows={3}
+                    value={form.description}
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
+                    placeholder="Konami ID holati, asosiy o‘yinchilar..."
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-500">Server hisoblagan e’lon to‘lovi:</span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {formatUzs(calculatedFee)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, paymentMethod: 'BALANCE' })}
+                      className={`rounded-lg border px-3 py-2.5 text-xs font-medium ${
+                        form.paymentMethod === 'BALANCE'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Balansdan ({formatUzs(meData.balanceUzs)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, paymentMethod: 'HAMYON' })}
+                      className={`rounded-lg border px-3 py-2.5 text-xs font-medium ${
+                        form.paymentMethod === 'HAMYON'
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Hamyon API (karta)
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                >
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  E’lonni yuborish
+                </button>
+              </form>
+            </div>
+
+            {/* Live Preview Card */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 text-xs font-semibold text-slate-500">
+                E’lon ko‘rinishi (Preview)
+              </div>
+              <ImageWithFallback src={form.imageUrl} alt="Preview" className="h-44 w-full object-cover bg-slate-100 dark:bg-slate-800" />
+              <div className="p-4 space-y-2">
+                <p className="text-[11px] text-slate-500">
+                  {form.type === 'SELL' ? 'Sotish' : 'Olish'} · Kuch: {form.teamStrength || '—'}
+                </p>
+                <h3 className="font-display text-sm font-semibold line-clamp-2">
+                  {form.title || 'Sarlavha shu yerda ko‘rinadi'}
+                </h3>
+                <p className="font-mono text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {form.exchangeOnly ? 'Faqat obmen' : formatUzs(Number(form.price.replace(/\D/g, '')) || 0)}
+                </p>
+                <p className="text-[11px] text-slate-500 border-t border-slate-100 dark:border-slate-800 pt-2">
+                  {form.googleLinked ? 'Google ✓' : 'Google —'} · {form.gameCenterLinked ? 'GC ✓' : 'GC —'} · {form.exchangeAllowed ? 'Obmen ✓' : 'Obmen —'}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: MY LISTINGS */}
+        {tab === 'mine' && meData?.authenticated && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-xl font-bold">Mening e’lonlarim</h2>
+              <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                {(
+                  [
+                    ['ALL', 'Hammasi'],
+                    ['PENDING', 'Tekshiruvda'],
+                    ['ACTIVE', 'Faol'],
+                    ['WAITING_PAY', 'To‘lov kutilmoqda'],
+                    ['CLOSED', 'Yakunlangan'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setMineFilter(k)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                      mineFilter === k
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredMyListings.length === 0 ? (
+              <EmptyState title="Sizda ushbu bo‘limda e’lon topilmadi" description="Yangi e’lon joylashtirib savdoni boshlang." />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredMyListings.map((l) => {
+                  const canEdit = EDITABLE_STATUSES.has(l.status);
+                  const canCancel = CANCELLABLE_STATUSES.has(l.status);
+                  return (
+                    <div key={l.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col">
+                      <ImageWithFallback src={l.images[0] || ''} alt={l.title} className="h-36 w-full object-cover" />
+                      <div className="p-4 flex-1 flex flex-col gap-2">
+                        <p className={`text-xs font-medium ${statusTextColor(l.status)}`}>
+                          {LISTING_STATUS_LABEL[l.status] || l.status} · {l.listingCode}
+                        </p>
+                        <h3 className="font-semibold text-sm line-clamp-1">{l.title}</h3>
+                        <p className="font-mono text-sm font-bold tabular-nums">
+                          {l.exchangeOnly ? 'Faqat obmen' : formatUzs(l.priceUzs)}
+                        </p>
+                        {(canEdit || canCancel) && (
+                          <div className="mt-auto pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={listingActionBusyId === l.id}
+                                onClick={() => openEditListing(l)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                              >
+                                <Pencil className="h-3 w-3" /> Tahrirlash
+                              </button>
+                            )}
+                            {canCancel && (
+                              <button
+                                type="button"
+                                disabled={listingActionBusyId === l.id}
+                                onClick={() => void handleCancelListing(l)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 dark:border-rose-900/60 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                              >
+                                <Trash2 className="h-3 w-3" /> Bekor qilish
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: BALANCE, ORDERS & LEDGER */}
+        {tab === 'balance' && meData?.authenticated && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+                <div>
+                  <p className="text-xs text-slate-500">Joriy balans</p>
+                  <p className="font-mono text-3xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatUzs(meData.balanceUzs)}
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {TOPUP_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setTopupAmount(String(preset))}
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 py-1.5 text-xs font-mono hover:border-emerald-500"
+                    >
+                      {formatUzs(preset)}
+                    </button>
+                  ))}
+                </div>
+                <form onSubmit={handleCreateTopup} className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <label className="block text-xs font-medium">To‘ldirish summasi (so‘m)</label>
+                  <input
+                    required
+                    value={topupAmount}
+                    onChange={(e) => setTopupAmount(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500"
+                  >
+                    Hamyon orqali to‘ldirish
+                  </button>
+                </form>
+              </div>
+
+              <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
+                <h3 className="font-display text-base font-semibold mb-3">To‘lov buyurtmalari</h3>
+                {meData.orders.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-6">Hozircha to‘lov buyurtmalari yo‘q.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {meData.orders.map((ord) => {
+                      const isOpen = OPEN_PAYMENT_STATUSES.has(ord.status);
+                      return (
+                        <div key={ord.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="space-y-0.5">
+                            <p className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                              {ord.orderCode} · {formatUzs(ord.uniqueAmountUzs)}
+                            </p>
+                            <p className={`font-medium ${statusTextColor(ord.status)}`}>
+                              {PAYMENT_STATUS_LABEL[ord.status] || ord.status}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setActiveOrder(ord)}
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              {isOpen ? 'To‘lash' : 'Ko‘rish'}
+                            </button>
+                            {isOpen && (
+                              <button
+                                type="button"
+                                disabled={paymentBusy}
+                                onClick={() => void handleCancelPayment(ord.id)}
+                                className="rounded-lg border border-rose-200 dark:border-rose-900/60 px-2.5 py-1.5 font-medium text-rose-600 dark:text-rose-400"
+                              >
+                                Bekor qilish
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
+              <h3 className="font-display text-base font-semibold mb-3">Balans tarixi (Ledger)</h3>
+              {meData.ledger.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4">Hozircha tranzaksiyalar mavjud emas.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                  {meData.ledger.map((tx) => (
+                    <div key={tx.id} className="flex items-center justify-between py-3 gap-2">
+                      <div>
+                        <p className="text-slate-900 dark:text-slate-100 text-xs font-medium">{tx.reason}</p>
+                        <p className="font-mono text-[11px] text-slate-500">{formatDateTime(tx.createdAt)}</p>
+                      </div>
+                      <span className={`font-mono text-xs font-semibold tabular-nums ${tx.amountUzs >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
+                        {tx.amountUzs >= 0 ? '+' : ''}
+                        {formatUzs(tx.amountUzs)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: GUARANTOR ADMINS */}
+        {tab === 'admins' && (
+          <div className="max-w-3xl mx-auto space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-display text-xl font-bold flex items-center gap-2">
+                <Shield className="h-5 w-5 text-emerald-600" /> Rasmiy garant adminlar
+              </h2>
+              <p className="text-xs text-slate-500">
+                Xavfsiz savdo qilish uchun faqat quyidagi rasmiy garant adminlar orqali bitim tuzing.
+              </p>
+            </div>
+            {!bootstrap?.guarantors?.length ? (
+              <EmptyState title="Garant adminlar hali qo‘shilmagan" description="Client Admin Telegram sozlamalarida garant adminlarni kiritishi mumkin." />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {bootstrap.guarantors.map((g) => (
+                  <a
+                    key={g.id}
+                    href={g.profileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex items-center justify-between gap-3 hover:border-emerald-500/60 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {g.name}
+                      </p>
+                      <p className="font-mono text-xs text-emerald-600 dark:text-emerald-400 truncate">
+                        {g.telegramUsername}
+                      </p>
+                    </div>
+                    <ExternalLink className="h-4 w-4 text-slate-400 shrink-0" />
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 6: PRICING TIERS & CALCULATOR */}
+        {tab === 'prices' && (
+          <div className="max-w-3xl mx-auto space-y-6">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+                <h2 className="font-display text-lg font-bold">E’lon joylash narxlari</h2>
+                <p className="text-xs text-slate-500">
+                  Tariflar har bir marketplace uchun dinamik tarzda bazadan olinadi.
+                </p>
+              </div>
+              {!bootstrap?.tiers?.length ? (
+                <p className="p-5 text-xs text-slate-500">Tariflar jadvali hali belgilanmagan.</p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                      <th className="px-5 py-3 font-medium">Akkaunt narxi diapazoni</th>
+                      <th className="px-5 py-3 font-medium text-right">E’lon to‘lovi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                    {bootstrap.tiers.map((tier) => (
+                      <tr key={tier.id}>
+                        <td className="px-5 py-3 font-mono text-slate-700 dark:text-slate-300">
+                          {formatUzs(tier.minPriceUzs)} — {formatUzs(tier.maxPriceUzs)}
+                        </td>
+                        <td className="px-5 py-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                          {formatUzs(tier.feeUzs)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+              <h3 className="font-display text-sm font-semibold flex items-center gap-2">
+                <Calculator className="h-4 w-4 text-emerald-600" /> Tezkor komissiya kalkulyatori
+              </h3>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <input
+                  value={calcInputPrice}
+                  onChange={(e) => setCalcInputPrice(e.target.value)}
+                  placeholder="Akkaunt narxi (so‘m)"
+                  className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
+                />
+                <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 px-4 py-2 text-sm">
+                  <span className="text-slate-500 text-xs mr-2">To‘lov:</span>
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {calcResultFee !== null ? formatUzs(calcResultFee) : '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {bootstrap?.settings?.ownerContactUrl && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold">Bot egasi bilan aloqa</p>
+                  <p className="text-xs text-slate-500">
+                    {bootstrap.settings.ownerName || 'Administrator'}
+                  </p>
+                </div>
+                <a
+                  href={bootstrap.settings.ownerContactUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-emerald-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Bog‘lanish <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Bottom Tab Bar (6 tabs) */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md grid grid-cols-6 md:hidden">
+        {(
+          [
+            ['home', 'Bozor', Home],
+            ['add', 'E’lon', PlusCircle],
+            ['mine', 'Mening', FolderOpen],
+            ['balance', 'Balans', Wallet],
+            ['admins', 'Admin', Shield],
+            ['prices', 'Narx', BadgeDollarSign],
+          ] as const
+        ).map(([k, label, Icon]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setTab(k)}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+              tab === k ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {/* Listing Detail Modal */}
+      <Modal
+        open={Boolean(selectedListing)}
+        title={selectedListing?.title || ''}
+        onClose={() => setSelectedListing(null)}
+        maxWidth="max-w-lg"
+      >
+        {selectedListing && (
+          <div className="space-y-4">
+            <ImageWithFallback src={selectedListing.images[0] || ''} alt={selectedListing.title} className="w-full h-56 rounded-lg object-cover" />
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <span className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {selectedListing.exchangeOnly ? 'Faqat obmen' : formatUzs(selectedListing.priceUzs)}
+              </span>
+              <span className="font-mono text-xs text-slate-500">{selectedListing.listingCode}</span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Google: {selectedListing.googleLinked ? 'Ulangan' : 'Ulanmagan'} · Game Center: {selectedListing.gameCenterLinked ? 'Ulangan' : 'Ulanmagan'} · Obmen: {selectedListing.exchangeAllowed ? 'Mavjud' : 'Yo‘q'}
+            </p>
+            <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{selectedListing.description}</p>
+            {bootstrap?.guarantors && bootstrap.guarantors.length > 0 && (
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-2">
+                <p className="text-xs font-semibold flex items-center gap-1.5">
+                  <Shield className="h-3.5 w-3.5 text-emerald-600" /> Rasmiy garant adminlar
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {bootstrap.guarantors.map((g) => (
+                    <a
+                      key={g.id}
+                      href={g.profileUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      {g.name} ({g.telegramUsername})
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Edit My Listing Modal */}
+      <Modal
+        open={Boolean(editingListing)}
+        title={`E’lonni tahrirlash · ${editingListing?.listingCode || ''}`}
+        onClose={() => setEditingListing(null)}
+      >
+        {editingListing && (
+          <form onSubmit={handleSaveEditListing} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium mb-1">Sarlavha</label>
+              <input
+                required
+                value={editDraft.title}
+                onChange={(e) => setEditDraft((p) => ({ ...p, title: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+            {!editingListing.exchangeOnly && (
+              <div>
+                <label className="block text-xs font-medium mb-1">Narx (so‘m)</label>
+                <input
+                  required
+                  value={editDraft.price}
+                  onChange={(e) => setEditDraft((p) => ({ ...p, price: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+            )}
+            <div className="flex flex-wrap gap-4 text-xs">
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editDraft.googleLinked}
+                  onChange={(e) => setEditDraft((p) => ({ ...p, googleLinked: e.target.checked }))}
+                />
+                Google
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editDraft.gameCenterLinked}
+                  onChange={(e) => setEditDraft((p) => ({ ...p, gameCenterLinked: e.target.checked }))}
+                />
+                Game Center
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={editDraft.exchangeAllowed}
+                  onChange={(e) => setEditDraft((p) => ({ ...p, exchangeAllowed: e.target.checked }))}
+                />
+                Obmen
+              </label>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Izoh</label>
+              <textarea
+                rows={3}
+                value={editDraft.description}
+                onChange={(e) => setEditDraft((p) => ({ ...p, description: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingListing(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-medium"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="submit"
+                disabled={listingActionBusyId === editingListing.id}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+              >
+                Saqlash
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Active 5-Minute Payment Order Modal */}
+      <Modal
+        open={Boolean(activeOrder)}
+        title={`To‘lov buyurtmasi · ${activeOrder?.orderCode || ''}`}
+        onClose={() => setActiveOrder(null)}
+      >
+        {activeOrder &&
+          (() => {
+            const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+            const ss = String(remainingSec % 60).padStart(2, '0');
+            const isOpen = OPEN_PAYMENT_STATUSES.has(activeOrder.status);
+            const adjustment = Number(activeOrder.paymentAdjustmentUzs || 0);
+            const displayPaymentId = activeOrder.paymentId || activeOrder.providerTxId || null;
+            return (
+              <div className="space-y-4">
+                {isOpen && (
+                  <div className="flex items-center justify-between rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <Clock className="h-3.5 w-3.5" /> Qolgan vaqt
+                    </span>
+                    <span className="font-mono text-sm font-bold tabular-nums">
+                      {mm}:{ss}
+                    </span>
+                  </div>
+                )}
+
+                <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2 text-sm">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Karta raqami</span>
+                    <span className="font-mono font-semibold select-all">{activeOrder.cardNumber || '—'}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Karta egasi</span>
+                    <span className="font-medium">{activeOrder.cardHolder || '—'}</span>
+                  </div>
+                  {displayPaymentId && (
+                    <div className="flex justify-between gap-2 text-xs">
+                      <span className="text-slate-500">Payment ID</span>
+                      <span className="font-mono text-slate-700 dark:text-slate-300 select-all">{displayPaymentId}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2 border-t border-slate-200 dark:border-slate-700 pt-2">
+                    <span className="text-slate-500">Aniq to‘lov summasi</span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {formatUzs(activeOrder.uniqueAmountUzs)}
+                    </span>
+                  </div>
+                  {adjustment > 0 && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-snug">
+                      Asosiy summa: {formatUzs(activeOrder.baseAmountUzs || activeOrder.uniqueAmountUzs - adjustment)}. To‘lov to‘qnashuvini oldini olish uchun <strong>+{adjustment} so‘m</strong> qo‘shilgan. Iltimos, aynan <strong>{formatUzs(activeOrder.uniqueAmountUzs)}</strong> o‘tkazing.
+                    </p>
+                  )}
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Holat</span>
+                    <span className={`font-medium ${statusTextColor(activeOrder.status)}`}>
+                      {PAYMENT_STATUS_LABEL[activeOrder.status] || activeOrder.status}
+                    </span>
+                  </div>
+                </div>
+
+                {activeOrder.lastError && (
+                  <div className="rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 p-2.5 text-xs text-rose-700 dark:text-rose-300">
+                    {activeOrder.lastError}
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 shrink-0" /> Buyurtma amal qilish muddati: {formatDateTime(activeOrder.expiresAt)}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={paymentBusy}
+                    onClick={() => void handleCheckPayment(activeOrder.id)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"
+                  >
+                    {paymentBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                    ✅ To‘lov qildim
+                  </button>
+                  {isOpen && (
+                    <button
+                      type="button"
+                      disabled={paymentBusy}
+                      onClick={() => void handleCancelPayment(activeOrder.id)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 px-4 py-2.5 text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-60"
+                    >
+                      🚫 Bekor qilish
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+      </Modal>
+
+      <ToastHost toasts={toasts} onDismiss={dismiss} />
+    </div>
+  );
+}

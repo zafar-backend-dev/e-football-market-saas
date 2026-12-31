@@ -1,0 +1,6 @@
+{
+  "name": "eFootball Market SaaS",
+  "description": "Ko‘p-tenantli eFootball (PES) akkaunt savdo platformasi — Bot Constructor, Super Admin, Client Admin va Telegram WebApp Marketplace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,87 @@
+export function formatUzs(amount: number | null | undefined): string {
+  const num = Number(amount ?? 0);
+  return `${Math.round(num).toLocaleString('uz-UZ').replace(/,/g, ' ')} so‘m`;
+}
+
+export function formatShortDate(value: string | Date | null | undefined): string {
+  if (!value) return '—';
+  const d = typeof value === 'string' ? new Date(value) : value;
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('uz-UZ', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+}
+
+export function formatDateTime(value: string | Date | null | undefined): string {
+  if (!value) return '—';
+  const d = typeof value === 'string' ? new Date(value) : value;
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${formatShortDate(d)} ${d.toLocaleTimeString('uz-UZ', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+}
+
+export const LISTING_STATUS_LABEL: Record<string, string> = {
+  DRAFT: 'Qoralama',
+  PENDING_PAYMENT: 'To‘lov kutilmoqda',
+  PAYMENT_CONFIRMED: 'To‘lov tasdiqlangan',
+  PENDING_MODERATION: 'Moderatsiyada',
+  ACTIVE: 'Faol',
+  REJECTED: 'Rad etilgan',
+  SOLD: 'Sotilgan',
+  EXCHANGED: 'Obmen qilingan',
+  EXPIRED: 'Muddati tugagan',
+  DELETED: 'O‘chirilgan',
+};
+
+export const PAYMENT_STATUS_LABEL: Record<string, string> = {
+  CREATED: 'Yaratilgan',
+  WAITING: 'Kutilmoqda',
+  VERIFYING: 'Tekshirilmoqda',
+  PAID: 'To‘langan',
+  FAILED: 'Xatolik',
+  EXPIRED: 'Muddati tugagan',
+  CANCELLED: 'Bekor qilingan',
+  REFUNDED: 'Qaytarilgan',
+  REVIEW_REQUIRED: 'Tekshiruv talab etiladi',
+};
+
+export const TENANT_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: 'Faol',
+  SUSPENDED: 'To‘xtatilgan',
+  BLOCKED: 'Bloklangan',
+  EXPIRED: 'Muddati tugagan',
+  SETUP_PENDING: 'Sozlash kutilmoqda',
+};
+
+export function statusTextColor(status: string): string {
+  switch (status) {
+    case 'ACTIVE':
+    case 'PAID':
+    case 'COMPLETED':
+    case 'SOLD':
+    case 'EXCHANGED':
+      return 'text-emerald-700 dark:text-emerald-400';
+    case 'PENDING_MODERATION':
+    case 'WAITING':
+    case 'VERIFYING':
+    case 'REVIEW_REQUIRED':
+    case 'SETUP_PENDING':
+    case 'SUSPENDED':
+    case 'PENDING_PAYMENT':
+    case 'RUNNING':
+      return 'text-amber-700 dark:text-amber-400';
+    case 'REJECTED':
+    case 'BLOCKED':
+    case 'FAILED':
+    case 'EXPIRED':
+    case 'CANCELLED':
+    case 'DELETED':
+      return 'text-rose-700 dark:text-rose-400';
+    default:
+      return 'text-slate-600 dark:text-slate-400';
+  }
+}

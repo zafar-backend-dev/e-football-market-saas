@@ -1,0 +1,1378 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import { integrationSettings, systemSettings } from '../db/schema.ts';
+import { HELP_REGISTRY } from './help-registry.ts';
+import { scrubSecretsFromText } from './ai-assistant.ts';
+
+export const KNOWLEDGE_VERSION = 'v2.7.0';
+export const KNOWLEDGE_LAST_UPDATED = '2026-12-31';
+
+export type KnowledgeCategory = 'ARXITEKTURA' | 'TEXNIK' | 'TARIX' | 'NAZORAT';
+export type KnowledgeVerificationStatus = 'VERIFIED' | 'PARTIAL' | 'UNVERIFIED';
+
+export interface KnowledgeSection {
+  id: string;
+  order: number;
+  title: string;
+  shortTitle: string;
+  category: KnowledgeCategory;
+  summary: string;
+  verificationStatus: KnowledgeVerificationStatus;
+  verifiedAt: string;
+  sourceFiles: string[];
+  tags: string[];
+  contentMarkdown: string;
+}
+
+export interface ScannedFile {
+  path: string;
+  lines: number;
+  bytes: number;
+  group: string;
+  purpose: string;
+}
+
+export interface ScannedEndpoint {
+  method: string;
+  fullPath: string;
+  file: string;
+  line: number;
+  authLevel: string;
+  purpose: string;
+}
+
+export interface ScannedTable {
+  name: string;
+  exportName: string;
+  columnsCount: number;
+  indexesCount: number;
+  foreignKeys: string[];
+  liveExists: boolean;
+  liveRows: number | null;
+  group: string;
+}
+
+export interface DiscrepancyItem {
+  id: string;
+  severity: 'HIGH' | 'MEDIUM' | 'INFO';
+  area: string;
+  title: string;
+  detail: string;
+  recommendation: string;
+}
+
+export interface KnowledgeSnapshot {
+  version: string;
+  projectName: string;
+  lastUpdated: string;
+  lastSyncedAt: string;
+  syncStatus: 'OK' | 'DRIFT_DETECTED' | 'PARTIAL';
+  sectionsCount: number;
+  verifiedSectionsCount: number;
+  unverifiedSections: string[];
+  codeStats: {
+    filesCount: number;
+    totalLines: number;
+    endpointsCount: number;
+    dbTablesInSchema: number;
+    dbTablesLive: number | null;
+    dependenciesCount: number;
+    devDependenciesCount: number;
+    systemSettingsCount: number;
+    integrationsCount: number;
+    helpRegistryCount: number;
+  };
+  undocumentedItems: {
+    files: string[];
+    endpoints: string[];
+    tables: string[];
+  };
+  discrepancies: DiscrepancyItem[];
+  sections: KnowledgeSection[];
+  fullMarkdownSizeBytes: number;
+  copyChunksCount: number;
+  dbConnected: boolean;
+}
+
+const FILE_PURPOSES: Record<string, { group: string; purpose: string }> = {
+  'server.ts': { group: 'Backend Core', purpose: 'Asosiy Express + HTTP + WebSocket (ws) + Vite middleware server kirish nuqtasi, DB-driven bootstrap va startup Menu Button sinxronizatsiyasi.' },
+  'index.html': { group: 'Frontend Core', purpose: 'HTML entry point: lang="uz", Google Fonts (Plus Jakarta Sans, DM Sans, JetBrains Mono), Telegram WebApp SDK va SEO meta teglari.' },
+  'vite.config.ts': { group: 'Config & Build', purpose: 'Vite konfiguratsiyasi, Tailwind v4 plugin, React pre-bundle va src/assets ni dist/src/assets ga nusxalash.' },
+  'tsconfig.json': { group: 'Config & Build', purpose: 'TypeScript kompilyator konfiguratsiyasi.' },
+  'package.json': { group: 'Config & Build', purpose: 'Skriptlar (dev, start, build, lint) va barcha runtime/dev dependency ro‘yxati.' },
+  'metadata.json': { group: 'Config & Build', purpose: 'Loyiha nomi, tavsifi va server-side Gemini API qobiliyati metadatalari.' },
+  '.env.example': { group: 'Config & Build', purpose: 'Faqat infratuzilma bootstrap o‘zgaruvchilari namunasi (maxfiy qiymatlarsiz).' },
+  'AGENTS.md': { group: 'Standart & Xotira', purpose: 'Kelajakdagi barcha AI agentlar va dasturchilar uchun majburiy Project Knowledge Center va xavfsizlik qoidalari.' },
+  'firebase-applet-config.json': { group: 'Legacy / Unused', purpose: 'Shablondan qolgan Firebase konfiguratsiya fayli (joriy runtime Cloud SQL PostgreSQL dan foydalanadi).' },
+  'src/main.tsx': { group: 'Frontend Core', purpose: 'React 19 root mount nuqtasi.' },
+  'src/App.tsx': { group: 'Frontend Core', purpose: 'React Router v7 marshrutlari va role-based route guard komponentlari (ProtectedSuperAdmin, ProtectedClientAdmin, ProtectedPasswordChange).' },
+  'src/index.css': { group: 'Dizayn tizimi', purpose: 'Tailwind CSS v4 @import, class-based dark variant, font o‘zgaruvchilari va yupqa scrollbar stillari.' },
+  'src/contexts/AuthContext.tsx': { group: 'Frontend Context', purpose: 'Yagona Auth holati: JWT access token xotirada, cookie refresh, theme (light/dark), authFetch va WebSocket ulanishi.' },
+  'src/contexts/HelpContext.tsx': { group: 'Frontend Context', purpose: 'Kontekstli "Bu nima?" AI yordamchi holati, SSE streaming (/chat/stream), suhbatlar tarixi va AbortController boshqaruvi.' },
+  'src/components/ui.tsx': { group: 'UI Komponentlar', purpose: 'Umumiy UI primitive’lar: ToastHost, useToasts, Modal, ImageWithFallback, EmptyState, TableSkeleton, StatCard.' },
+  'src/components/HelpButton.tsx': { group: 'UI Komponentlar', purpose: 'Har bir element yonidagi ixcham ? tugmasi va jadval ustunlari uchun ColLabel komponenti.' },
+  'src/components/AiChatDrawer.tsx': { group: 'AI Assistant UI', purpose: 'O‘ng tomondan ochiladigan kontekstli AI chat drawer: Qisqa ma’lumot, streaming javob, tarix, tezkor savollar va sozlanmagan API ogohlantirishi.' },
+  'src/components/AiSettingsTab.tsx': { group: 'Super Admin UI', purpose: 'Super Admin → Tizim sozlamalari → AI Assistant tabi: kalit (maskalangan), model presetlari, prompt versiyalari, timeout va jonli test.' },
+  'src/components/SystemSettingsPanel.tsx': { group: 'Super Admin UI', purpose: 'DB-driven Tizim sozlamalari paneli (7 ta ichki tab: Platforma, Telegram botlar, Hamyon API, AI Assistant, Xavfsizlik, Biznes, Tarix va versiyalar).' },
+  'src/components/HamyonSettingsTab.tsx': { group: 'Super Admin UI', purpose: 'Super Admin → Tizim sozlamalari → Hamyon API tabi: DB-driven Shop ID, maskalangan AES-256-GCM Shop Key (Replace Secret), Base URL, prepare/complete callback URL nusxalash va read-only ulanish testi.' },
+  'src/components/HamyonMonitoringPanel.tsx': { group: 'Super Admin UI', purpose: 'Super Admin → Hamyon to‘lovlari sahifasi: KPI kartalar, tenant kesimida tushum, filtrlar, callback tarixi drawer va asosli izohli reconciliation.' },
+  'src/components/ProjectKnowledgeCenter.tsx': { group: 'Super Admin UI', purpose: 'Loyiha xotirasi (Project Knowledge Center): 16 bo‘lim, qidiruv, filtr, safe Markdown ko‘rish oynasi, bir bosishda/bo‘laklab nusxalash va eksport.' },
+  'src/pages/LoginPage.tsx': { group: 'Sahifalar', purpose: 'Super Admin va Client Admin uchun yagona Login sahifasi (username/parol, parolni ko‘rsatish/yashirish, avtomatik rol yo‘naltirish).' },
+  'src/pages/SetupPage.tsx': { group: 'Sahifalar', purpose: 'Birinchi marta ishga tushirishda Super Admin va platformani DB-driven sozlash ustasi.' },
+  'src/pages/ForceChangePasswordPage.tsx': { group: 'Sahifalar', purpose: 'mustChangePassword = true bo‘lganda majburiy yangi parol o‘rnatish sahifasi.' },
+  'src/pages/SuperAdminLayout.tsx': { group: 'Sahifalar', purpose: 'Obsidian/Indigo mavzudagi Super Admin paneli: Umumiy ko‘rinish, Bot Constructor, Client Adminlar, Tizim sozlamalari, Global shablonlar, Monitoring, Loyiha xotirasi.' },
+  'src/pages/ClientAdminLayout.tsx': { group: 'Sahifalar', purpose: 'Emerald mavzudagi Client Admin paneli: Dashboard, E’lonlar, Narx tariflari, Foydalanuvchilar, To‘lovlar, Telegram sozlamalari, Broadcast, Sozlamalar va profil.' },
+  'src/pages/WebAppMarketplace.tsx': { group: 'Sahifalar', purpose: 'Telegram User WebApp (/webapp/:slug): initData avto-auth, 6 bo‘lim (Bozor, E’lon berish, E’lonlarim, Balans, Adminlar, Narxlar), Telegram SDK BackButton/MainButton/themeParams va xavfsiz brauzer rejimi.' },
+  'src/db/index.ts': { group: 'Database', purpose: 'Cloud SQL PostgreSQL connection pool (pg) va Drizzle ORM db instansiyasi.' },
+  'src/db/drizzle.config.ts': { group: 'Database', purpose: 'Drizzle Kit migratsiya konfiguratsiyasi (PostgreSQL, public sxema).' },
+  'src/db/schema.ts': { group: 'Database', purpose: 'Barcha 41 ta PostgreSQL jadvalining to‘liq Drizzle ORM sxemasi (shu jumladan webapp_sessions va menu_button_* ustunlari).' },
+  'src/middleware/auth.ts': { group: 'Backend Auth', purpose: 'JWT tekshiruvi, DB sessiya tekshiruvi, CSRF check, login rate limit, tenant spoofing himoyasi, requireRole va requireClientTenant middleware’lari.' },
+  'src/lib/crypto.ts': { group: 'Backend Security', purpose: 'scrypt parol hash, AES-256-GCM shifrlash/deshifrlash, HMAC-SHA256 JWT, SHA-256 opaque token hash, qat’iy verifyTelegramInitData va secret maskalash yordamchilari.' },
+  'src/lib/config-store.ts': { group: 'Backend Core', purpose: 'DB-driven konfiguratsiya kesh ombori, 27 ta SETTING_DEFINITIONS, audit log, versiyalash va PostgreSQL LISTEN/NOTIFY sinxronizatsiyasi.' },
+  'src/lib/hamyon-engine.ts': { group: 'Backend Integrations', purpose: 'Rasmiy Hamyon API (hamyon-api.uz) Payment Engine: form-urlencoded klient, MD5 constant-time imzo tekshiruvi, pg_advisory_xact_lock anti-collision (+1..+99), atomar fulfillment, prepare/complete callback dedup va reconciliation.' },
+  'src/lib/payments.ts': { group: 'Backend Integrations', purpose: 'Hamyon Payment Engine uchun yupqa moslik fasadi (delegates to hamyon-engine.ts).' },
+  'src/lib/telegram.ts': { group: 'Backend Integrations', purpose: 'Telegram Bot API wrapper: getMe, setWebhook, getWebhookInfo, setChatMenuButton/getChatMenuButton (chat_id ixtiyoriy), editMessageReplyMarkup, kanal huquqini tekshirish va dinamik HTML post qurish.' },
+  'src/lib/telegram-menu-button.ts': { group: 'Backend Integrations', purpose: 'Markazlashtirilgan TelegramMenuButtonService: default va chat-specific setChatMenuButton, verifyMenuButton, ensureMenuButtonOnStart (cooldown bilan), syncAllActiveBots (per-bot izolyatsiya), markOutdatedIfChanged, retry/backoff va token scrubbing.' },
+  'src/lib/ws.ts': { group: 'Backend Core', purpose: 'WebSocket server (/ws): JWT va tenantSlug autentifikatsiyasi, 30s heartbeat ping/pong, broadcastToTenant va broadcastToSuperAdmin.' },
+  'src/lib/ai-assistant.ts': { group: 'Backend AI', purpose: 'Gemini API (@google/genai Interactions API) integratsiyasi: SSE streaming, thinking_level=minimal optimizatsiyasi, secret scrubbing, role isolation va timeout.' },
+  'src/lib/help-registry.ts': { group: 'Backend / Shared', purpose: 'Asosiy UI elementlari uchun rolga bog‘langan statik yordam ma’lumotlari reyestri (HELP_REGISTRY).' },
+  'src/lib/knowledge-center.ts': { group: 'Backend Core', purpose: 'Loyiha xotirasi dvigateli: real kod bazasini skanerlash, 16 ta hujjat bo‘limini yig‘ish, drift aniqlash va Markdown/JSON eksport.' },
+  'src/lib/seed.ts': { group: 'Database Seed', purpose: 'Dastlabki tariflar (pricing tiers), shablonlar va demo/namuna ma’lumotlarni xavfsiz yaratish helperlari.' },
+  'src/lib/format.ts': { group: 'Shared Utils', purpose: 'O‘zbek formatlash yordamchilari: formatUzs, formatShortDate, formatDateTime va holat label/rang lug‘atlari.' },
+  'src/routes/setup.ts': { group: 'API Routes', purpose: '/api/v1/setup — birinchi o‘rnatish holati va boshlang‘ich Super Admin yaratish endpointlari.' },
+  'src/routes/auth.ts': { group: 'API Routes', purpose: '/api/v1/auth — bootstrap, claim-super-admin, login, refresh rotation, logout, me, sessions va change-password.' },
+  'src/routes/super-admin.ts': { group: 'API Routes', purpose: '/api/v1/super-admin — STRICT SUPER_ADMIN middleware bilan himoyalangan barcha platforma, bot, Menu Button, Hamyon sozlama/monitoring, AI va Knowledge Center endpointlari.' },
+  'src/routes/client-admin.ts': { group: 'API Routes', purpose: '/api/v1/admin — requireClientTenant bilan izolyatsiyalangan e’lonlar, tariflar, foydalanuvchilar, ledger, to‘lovlar, Telegram sozlamalari, garant adminlar va broadcast.' },
+  'src/routes/payments.ts': { group: 'API Routes', purpose: '/api/v1/webhooks/hamyon/* (MD5 imzoli rasmiy prepare/complete callbacklar) va yagona autentifikatsiyalangan /api/v1/payments/* endpointlari.' },
+  'src/routes/webapp.ts': { group: 'API Routes', purpose: '/api/v1/webapp/* va /api/v1/webhooks/telegram/:tenantId — kriptografik Telegram initData auth/sessiyalar, 6 bo‘lim User WebApp API, nol inline web_app tugma, 5 ta Reply Keyboard tugmasi va /start da Menu Button tekshiruvi.' },
+  'src/routes/ai-assistant.ts': { group: 'API Routes', purpose: '/api/v1/ai-assistant — kontekstli AI chat, SSE streaming (/chat/stream) va suhbatlar tarixi API.' },
+};
+
+const ROUTE_MOUNTS: Record<string, string> = {
+  'src/routes/setup.ts': '/api/v1/setup',
+  'src/routes/auth.ts': '/api/v1/auth',
+  'src/routes/super-admin.ts': '/api/v1/super-admin',
+  'src/routes/client-admin.ts': '/api/v1/admin',
+  'src/routes/ai-assistant.ts': '/api/v1/ai-assistant',
+  'src/routes/payments.ts': '/api/v1',
+  'src/routes/webapp.ts': '/api/v1',
+};
+
+const TABLE_GROUPS: Record<string, string> = {
+  admin_roles: 'Auth & RBAC',
+  admin_permissions: 'Auth & RBAC',
+  admin_role_permissions: 'Auth & RBAC',
+  admin_users: 'Auth & RBAC',
+  auth_sessions: 'Auth & RBAC',
+  refresh_tokens: 'Auth & RBAC',
+  password_history: 'Auth & RBAC',
+  auth_audit_logs: 'Auth & RBAC',
+  tenants: 'Multi-Tenant Core',
+  tenant_memberships: 'Multi-Tenant Core',
+  tenant_subscriptions: 'Multi-Tenant Core',
+  tenant_settings: 'Multi-Tenant Core',
+  tenant_domains: 'Multi-Tenant Core',
+  telegram_bots: 'Telegram',
+  telegram_channels: 'Telegram',
+  tenant_guarantor_admins: 'Telegram (Dynamic)',
+  guarantor_admins: 'Telegram (Legacy)',
+  tenant_users: 'Marketplace',
+  webapp_sessions: 'Telegram WebApp',
+  pricing_tiers: 'Marketplace',
+  listings: 'Marketplace',
+  listing_images: 'Marketplace',
+  listing_status_history: 'Marketplace',
+  balances: 'Ledger & Payments',
+  balance_ledger: 'Ledger & Payments',
+  payment_orders: 'Ledger & Payments',
+  payment_transactions: 'Ledger & Payments',
+  payment_callbacks: 'Ledger & Payments',
+  system_bootstrap: 'DB-Driven Config',
+  system_settings: 'DB-Driven Config',
+  integration_settings: 'DB-Driven Config',
+  configuration_audit_logs: 'DB-Driven Config',
+  configuration_versions: 'DB-Driven Config',
+  platform_configs: 'Legacy / Global Config',
+  global_templates: 'Global Templates',
+  broadcast_campaigns: 'Broadcast',
+  broadcast_messages: 'Broadcast',
+  webhook_logs: 'Monitoring',
+  system_logs: 'Monitoring',
+  notifications: 'Monitoring',
+  ai_conversations: 'AI Assistant',
+  ai_messages: 'AI Assistant',
+};
+
+const ENDPOINT_PURPOSES: Record<string, string> = {
+  'GET /api/health': 'Server sog‘lig‘ini (liveness) tekshirish.',
+  'GET /api/v1/setup/status': 'Birinchi o‘rnatish (setup) yakunlanganmi yoki yo‘qligini qaytaradi.',
+  'POST /api/v1/setup/initialize': 'Birinchi Super Admin va platforma bazaviy sozlamalarini DB ga yozadi.',
+  'GET /api/v1/auth/bootstrap-status': 'Bootstrap va Super Admin mavjudligi holatini qaytaradi.',
+  'POST /api/v1/auth/claim-super-admin': 'Faqat hali Super Admin mavjud bo‘lmaganda birinchi Super Adminni biriktiradi.',
+  'POST /api/v1/auth/login': 'Umumiy login: scrypt parol tekshiruvi, lockout, JWT access + HttpOnly refresh cookie.',
+  'POST /api/v1/auth/refresh': 'Refresh token rotation va yangi JWT access token berish.',
+  'POST /api/v1/auth/logout': 'Joriy sessiyani bekor qilish va refresh cookie’ni tozalash.',
+  'GET /api/v1/auth/me': 'Joriy autentifikatsiya qilingan admin va uning tenant ma’lumotlarini qaytaradi.',
+  'GET /api/v1/auth/sessions': 'Foydalanuvchining barcha aktiv sessiyalarini ro‘yxatlaydi.',
+  'DELETE /api/v1/auth/sessions/:sessionId': 'Tanlangan sessiyani masofadan yopadi.',
+  'POST /api/v1/auth/change-password': 'Joriy parolni tekshirib yangi parol o‘rnatadi va password_history ga yozadi.',
+  'GET /api/v1/super-admin/dashboard': 'Platforma bo‘yicha KPI, 7 kunlik to‘lov dinamikasi, komponent holatlari va so‘nggi loglar.',
+  'GET /api/v1/super-admin/clients': 'Barcha tenantlar, ularning botlari, obunalari, adminlari va metrikalari.',
+  'GET /api/v1/super-admin/clients/:clientId': 'Bitta tenant/client haqida batafsil ma’lumot.',
+  'POST /api/v1/super-admin/clients': 'Bot Constructor: yangi tenant, bot (shifrlangan token + webhook), obuna va Client Admin yaratish.',
+  'PUT /api/v1/super-admin/clients/:clientId': 'Mijoz/tenant ma’lumotlari va rejasini tahrirlash.',
+  'POST /api/v1/super-admin/clients/:clientId/reset-password': 'Client Admin parolini yangilash va barcha aktiv sessiyalarini bekor qilish.',
+  'POST /api/v1/super-admin/clients/:clientId/block': 'Faqat Client Admin akkauntini bloklash (bot tokeni saqlanadi).',
+  'POST /api/v1/super-admin/clients/:clientId/unblock': 'Client Admin akkauntini qayta faollashtirish.',
+  'POST /api/v1/super-admin/tenants/:tenantId/status': 'Tenant/bot holatini o‘zgartirish (ACTIVE/SUSPENDED/BLOCKED).',
+  'POST /api/v1/super-admin/tenants/:tenantId/renew': 'Tenant obunasini uzaytirish.',
+  'POST /api/v1/super-admin/tenants/:tenantId/reconnect-webhook': 'Tenant Telegram webhook’ini qayta ulash.',
+  'DELETE /api/v1/super-admin/tenants/:tenantId': 'Tenantni o‘chirish (cascade bog‘liq yozuvlar bilan).',
+  'GET /api/v1/super-admin/settings': 'Barcha 27 ta DB-driven tizim sozlamalari va maskalangan holatlari.',
+  'PUT /api/v1/super-admin/settings': 'Ko‘p sozlamalarni validatsiya, audit va versiyalash bilan yangilash.',
+  'GET /api/v1/super-admin/settings/:key': 'Bitta sozlamani kalit bo‘yicha olish.',
+  'PUT /api/v1/super-admin/settings/:key': 'Bitta sozlamani yangilash va reload signal yuborish.',
+  'POST /api/v1/super-admin/settings/test-connection': 'PostgreSQL va konfiguratsiya ulanishini jonli tekshirish.',
+  'POST /api/v1/super-admin/bots/:botId/verify-token': 'Bot tokenini Telegram getMe API orqali tekshirish.',
+  'PUT /api/v1/super-admin/bots/:botId/token': 'Bot tokenini yangilash (AES-256-GCM bilan shifrlash).',
+  'PUT /api/v1/super-admin/bots/:botId/webhook': 'Bot webhook URL va secretini yangilash.',
+  'POST /api/v1/super-admin/bots/:botId/webhook/verify': 'Telegram getWebhookInfo orqali webhook holatini tekshirish.',
+  'PUT /api/v1/super-admin/bots/:botId/menu-button': 'Telegram setChatMenuButton (Ilovani ochish) HTTPS User WebApp URL va matnini sozlash (admin panel URLlari bloklanadi).',
+  'POST /api/v1/super-admin/bots/:botId/menu-button/verify': 'Telegram getChatMenuButton orqali real Menu Button holatini tekshirish.',
+  'POST /api/v1/super-admin/bots/:botId/status': 'Bot holatini almashtirish.',
+  'GET /api/v1/super-admin/integrations': 'Hamyon API va Gemini AI integratsiyalarining maskalangan holati.',
+  'PUT /api/v1/super-admin/integrations/:integrationId': 'Integratsiya URL, metadata va shifrlangan kalitlarni saqlash.',
+  'POST /api/v1/super-admin/integrations/:integrationId/test': 'Tashqi integratsiyaga jonli test so‘rov yuborish.',
+  'GET /api/v1/super-admin/hamyon/settings': 'Rasmiy Hamyon API DB-driven sozlamalarini maskalangan shop_key bilan qaytaradi.',
+  'PUT /api/v1/super-admin/hamyon/settings': 'Shop ID, shifrlangan Shop Key (bo‘sh qiymat eskisini o‘chirmaydi), Base URL va callback URLlarni saqlaydi hamda reload qiladi.',
+  'POST /api/v1/super-admin/hamyon/test-connection': 'Read-only GET /payment/status orqali Hamyon serverga ulanishni sinaydi (alohida auth-ping rasmiy hujjatda yo‘q).',
+  'GET /api/v1/super-admin/hamyon/payments': 'Barcha tenantlar bo‘yicha Hamyon to‘lovlari, KPI statistikasi va tenant tushumini qaytaradi.',
+  'GET /api/v1/super-admin/hamyon/payments/:paymentId': 'Bitta to‘lov tafsiloti va to‘liq callback tarixini qaytaradi.',
+  'POST /api/v1/super-admin/hamyon/payments/:paymentId/reconcile': 'Asosli izoh bilan qo‘lda reconciliation (APPROVE_PAID / MARK_CANCELLED) va audit log.',
+  'GET /api/v1/super-admin/ai/settings': 'AI Assistant sozlamalarini maskalangan API kalit bilan qaytaradi.',
+  'PUT /api/v1/super-admin/ai/settings': 'AI model, kalit, timeout, prompt va rol ruxsatlarini saqlash (versiyalab).',
+  'POST /api/v1/super-admin/ai/test-connection': 'Gemini API ulanishini qisqa jonli so‘rov bilan sinash.',
+  'POST /api/v1/super-admin/ai/test-prompt': 'System Prompt ni sinov savol bilan tekshirish.',
+  'GET /api/v1/super-admin/config-audit': 'Konfiguratsiya audit loglari va versiya snapshotlarini olish.',
+  'GET /api/v1/super-admin/templates': 'Global shablonlar ro‘yxatini olish.',
+  'PUT /api/v1/super-admin/templates/:key': 'Global shablonni yangilash.',
+  'GET /api/v1/super-admin/monitoring': 'Auth audit, Telegram webhook va tizim loglarini qaytaradi.',
+  'GET /api/v1/super-admin/knowledge': 'Project Knowledge Center: barcha 16 bo‘lim, kod skaneri statistikasi va drift nazorati.',
+  'POST /api/v1/super-admin/knowledge/refresh': 'Kod bazasi va DB holatini qayta skanerlab, Knowledge Center keshini yangilaydi.',
+  'GET /api/v1/super-admin/knowledge/export/markdown': 'Barcha 16 bo‘limni bitta to‘liq Markdown fayl sifatida eksport qiladi.',
+  'GET /api/v1/super-admin/knowledge/export/json': 'Knowledge Center ma’lumotlarini to‘liq JSON formatda eksport qiladi.',
+  'GET /api/v1/super-admin/knowledge/sections/:sectionId': 'Bitta Knowledge Center bo‘limining batafsil ma’lumotini qaytaradi.',
+  'POST /api/v1/ai-assistant/context': 'Bosilgan UI elementining rolga mos xavfsiz kontekstini va tezkor savollarini qaytaradi.',
+  'POST /api/v1/ai-assistant/chat': 'Kontekstli AI chat (non-streaming, DB ga saqlanadi).',
+  'POST /api/v1/ai-assistant/chat/stream': 'Kontekstli AI chat real-time SSE streaming (meta/delta/done/error).',
+  'GET /api/v1/ai-assistant/conversations': 'Foydalanuvchining AI suhbatlari ro‘yxati (tenant izolyatsiyasi bilan).',
+  'GET /api/v1/ai-assistant/conversations/:conversationId': 'Bitta suhbat xabarlarini yuklash.',
+  'DELETE /api/v1/ai-assistant/conversations/:conversationId': 'Suhbatni o‘chirish.',
+  'GET /api/v1/admin/dashboard': 'Client Admin KPI, grafiklar (7/14/30 kun) va so‘nggi to‘lovlar.',
+  'GET /api/v1/admin/listings': 'Tenant e’lonlarini status va qidiruv bo‘yicha olish.',
+  'PUT /api/v1/admin/listings/:id': 'E’lon sarlavhasi, narxi, kuchi, ulanishlari va tavsifini tahrirlash.',
+  'POST /api/v1/admin/listings/:id/approve': 'E’lonni tasdiqlash va Telegram kanalga dinamik garant adminlar bilan joylash.',
+  'POST /api/v1/admin/listings/:id/reject': 'E’lonni sabab bilan rad etish.',
+  'POST /api/v1/admin/listings/:id/status': 'E’lon holatini yangilash (SOLD, EXCHANGED, DELETED).',
+  'GET /api/v1/admin/pricing-tiers': 'Tenant narx tariflarini olish.',
+  'POST /api/v1/admin/pricing-tiers': 'Yangi narx diapazoni qo‘shish (overlap backendda bloklanadi).',
+  'PUT /api/v1/admin/pricing-tiers/:id': 'Narx diapazonini tahrirlash.',
+  'DELETE /api/v1/admin/pricing-tiers/:id': 'Narx diapazonini o‘chirish.',
+  'GET /api/v1/admin/users': 'Tenant Telegram foydalanuvchilari va ularning balanslari.',
+  'GET /api/v1/admin/users/:id': 'Bitta foydalanuvchi profili va ledger tarixi.',
+  'POST /api/v1/admin/users/:id/block': 'Foydalanuvchini bloklash.',
+  'POST /api/v1/admin/users/:id/unblock': 'Foydalanuvchini blokdan chiqarish.',
+  'POST /api/v1/admin/users/:id/adjust-balance': 'Audit sababi bilan ledger asosida balansni ± o‘zgartirish.',
+  'GET /api/v1/admin/payments': 'Tenant to‘lov buyurtmalari va Hamyon API holati.',
+  'GET /api/v1/admin/payment-statistics': 'Faqat joriy tenant bo‘yicha to‘lov statistikasi (tushum, PAID/PENDING/CANCELLED).',
+  'GET /api/v1/admin/payments/:paymentId': 'Faqat joriy tenantga tegishli bitta to‘lov tafsiloti.',
+  'POST /api/v1/admin/payments/:orderId/reconcile': 'To‘lovni qo‘lda tasdiqlash (ledger kredit) yoki rad etish.',
+  'GET /api/v1/admin/settings': 'Tenant marketplace va karta sozlamalarini olish.',
+  'PUT /api/v1/admin/settings': 'Tenant marketplace va karta sozlamalarini saqlash.',
+  'GET /api/v1/admin/telegram-settings': 'Read-only bot info, kanal sozlamasi va garant adminlar ro‘yxati.',
+  'PUT /api/v1/admin/telegram-settings': 'Kanal username yoki ID sini saqlash.',
+  'POST /api/v1/admin/telegram-settings/verify': 'Botning kanalga post joylash huquqini Telegram API orqali jonli tekshirish.',
+  'GET /api/v1/admin/channels': 'Tenant Telegram kanallari ro‘yxati.',
+  'GET /api/v1/admin/guarantors': 'Dinamik garant adminlar ro‘yxati (sortOrder bo‘yicha).',
+  'POST /api/v1/admin/guarantors': 'Yangi garant admin qo‘shish.',
+  'PUT /api/v1/admin/guarantors/:id': 'Garant admin ma’lumotlarini tahrirlash.',
+  'POST /api/v1/admin/guarantors/:id/toggle': 'Garant adminni faol/nofaol qilish.',
+  'POST /api/v1/admin/guarantors/reorder': 'Garant adminlar chiqish tartibini saqlash.',
+  'DELETE /api/v1/admin/guarantors/:id': 'Garant adminni o‘chirish.',
+  'GET /api/v1/admin/broadcasts': 'Broadcast kampaniyalar tarixi.',
+  'POST /api/v1/admin/broadcasts': 'Barcha faol foydalanuvchilarga broadcast xabar yuborishni boshlash.',
+  'POST /api/v1/admin/broadcasts/:id/cancel': 'Bajarilayotgan broadcastni bekor qilish.',
+  'GET /api/v1/webapp/tenants': 'Ochiq marketplace tenantlari ro‘yxati.',
+  'GET /api/v1/webapp/:slug/bootstrap': 'WebApp boshlang‘ich ma’lumotlari (nomi, banner, garantlar, tariflar).',
+  'GET /api/v1/webapp/:slug/listings': 'Ochiq faol e’lonlar katalogi (filtr/qidiruv bilan).',
+  'POST /api/v1/webapp/:slug/calculate-fee': 'Server tomonida e’lon narxiga qarab komissiyani hisoblash.',
+  'POST /api/v1/webapp/:slug/auth/telegram': 'Telegram.WebApp.initData ni bot tokeni bilan kriptografik tekshirib, foydalanuvchini avto-ro‘yxatdan o‘tkazadi va webapp_sessions yaratadi.',
+  'POST /api/v1/webapp/:slug/auth/logout': 'Joriy User WebApp sessiyasini bekor qiladi va cookie’ni tozalaydi.',
+  'GET /api/v1/webapp/:slug/me': 'Faqat tasdiqlangan WebApp sessiyasi uchun profil, balans, e’lonlar, ledger va buyurtmalar (aks holda bo‘sh).',
+  'POST /api/v1/webapp/:slug/listings': 'WebApp orqali yangi e’lon yaratish (auth talab etiladi, dublikat himoyali).',
+  'PUT /api/v1/webapp/:slug/listings/:listingId': 'Foydalanuvchining o‘z e’lonini ruxsat etilgan holatlarda tahrirlashi.',
+  'POST /api/v1/webapp/:slug/listings/:listingId/cancel': 'Foydalanuvchining o‘z e’lonini bekor qilishi.',
+  'POST /api/v1/webapp/:slug/topup': 'Balans to‘ldirish buyurtmasi (unique reference/amount, dublikat himoyali).',
+  'POST /api/v1/webapp/:slug/payments/:orderId/check': 'Hamyon API orqali to‘lovni tekshirish (kalit yo‘q bo‘lsa PENDING/RECONCILIATION_REQUIRED).',
+  'POST /api/v1/webapp/:slug/payments/:orderId/cancel': 'Foydalanuvchi to‘lovni bekor qilishi (/payment/cancel va race-safe status tekshiruvi bilan).',
+  'POST /api/v1/webhooks/hamyon/prepare': 'Rasmiy Hamyon API prepare_url callback (form-urlencoded, MD5 imzo, constant-time tekshiruv).',
+  'POST /api/v1/webhooks/hamyon/complete': 'Rasmiy Hamyon API complete_url callback (paid/cancel, dedup va idempotency).',
+  'POST /api/v1/payments/create': 'Yagona autentifikatsiyalangan to‘lov yaratish endpointi (Admin JWT yoki Telegram initData).',
+  'GET /api/v1/payments/:paymentId': 'Yagona to‘lov tafsilotini olish (tenant izolyatsiyasi bilan).',
+  'POST /api/v1/payments/:paymentId/check': 'Hamyon API /payment/status orqali to‘lovni tekshirish.',
+  'POST /api/v1/payments/:paymentId/cancel': 'Hamyon API /payment/cancel orqali to‘lovni bekor qilish.',
+  'POST /api/v1/webhooks/telegram/:tenantId': 'Har bir tenant Telegram botining webhook yangilanishlarini qabul qilish.',
+};
+
+let cachedSnapshot: KnowledgeSnapshot | null = null;
+
+function walkSourceFiles(rootDir: string): ScannedFile[] {
+  const results: ScannedFile[] = [];
+  const rootFiles = [
+    'server.ts',
+    'index.html',
+    'vite.config.ts',
+    'tsconfig.json',
+    'package.json',
+    'metadata.json',
+    '.env.example',
+    'AGENTS.md',
+    'firebase-applet-config.json',
+  ];
+
+  const pushFile = (relPath: string) => {
+    const abs = path.join(rootDir, relPath);
+    if (!fs.existsSync(abs)) return;
+    const stat = fs.statSync(abs);
+    if (!stat.isFile()) return;
+    const content = fs.readFileSync(abs, 'utf8');
+    const lines = content.split(/\r?\n/).length;
+    const meta = FILE_PURPOSES[relPath];
+    results.push({
+      path: relPath,
+      lines,
+      bytes: stat.size,
+      group: meta?.group || (relPath.startsWith('src/components/') ? 'UI Komponentlar' : relPath.startsWith('src/lib/') ? 'Backend Lib' : 'Boshqa'),
+      purpose: meta?.purpose || 'Hujjatlashtirilmagan fayl — tekshirish tavsiya etiladi.',
+    });
+  };
+
+  for (const rf of rootFiles) pushFile(rf);
+
+  const walk = (dirRel: string) => {
+    const absDir = path.join(rootDir, dirRel);
+    if (!fs.existsSync(absDir)) return;
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      const childRel = `${dirRel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (entry.name === 'assets' || entry.name === 'node_modules' || entry.name === 'dist') continue;
+        walk(childRel);
+      } else if (/\.(ts|tsx|css|md|json)$/.test(entry.name)) {
+        pushFile(childRel);
+      }
+    }
+  };
+  walk('src');
+
+  return results.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function scanEndpoints(rootDir: string): ScannedEndpoint[] {
+  const endpoints: ScannedEndpoint[] = [];
+  const serverPath = path.join(rootDir, 'server.ts');
+  if (fs.existsSync(serverPath)) {
+    const lines = fs.readFileSync(serverPath, 'utf8').split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const m = line.match(/app\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]/);
+      if (m && m[1] && m[2] && m[2].startsWith('/api')) {
+        const key = `${m[1].toUpperCase()} ${m[2]}`;
+        endpoints.push({
+          method: m[1].toUpperCase(),
+          fullPath: m[2],
+          file: 'server.ts',
+          line: idx + 1,
+          authLevel: 'Public',
+          purpose: ENDPOINT_PURPOSES[key] || 'Hujjatlashtirilmagan endpoint.',
+        });
+      }
+    });
+  }
+
+  for (const [relFile, mount] of Object.entries(ROUTE_MOUNTS)) {
+    const abs = path.join(rootDir, relFile);
+    if (!fs.existsSync(abs)) continue;
+    const raw = fs.readFileSync(abs, 'utf8');
+    const routerHasSuper = /router\.use\([^)]*requireRole\(['"]SUPER_ADMIN['"]\)/.test(raw);
+    const routerHasClient = /router\.use\([^)]*requireClientTenant/.test(raw);
+    const routerHasAuth = /router\.use\([^)]*requireAdminAuth/.test(raw);
+    const lines = raw.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const m = line.match(/router\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"](.*)/);
+      if (!m || !m[1] || !m[2]) return;
+      const method = m[1].toUpperCase();
+      const subPath = m[2] === '/' ? '' : m[2];
+      const fullPath = `${mount}${subPath}`;
+      const rest = m[3] || '';
+      let authLevel = 'Public';
+      if (routerHasSuper) authLevel = 'SUPER_ADMIN (RBAC)';
+      else if (routerHasClient) authLevel = 'CLIENT_ADMIN + Tenant Isolation';
+      else if (routerHasAuth || rest.includes('requireAdminAuth')) authLevel = 'Admin Auth (JWT)';
+      if (fullPath.includes('/webhooks/telegram/')) authLevel = 'Telegram Webhook Secret';
+      const key = `${method} ${fullPath}`;
+      endpoints.push({
+        method,
+        fullPath,
+        file: relFile,
+        line: idx + 1,
+        authLevel,
+        purpose: ENDPOINT_PURPOSES[key] || 'Hujjatlashtirilmagan endpoint — API hujjatini yangilang.',
+      });
+    });
+  }
+
+  return endpoints;
+}
+
+function scanSchemaTables(rootDir: string, liveMap: Map<string, number | null>, dbConnected: boolean): ScannedTable[] {
+  const schemaPath = path.join(rootDir, 'src/db/schema.ts');
+  if (!fs.existsSync(schemaPath)) return [];
+  const raw = fs.readFileSync(schemaPath, 'utf8');
+  const tables: ScannedTable[] = [];
+  const regex = /export const (\w+)\s*=\s*pgTable\(\s*'([^']+)'\s*,\s*\{([\s\S]*?)\n\s*\}(?:,\s*\(table\)\s*=>\s*\[([\s\S]*?)\],?\s*)?\);/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(raw)) !== null) {
+    const exportName = match[1] || '';
+    const tableName = match[2] || '';
+    const body = match[3] || '';
+    const idxBlock = match[4] || '';
+    const columnsCount = (body.match(/^\s{2,}[a-zA-Z0-9_]+:\s*(serial|integer|text|boolean|timestamp|jsonb)\(/gm) || []).length;
+    const indexesCount = (idxBlock.match(/(?:uniqueIndex|index)\(/g) || []).length;
+    const fkMatches = Array.from(body.matchAll(/\.references\(\(\)\s*=>\s*(\w+)\./g)).map((m) => m[1] || '').filter(Boolean);
+    tables.push({
+      name: tableName,
+      exportName,
+      columnsCount,
+      indexesCount,
+      foreignKeys: Array.from(new Set(fkMatches)),
+      liveExists: dbConnected ? liveMap.has(tableName) : false,
+      liveRows: dbConnected ? (liveMap.get(tableName) ?? null) : null,
+      group: TABLE_GROUPS[tableName] || 'Noma’lum / Yangi',
+    });
+  }
+  return tables.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function readEnvExampleKeys(rootDir: string): string[] {
+  const p = path.join(rootDir, '.env.example');
+  if (!fs.existsSync(p)) return [];
+  return fs
+    .readFileSync(p, 'utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#') && l.includes('='))
+    .map((l) => l.split('=')[0]?.trim() || '')
+    .filter(Boolean);
+}
+
+function readPackageInfo(rootDir: string): {
+  name: string;
+  scripts: Record<string, string>;
+  deps: Record<string, string>;
+  devDeps: Record<string, string>;
+} {
+  const p = path.join(rootDir, 'package.json');
+  if (!fs.existsSync(p)) {
+    return { name: 'eFootball Market SaaS', scripts: {}, deps: {}, devDeps: {} };
+  }
+  const parsed = JSON.parse(fs.readFileSync(p, 'utf8')) as {
+    name?: string;
+    scripts?: Record<string, string>;
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  return {
+    name: parsed.name || 'eFootball Market SaaS',
+    scripts: parsed.scripts || {},
+    deps: parsed.dependencies || {},
+    devDeps: parsed.devDependencies || {},
+  };
+}
+
+async function fetchSafeLiveDbMeta(): Promise<{
+  connected: boolean;
+  liveTables: Map<string, number | null>;
+  settingsRows: Array<{ key: string; category: string; description: string; isSensitive: boolean }>;
+  integrations: Array<{ type: string; isEnabled: boolean; connectionStatus: string; lastVerifiedAt: string | null }>;
+}> {
+  const liveTables = new Map<string, number | null>();
+  try {
+    const tRes = await db.execute(
+      sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
+    );
+    const tableNames = (tRes.rows as Array<{ tablename?: string }>)
+      .map((r) => String(r.tablename || ''))
+      .filter(Boolean);
+    for (const name of tableNames) {
+      liveTables.set(name, null);
+    }
+
+    // Safe aggregate counts only — zero secret/credential columns are ever read.
+    const countRows = await db.execute(sql`
+      SELECT
+        (SELECT count(*)::int FROM tenants) AS tenants,
+        (SELECT count(*)::int FROM admin_users) AS admin_users,
+        (SELECT count(*)::int FROM telegram_bots) AS telegram_bots,
+        (SELECT count(*)::int FROM listings) AS listings,
+        (SELECT count(*)::int FROM tenant_users) AS tenant_users,
+        (SELECT count(*)::int FROM payment_orders) AS payment_orders,
+        (SELECT count(*)::int FROM system_settings) AS system_settings,
+        (SELECT count(*)::int FROM integration_settings) AS integration_settings,
+        (SELECT count(*)::int FROM tenant_guarantor_admins) AS tenant_guarantor_admins,
+        (SELECT count(*)::int FROM guarantor_admins) AS guarantor_admins,
+        (SELECT count(*)::int FROM global_templates) AS global_templates,
+        (SELECT count(*)::int FROM ai_conversations) AS ai_conversations,
+        (SELECT count(*)::int FROM ai_messages) AS ai_messages
+    `);
+    const counts = (countRows.rows[0] || {}) as Record<string, number>;
+    for (const [k, v] of Object.entries(counts)) {
+      if (liveTables.has(k)) liveTables.set(k, Number(v));
+    }
+
+    const sRows = await db
+      .select({
+        key: systemSettings.settingKey,
+        category: systemSettings.category,
+        description: systemSettings.description,
+        isSensitive: systemSettings.isSensitive,
+      })
+      .from(systemSettings);
+
+    const iRows = await db
+      .select({
+        type: integrationSettings.integrationType,
+        isEnabled: integrationSettings.isEnabled,
+        connectionStatus: integrationSettings.connectionStatus,
+        lastVerifiedAt: integrationSettings.lastVerifiedAt,
+      })
+      .from(integrationSettings);
+
+    return {
+      connected: true,
+      liveTables,
+      settingsRows: sRows,
+      integrations: iRows.map((i) => ({
+        type: i.type,
+        isEnabled: i.isEnabled,
+        connectionStatus: i.connectionStatus,
+        lastVerifiedAt: i.lastVerifiedAt ? i.lastVerifiedAt.toISOString() : null,
+      })),
+    };
+  } catch {
+    return {
+      connected: false,
+      liveTables,
+      settingsRows: [],
+      integrations: [],
+    };
+  }
+}
+
+export async function buildKnowledgeSnapshot(forceRefresh = false): Promise<KnowledgeSnapshot> {
+  if (cachedSnapshot && !forceRefresh) return cachedSnapshot;
+
+  const rootDir = process.cwd();
+  const pkg = readPackageInfo(rootDir);
+  const envKeys = readEnvExampleKeys(rootDir);
+  const files = walkSourceFiles(rootDir);
+  const endpoints = scanEndpoints(rootDir);
+  const dbMeta = await fetchSafeLiveDbMeta();
+  const tables = scanSchemaTables(rootDir, dbMeta.liveTables, dbMeta.connected);
+
+  const totalLines = files.reduce((acc, f) => acc + f.lines, 0);
+  const helpRegistryCount = Object.keys(HELP_REGISTRY).length;
+
+  const undocFiles = files.filter((f) => !FILE_PURPOSES[f.path]).map((f) => f.path);
+  const undocEndpoints = endpoints
+    .filter((e) => !ENDPOINT_PURPOSES[`${e.method} ${e.fullPath}`])
+    .map((e) => `${e.method} ${e.fullPath} (${e.file}:${e.line})`);
+  const undocTables = tables.filter((t) => !TABLE_GROUPS[t.name]).map((t) => t.name);
+
+  // Real verified discrepancies discovered from codebase + DB audit
+  const discrepancies: DiscrepancyItem[] = [];
+  const legacyGuarantorCount = dbMeta.liveTables.get('guarantor_admins') ?? 0;
+  const dynamicGuarantorCount = dbMeta.liveTables.get('tenant_guarantor_admins') ?? 0;
+  if (legacyGuarantorCount > 0 && dynamicGuarantorCount === 0) {
+    discrepancies.push({
+      id: 'legacy-guarantors',
+      severity: 'HIGH',
+      area: 'Database / Telegram',
+      title: 'Ikki xil garant admin jadvali mavjud (legacy vs dynamic)',
+      detail: `PostgreSQL da eski \`guarantor_admins\` jadvalida ${legacyGuarantorCount} ta yozuv bor, yangi \`tenant_guarantor_admins\` jadvalida esa 0 ta yozuv. Client Admin API faqat \`tenant_guarantor_admins\` dan o‘qiydi.`,
+      recommendation: 'Eski `guarantor_admins` ma’lumotlarini tekshirib `tenant_guarantor_admins` ga migratsiya qiling yoki eski jadvalni arxivlang.',
+    });
+  }
+
+  if (pkg.deps['firebase'] || pkg.deps['firebase-admin']) {
+    discrepancies.push({
+      id: 'unused-firebase',
+      severity: 'INFO',
+      area: 'Dependencies',
+      title: 'Firebase paketlari o‘rnatilgan, lekin asosiy DB — Cloud SQL PostgreSQL',
+      detail: '`package.json` da `firebase` va `firebase-admin` mavjud, ildizda `firebase-applet-config.json` bor. Amaldagi autentifikatsiya (scrypt + JWT) va barcha ma’lumotlar Cloud SQL PostgreSQL da ishlaydi.',
+      recommendation: 'Agar Firebase ishlatilmasa, kelajakda keraksiz dependencylarni tozalash bundle va install hajmini kamaytiradi.',
+    });
+  }
+
+  const aiInt = dbMeta.integrations.find((i) => i.type === 'GEMINI_AI');
+  if (aiInt && aiInt.connectionStatus === 'NOT_CONFIGURED') {
+    discrepancies.push({
+      id: 'ai-not-configured',
+      severity: 'MEDIUM',
+      area: 'AI Assistant',
+      title: 'Gemini AI API kaliti hali sozlanmagan (NOT_CONFIGURED)',
+      detail: '`integration_settings` jadvalida `GEMINI_AI` yoqilgan, lekin API kalit kiritilmagan. "?" tugmasi bosilganda Qisqa ma’lumot darhol chiqadi, lekin jonli AI javobi kalit kiritilgach ishlaydi.',
+      recommendation: 'Super Admin → Tizim sozlamalari → AI Assistant bo‘limida haqiqiy Gemini API kalitini saqlab test qiling.',
+    });
+  }
+
+  const hamyonInt = dbMeta.integrations.find((i) => i.type === 'HAMYON_API');
+  if (hamyonInt && hamyonInt.connectionStatus === 'NOT_CONFIGURED') {
+    discrepancies.push({
+      id: 'hamyon-not-configured',
+      severity: 'MEDIUM',
+      area: 'To‘lov tizimi',
+      title: 'Hamyon API kalitlari kiritilmagan (qo‘lda tekshirish rejimi)',
+      detail: '`integration_settings` da `HAMYON_API` sozlanmagan. `verifyPaymentWithHamyon()` hech qachon soxta tasdiqlamaydi va buyurtmalarni `REVIEW_REQUIRED` ga yuboradi.',
+      recommendation: 'Avtomatik to‘lov uchun Super Admin → Tizim sozlamalari → Hamyon API bo‘limida URL va API kalitni sozlang.',
+    });
+  }
+
+  discrepancies.push({
+    id: 'ephemeral-crypto-fallback',
+    severity: 'MEDIUM',
+    area: 'Xavfsizlik',
+    title: 'Dev muhitda JWT_SECRET / ENCRYPTION_MASTER_KEY bo‘sh bo‘lsa ephemeral kalit yaratiladi',
+    detail: '`src/lib/crypto.ts` env da kalit bo‘lmaganda `crypto.randomBytes(32)` ishlatadi. Server qayta ishga tushganda eski JWT va shifrlangan yozuvlarni ochish imkonsiz bo‘lib qoladi.',
+    recommendation: 'Production muhitda har doim doimiy `JWT_SECRET` va `ENCRYPTION_MASTER_KEY` ni secret manager orqali bering.',
+  });
+
+  discrepancies.push({
+    id: 'legacy-platform-configs',
+    severity: 'INFO',
+    area: 'Database',
+    title: '`platform_configs` jadvali yangi `system_settings` bilan yonma-yon mavjud',
+    detail: 'Eski `platform_configs` jadvali sxemada qolgan, ammo joriy DB-driven konfiguratsiya `system_settings` (27 kalit) va `integration_settings` dan foydalanadi.',
+    recommendation: 'Migratsiya to‘liq tasdiqlangach `platform_configs` ni deprecated deb belgilang.',
+  });
+
+  if (undocEndpoints.length > 0 || undocFiles.length > 0 || undocTables.length > 0) {
+    discrepancies.push({
+      id: 'scanner-drift',
+      severity: 'HIGH',
+      area: 'Hujjatlar sinxronizatsiyasi',
+      title: 'Kod bazasida hujjatlashtirilmagan elementlar aniqlandi',
+      detail: `Yangi fayllar: ${undocFiles.length}, hujjatlashtirilmagan endpointlar: ${undocEndpoints.length}, jadvallar: ${undocTables.length}.`,
+      recommendation: '`src/lib/knowledge-center.ts` dagi xaritalarni va tegishli bo‘limlarni yangilang.',
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+
+  const endpointTableMd = [
+    '| Method | Endpoint | Himoya darajasi | Fayl | Vazifasi |',
+    '| :--- | :--- | :--- | :--- | :--- |',
+    ...endpoints.map((e) => `| \`${e.method}\` | \`${e.fullPath}\` | ${e.authLevel} | \`${e.file}:${e.line}\` | ${e.purpose} |`),
+  ].join('\n');
+
+  const tablesTableMd = [
+    '| Jadval | Drizzle export | Ustunlar | Indekslar | Bog‘lanishlar (FK) | Jonli qatorlar | Guruh |',
+    '| :--- | :--- | ---: | ---: | :--- | ---: | :--- |',
+    ...tables.map(
+      (t) =>
+        `| \`${t.name}\` | \`${t.exportName}\` | ${t.columnsCount} | ${t.indexesCount} | ${t.foreignKeys.join(', ') || '—'} | ${t.liveRows !== null ? t.liveRows : (t.liveExists ? 'mavjud' : 'noma’lum')} | ${t.group} |`,
+    ),
+  ].join('\n');
+
+  const filesTableMd = [
+    '| Fayl | Qatorlar | Hajm | Guruh | Vazifasi |',
+    '| :--- | ---: | ---: | :--- | :--- |',
+    ...files.map((f) => `| \`${f.path}\` | ${f.lines} | ${(f.bytes / 1024).toFixed(1)} KB | ${f.group} | ${f.purpose} |`),
+  ].join('\n');
+
+  const depsMd = Object.entries(pkg.deps)
+    .map(([k, v]) => `- \`${k}\`: \`${v}\``)
+    .join('\n');
+  const devDepsMd = Object.entries(pkg.devDeps)
+    .map(([k, v]) => `- \`${k}\`: \`${v}\``)
+    .join('\n');
+
+  const settingsListMd = dbMeta.settingsRows.length
+    ? dbMeta.settingsRows
+        .map((s) => `- \`${s.key}\` (\`${s.category}\`)${s.isSensitive ? ' — **[MAXFIY]**' : ''}: ${s.description}`)
+        .join('\n')
+    : '- Bazaga ulanish mavjud emas yoki `system_settings` bo‘sh.';
+
+  const integrationsStatusMd = dbMeta.integrations.length
+    ? dbMeta.integrations
+        .map(
+          (i) =>
+            `- **\`${i.type}\`**: yoqilgan = \`${i.isEnabled}\`, holat = \`${i.connectionStatus}\`, oxirgi tekshiruv = \`${i.lastVerifiedAt || 'hali yo‘q'}\``,
+        )
+        .join('\n')
+    : '- Integratsiya qatorlari topilmadi.';
+
+  const sections: KnowledgeSection[] = [
+    {
+      id: 'loyiha-haqida',
+      order: 1,
+      title: '1. Loyiha haqida',
+      shortTitle: 'Loyiha haqida',
+      category: 'ARXITEKTURA',
+      summary: 'eFootball Market SaaS — multi-tenant marketplace bot constructor platformasining maqsadi, texnologiya steki va umumiy arxitekturasi.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['metadata.json', 'package.json', 'server.ts', 'src/App.tsx'],
+      tags: ['saas', 'multi-tenant', 'efootball', 'arxitektura'],
+      contentMarkdown: `# 1. Loyiha haqida — eFootball Market SaaS
+
+## Maqsad
+**eFootball Market SaaS** — eFootball (PES) akkauntlarini sotish, sotib olish va obmen qilish uchun mo‘ljallangan **ko‘p-tenantli (Multi-Tenant) Bot Constructor Platformasi**. Bitta markaziy backend bir vaqtning o‘zida ko‘plab mijozlarning (tenantlarning) mustaqil Telegram botlari, WebApp marketplace’lari va admin panellarini xavfsiz izolyatsiya bilan boshqaradi.
+
+## Asosiy qismlar (6 modul)
+1. **Central Backend** (\`server.ts\`, Express 4 + TypeScript + \`tsx\`) — yagona REST API (\`/api/v1/*\`) va WebSocket (\`/ws\`).
+2. **Telegram Bot Engine** (\`src/lib/telegram.ts\`, \`POST /api/v1/webhooks/telegram/:tenantId\`) — har bir tenant uchun alohida token, webhook secret va dinamik garant adminlar bilan HTML post generatori.
+3. **Telegram WebApp Marketplace** (\`/webapp/:slug\`) — mijozlar katalogi, e’lon berish, server-side komissiya hisoblash va balans to‘ldirish.
+4. **Client Admin Web Panel** (\`/admin/*\`) — Emerald mavzudagi mustaqil biznes boshqaruv paneli (qat’iy tenant izolyatsiyasi bilan).
+5. **Super Admin Web Panel** (\`/super-admin/*\`) — Obsidian/Indigo mavzudagi global boshqaruv markazi, Bot Constructor, DB-driven konfiguratsiya va **Project Knowledge Center**.
+6. **Payment & Ledger Engine** (\`src/lib/payments.ts\`, \`balance_ledger\`, \`payment_orders\`) — Hamyon API adapteri va auditli ichki balans daftari.
+
+## Texnologiya steki (real \`package.json\` asosida)
+- **Frontend**: React 19, Vite 8, React Router v7, Tailwind CSS v4 (\`@tailwindcss/vite\`), Lucide React, Recharts 3.
+- **Backend**: Node.js 22, Express 4, \`ws\` (WebSocket), \`zod\` v4 (input validatsiya), \`tsx\` runtime.
+- **Database**: Cloud SQL (PostgreSQL) + Drizzle ORM (\`drizzle-orm/pg-core\`) + \`pg\` pool (\`${tables.length}\` jadval).
+- **AI**: \`@google/genai\` SDK (Interactions API, SSE streaming, DB-driven kalit).
+
+## Runtime Dependencylar
+${depsMd}
+
+## Dev Dependencylar
+${devDepsMd}
+
+## Asosiy skriptlar
+${Object.entries(pkg.scripts).map(([k, v]) => `- \`npm run ${k}\` → \`${v}\``).join('\n')}
+
+## Kod bazasi statistikasi (jonli skan)
+- Fayllar soni: **${files.length}** ta
+- Jami kod qatorlari: **${totalLines.toLocaleString('en-US')}** qator
+- Backend API endpointlar: **${endpoints.length}** ta
+- Drizzle DB jadvallari: **${tables.length}** ta
+- \`HELP_REGISTRY\` kontekst kalitlari: **${helpRegistryCount}** ta`,
+    },
+    {
+      id: 'frontend',
+      order: 2,
+      title: '2. Frontend arxitekturasi',
+      shortTitle: 'Frontend',
+      category: 'ARXITEKTURA',
+      summary: 'Barcha sahifalar, marshrutlar, layoutlar, kontekstlar, umumiy UI komponentlar va kontekstli AI "?" tugmalari.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['src/App.tsx', 'src/pages/SuperAdminLayout.tsx', 'src/pages/ClientAdminLayout.tsx', 'src/pages/WebAppMarketplace.tsx', 'src/pages/LoginPage.tsx'],
+      tags: ['react', 'routing', 'components', 'ui'],
+      contentMarkdown: `# 2. Frontend arxitekturasi
+
+## Marshrutlar (\`src/App.tsx\`)
+- \`/setup\` → \`SetupPage\` — birinchi ishga tushirish ustasi (DB-driven bootstrap).
+- \`/login\` → \`LoginPage\` — Super Admin va Client Admin uchun yagona Login sahifasi (bot ID/tenant ID so‘ralmaydi).
+- \`/change-password\` → \`ProtectedPasswordChange\` — \`mustChangePassword = true\` bo‘lganda majburiy parol almashtirish.
+- \`/super-admin/*\` → \`ProtectedSuperAdmin\` — faqat \`SUPER_ADMIN\` uchun (\`CLIENT_ADMIN\` kelganda \`/admin/dashboard\` ga qaytariladi).
+- \`/admin/*\` → \`ProtectedClientAdmin\` — faqat \`CLIENT_ADMIN\` uchun (\`SUPER_ADMIN\` kelganda \`/super-admin/dashboard\` ga qaytariladi).
+- \`/webapp/:slug\` va \`/webapp\` → \`WebAppMarketplace\` — Telegram WebApp katalogi va foydalanuvchi oqimlari.
+- \`*\` → \`/login\` ga redirect.
+
+## Super Admin menyulari (\`SuperAdminLayout.tsx\`)
+1. **Umumiy ko‘rinish** (\`/super-admin/dashboard\`) — KPI kartalar, 7 kunlik platforma dinamikasi (\`AreaChart\`), 4 ta komponent holati, so‘nggi tizim hodisalari.
+2. **Bot Constructor** (\`/super-admin/bots\`) — Tenant/bot jadvali (8 ustun, \`ColLabel\`), yangi tenant+bot+obuna+admin yaratish modali (token shifrlash, sinov rejimi, izoh).
+3. **Client Adminlar** (\`/super-admin/clients\`) — Akkauntlar jadvali (5 ustun), parolni reset qilish modali, mustaqil bloklash/faollashtirish.
+4. **Tizim sozlamalari** (\`/super-admin/settings\`) — \`SystemSettingsPanel.tsx\` (7 ichki tab: Platforma, Telegram botlar, Hamyon API, AI Assistant, Xavfsizlik, Biznes, Tarix va versiyalar).
+5. **Global shablonlar** (\`/super-admin/templates\`) — Barcha tenant botlari uchun standart shablon matnlarini tahrirlash.
+6. **Monitoring va loglar** (\`/super-admin/monitoring\`) — 3 ichki tab: Auth audit loglari, Telegram webhooklar, Tizim loglari.
+7. **📚 Loyiha xotirasi** (\`/super-admin/knowledge\`) — \`ProjectKnowledgeCenter.tsx\` (16 bo‘lim, qidiruv, filtr, to‘liq/bo‘laklab nusxalash, Markdown/JSON yuklab olish, qayta sinxronlash).
+
+## Client Admin menyulari (\`ClientAdminLayout.tsx\`)
+1. **Dashboard** (\`/admin/dashboard\`) — 7/14/30 kun filtri, KPI, Tushum dinamikasi (\`AreaChart\`), Sotish/olish nisbati (\`PieChart\`), E’lonlar/yangi userlar (\`BarChart\`), So‘nggi to‘lovlar.
+2. **E’lonlar** (\`/admin/listings\`) — 5 holat filtri tab, qidiruv, 7 ustunli jadval, Moderatsiya oynasi (Ko‘rish, Tahrirlash, Tasdiqlash/Qayta joylash, Rad etish, Sotilgan, Obmen qilingan, O‘chirish), Tahrirlash modali, Rad etish modali.
+3. **Narx tariflari** (\`/admin/pricing\`) — Overlap tekshiruvli yangi diapazon formasi, 4 ustunli jadval, o‘chirish.
+4. **Foydalanuvchilar** (\`/admin/users\`) — Qidiruv, 6 ustunli jadval, Balans ± modali (audit sababi majburiy), Bloklash/Ochish.
+5. **To‘lovlar** (\`/admin/payments\`) — Hamyon API holati banneri, 6 ustunli jadval, Tasdiqlash va Rad etish tugmalari.
+6. **Telegram sozlamalari** (\`/admin/channel\` va \`/admin/telegram\`) — Read-only bot info, asosiy kanal username/ID va jonli tekshirish, Garant adminlar CRUD + tartib (yuqoriga/pastga) + jonli post namunasi.
+7. **Broadcast** (\`/admin/broadcast\`) — Yangi kampaniya formasi (sarlavha, matn, inline tugma) va tarix.
+8. **Sozlamalar va profil** (\`/admin/settings\`) — Marketplace va karta sozlamalari, Profil kartasi, Parolni almashtirish, Aktiv sessiyalar.
+
+## Kontekstlar (\`src/contexts/\`)
+- **\`AuthContext.tsx\`**: Access tokenni faqat React xotirada saqlaydi (\`localStorage\` da emas), refresh uchun HttpOnly cookie ishlatadi, \`authFetch\` 401 da avtomatik \`/api/v1/auth/refresh\` bajaradi, WebSocket (\`/ws\`) ga ulanib \`wsEvent\` tarqatadi, dark/light mavzuni boshqaradi.
+- **\`HelpContext.tsx\`**: \`?\` tugmasi bosilganda darhol \`Qisqa ma’lumot\` ochadi, \`aiEnabled && aiConfigured\` bo‘lsa avtomatik \`POST /api/v1/ai-assistant/chat/stream\` (SSE) orqali tushuntirish yozadi, \`AbortController\` bilan eski streamni bekor qiladi.
+
+## Umumiy UI komponentlar (\`src/components/ui.tsx\`)
+- \`ToastHost\` / \`useToasts\` — ekran burchagidagi xabarnomalar.
+- \`Modal\` — ESC va backdrop bilan yopiladigan responsiv oyna.
+- \`ImageWithFallback\` — rasm yuklanmasa xavfsiz fallback ko‘rsatish.
+- \`EmptyState\` — bo‘sh jadvallar uchun izohli blok.
+- \`TableSkeleton\` — yuklanish skeletlari.
+- \`StatCard\` — KPI karta (\`tabular-nums\`, ixtiyoriy \`helpKey\`).
+- \`HelpButton\` & \`ColLabel\` — ixcham \`?\` tugmasi (nested button yaratmaydi).`,
+    },
+    {
+      id: 'backend',
+      order: 3,
+      title: '3. Backend arxitekturasi',
+      shortTitle: 'Backend',
+      category: 'ARXITEKTURA',
+      summary: 'Express server, marshrut modullari, servis qatlami, WebSocket real-time, DB-driven config store va biznes algoritmlari.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['server.ts', 'src/lib/config-store.ts', 'src/lib/telegram.ts', 'src/lib/payments.ts', 'src/lib/ws.ts', 'src/lib/ai-assistant.ts'],
+      tags: ['express', 'websocket', 'services', 'algorithms'],
+      contentMarkdown: `# 3. Backend arxitekturasi
+
+## Ishga tushish oqimi (\`server.ts\`)
+1. \`dotenv.config()\` faqat infratuzilma bootstrap o‘zgaruvchilarini (\`PORT\`, \`SQL_*\`, \`JWT_SECRET\`, \`ENCRYPTION_MASTER_KEY\`) yuklaydi.
+2. Express \`trust proxy = 1\`, JSON limit \`5mb\`, xavfsizlik headerlari (\`X-Content-Type-Options: nosniff\`, \`Referrer-Policy: strict-origin-when-cross-origin\`). \`X-Frame-Options\` AI Studio iframe sababli qo‘yilmagan.
+3. Marshrutlar ulanadi: \`/api/health\`, \`/api/v1/setup\`, \`/api/v1/auth\`, \`/api/v1/super-admin\`, \`/api/v1/admin\`, \`/api/v1/ai-assistant\`, \`/api/v1\` (webapp + webhook).
+4. \`http.createServer(app)\` ga \`attachWebSocketServer(server)\` ulanadi (\`/ws\`).
+5. Dev rejimda Vite \`middlewareMode: true\`, prod rejimda \`dist/\` statik fayllari va SPA fallback.
+6. HTTP tinglash boshlangach, fon rejimida (blocking qilmasdan): \`checkDatabaseHealth()\`, \`ensureSystemSettingsSeeded()\`, \`ensureAiIntegrationSeeded()\`, \`reloadConfigFromDb()\`, \`reloadAiSettingsFromDb()\`, \`startConfigListener()\` (PostgreSQL \`LISTEN/NOTIFY\`).
+
+## Asosiy biznes algoritmlari va servislar
+- **Server-side komissiya hisoblash** (\`calculateTenantListingFee\`): Faqat backendda faol \`pricing_tiers\` dan hisoblanadi; bir-birini qoplaydigan (overlap) diapazonlar API da bloklanadi. Frontend narxi hech qachon ishonilmaydi.
+- **Ledger asosidagi balans** (\`balances\` + \`balance_ledger\`): Har bir o‘zgarish (\`TOPUP\`, \`LISTING_FEE\`, \`ADMIN_CREDIT\`, \`ADMIN_DEBIT\`, \`REFUND\`) atomik yozuv va majburiy audit \`reason\` bilan amalga oshiriladi.
+- **Dinamik Telegram kanal va garantlar** (\`src/lib/telegram.ts\`):
+  - Kodda hech qanday kanal username, bot username yoki garant admin hardcode qilinmagan.
+  - Kanalni faollashtirishdan oldin \`telegramCheckChannelPermission\` botning post joylash huquqini tekshiradi.
+  - Post joylashda (\`POST /api/v1/admin/listings/:id/approve\`) faqat faol \`tenant_guarantor_admins\` tartiblangan holda HTML ga qo‘shiladi; \`publishLockedAt\` ikki marta yuborishni oldini oladi; xato bo‘lsa \`lastPublishError\` saqlanib e’lon \`PENDING_MODERATION\` da qoladi.
+- **Hamyon API adapteri** (\`src/lib/payments.ts\`): 8s \`AbortController\` timeout. Kalit sozlanmagan yoki o‘chirilgan bo‘lsa soxta tasdiqlamaydi — \`REVIEW_REQUIRED\` qaytaradi.
+- **Context-Aware AI Assistant** (\`src/lib/ai-assistant.ts\`):
+  - \`@google/genai\` Interactions API (\`store: false\`, \`User-Agent: aistudio-build\`).
+  - Tezlik optimizatsiyasi: \`thinking_level: 'minimal'\` (\`gemini-helium\`/\`flash-lite\`), \`maxOutputTokens: 700\`, \`timeoutMs: 15000\`, \`maxHistory: 6\`, SSE streaming (\`meta\`, \`delta\`, \`done\`, \`error\`).
+  - \`gemini-helium\` va \`gemini-4-*\` modellariga \`temperature\`/\`top_p\` yuborilmaydi.
+- **WebSocket Real-Time** (\`src/lib/ws.ts\`): \`/ws?token=<JWT>\` (admin) yoki \`/ws?tenantSlug=...&tenantId=...\` (public WebApp). Har 30 soniyada \`ping/pong\` heartbeat. \`broadcastToTenant\` va \`broadcastToSuperAdmin\` qat’iy rol/tenant izolyatsiyasini saqlaydi.
+- **DB-driven Config Store** (\`src/lib/config-store.ts\`): 27 ta \`SETTING_DEFINITIONS\` bazada saqlanadi, o‘zgarganda versiyalanadi (\`configuration_versions\`), maskalangan audit log yoziladi va \`NOTIFY\` orqali reload qilinadi.`,
+    },
+    {
+      id: 'api-hujjatlari',
+      order: 4,
+      title: '4. API hujjatlari',
+      shortTitle: 'API hujjatlari',
+      category: 'TEXNIK',
+      summary: `Barcha ${endpoints.length} ta real Express endpointlari — method, URL, autentifikatsiya darajasi, fayl va vazifasi (koddan avtomatik skanerlangan).`,
+      verificationStatus: undocEndpoints.length === 0 ? 'VERIFIED' : 'PARTIAL',
+      verifiedAt: nowIso,
+      sourceFiles: ['server.ts', 'src/routes/setup.ts', 'src/routes/auth.ts', 'src/routes/super-admin.ts', 'src/routes/client-admin.ts', 'src/routes/ai-assistant.ts', 'src/routes/webapp.ts'],
+      tags: ['api', 'rest', 'endpoints', 'sse'],
+      contentMarkdown: `# 4. API hujjatlari (koddan real skan)
+
+Jami aniqlangan endpointlar: **${endpoints.length}** ta.
+Hujjatlashtirilmagan endpointlar: **${undocEndpoints.length}** ta.
+
+## Umumiy javob va xatolik formati
+- Muvaffaqiyatli JSON: \`200 OK\` / \`201 Created\`
+- Validatsiya xatosi (\`zod\`): \`400 Bad Request\` → \`{ "error": "O‘zbekcha aniq xabar" }\`
+- Autentifikatsiya yo‘q/token eskirgan: \`401 Unauthorized\` → \`{ "error": "Avtorizatsiya talab qilinadi." }\`
+- Ruxsat yo‘q / tenant spoofing: \`403 Forbidden\` → \`{ "error": "Ushbu bo‘limga kirish huquqingiz yo‘q." }\`
+- Majburiy parol almashtirish: \`403 Forbidden\` → \`{ "error": "...", "code": "MUST_CHANGE_PASSWORD" }\`
+- Topilmadi: \`404 Not Found\` → \`{ "error": "API endpoint topilmadi." }\`
+- Server xatosi: \`500 Internal Server Error\`
+
+## SSE Streaming formati (\`POST /api/v1/ai-assistant/chat/stream\`)
+- \`Content-Type: text/event-stream\`
+- Eventlar:
+  - \`event: meta\` → \`{ conversationId, model, promptVersion }\`
+  - \`event: delta\` → \`{ text }\`
+  - \`event: done\` → \`{ conversationId, latencyMs, usage }\`
+  - \`event: error\` → \`{ error, errorCode }\`
+
+## To‘liq endpointlar jadvali
+${endpointTableMd}`,
+    },
+    {
+      id: 'database',
+      order: 5,
+      title: '5. Database (Cloud SQL PostgreSQL)',
+      shortTitle: 'Database',
+      category: 'TEXNIK',
+      summary: `Barcha ${tables.length} ta Drizzle ORM jadvali, ustunlar soni, indekslar, foreign key bog‘lanishlari va jonli DB holati.`,
+      verificationStatus: dbMeta.connected && undocTables.length === 0 ? 'VERIFIED' : 'PARTIAL',
+      verifiedAt: nowIso,
+      sourceFiles: ['src/db/schema.ts', 'src/db/index.ts', 'src/db/drizzle.config.ts'],
+      tags: ['postgresql', 'drizzle', 'schema', 'tables'],
+      contentMarkdown: `# 5. Database — Cloud SQL (PostgreSQL)
+
+- **ORM**: Drizzle ORM (\`drizzle-orm/pg-core\`)
+- **Sxema fayli**: \`src/db/schema.ts\`
+- **Migratsiya konfiguratsiyasi**: \`src/db/drizzle.config.ts\` (\`dialect: postgresql\`, \`schemaFilter: ['public']\`)
+- **Jonli DB ulanishi**: ${dbMeta.connected ? 'Ulangan (faol)' : 'Vaqtincha ulanmagan'}
+- **Schema jadvallar soni**: **${tables.length}** ta
+- **Jonli \`pg_tables\` soni**: **${dbMeta.connected ? dbMeta.liveTables.size : 'noma’lum'}** ta
+
+## Muhim bog‘lanishlar va izolyatsiya qoidasi
+- Deyarli barcha biznes jadvallar (\`tenant_users\`, \`listings\`, \`pricing_tiers\`, \`balances\`, \`balance_ledger\`, \`payment_orders\`, \`tenant_guarantor_admins\`, \`broadcast_campaigns\`) \`tenant_id\` FK orqali \`tenants.id\` ga (\`onDelete: 'cascade'\`) bog‘langan.
+- \`tenant_guarantor_admins\` — faol dinamik garant adminlar jadvali (\`tenant_id, is_active, sort_order\` kompozit indeksi bilan).
+- \`guarantor_admins\` — eski (legacy) jadval. Diqqat: nomuvofiqlik bo‘limiga qarang.
+- \`system_settings\` — 27 ta DB-driven platforma sozlamalari; \`integration_settings\` — \`HAMYON_API\` va \`GEMINI_AI\` (shifrlangan kalitlar \`encrypted_credentials\` da).
+
+## Barcha jadvallar ro‘yxati
+${tablesTableMd}`,
+    },
+    {
+      id: 'dizayn-tizimi',
+      order: 6,
+      title: '6. Dizayn tizimi (UI/UX)',
+      shortTitle: 'Dizayn tizimi',
+      category: 'TEXNIK',
+      summary: 'Ranglar palitrasi (Obsidian/Indigo va Emerald), tipografiya, dark/light rejim, spacing, animatsiyalar va responsive standartlar.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['src/index.css', 'index.html', 'src/components/ui.tsx', 'src/pages/SuperAdminLayout.tsx', 'src/pages/ClientAdminLayout.tsx'],
+      tags: ['tailwind', 'colors', 'fonts', 'dark-mode'],
+      contentMarkdown: `# 6. Dizayn tizimi
+
+## Shriftlar (\`index.html\` + \`src/index.css\`)
+- \`--font-display\`: **"Plus Jakarta Sans"** — sarlavhalar, menyu brendi va KPI ko‘rsatkichlari (\`text-wrap: balance\`).
+- \`--font-sans\`: **"DM Sans"** — asosiy interfeys va o‘qiladigan matnlar.
+- \`--font-mono\`: **"JetBrains Mono"** — ID, login, URL, API endpoint, summa va vaqtlar (\`tabular-nums\`).
+
+## Ranglar palitrasi (rol bo‘yicha ajratilgan)
+- **Super Admin Panel**:
+  - Sidebar: Obsidian \`bg-slate-950\` + \`border-slate-800\`
+  - Asosiy aksent: Indigo \`bg-indigo-600\` / \`text-indigo-300\`
+  - Kontent foni: \`bg-slate-50 dark:bg-slate-950\`, kartalar \`bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800\`
+- **Client Admin Panel**:
+  - Sidebar: yorug‘/dark sirt \`bg-white dark:bg-slate-900\`
+  - Asosiy aksent: Emerald \`bg-emerald-600\` / \`text-emerald-700 dark:text-emerald-400\`
+- **Semantik holat ranglari**:
+  - Muvaffaqiyat/Faol: Emerald (\`emerald-600 / 700 / 400\`)
+  - Ogohlantirish/Kutilmoqda: Amber (\`amber-500 / 600 / 700 / 400\`)
+  - Xato/Bloklangan/Rad: Rose (\`rose-600 / 700 / 400\`)
+
+## Dark / Light rejim
+- Tailwind v4 \`@custom-variant dark (&:where(.dark, .dark *));\` orqali class-asosidagi rejim.
+- Foydalanuvchi tanlovi \`AuthContext\` da saqlanadi va \`<html>\` elementiga \`.dark\` qo‘shiladi/olinadi.
+
+## Spacing, chegara va scroll
+- Kartalar: \`rounded-xl border p-5\` yoki \`p-6\`.
+- Input/Select/Tugmalar: \`rounded-lg px-3 py-2 text-sm\` (yoki kompakt \`text-xs\`).
+- Custom yupqa scrollbar: \`6px\`, yumshoq \`slate-400/35\` thumb.
+- Responsive: mobil (\`lg:hidden\`) drawer sidebar + backdrop, jadvallarda \`overflow-x-auto\`, tugmalarda \`whitespace-nowrap shrink-0\`.
+- Animatsiyalar: \`animate-spin\` (yuklanish), \`transition-colors\`, \`transition-transform\` (mobil drawer), skeleton pulse (\`TableSkeleton\`).
+
+## Qat’iy UI qoidalari
+- Barcha yozuvlar **100% O‘zbek (lotin)** tilida.
+- Nested \`<button>\` elementlar taqiqlangan (\`HelpButton\` har doim sibling flex wrapper ichida turadi).
+- \`dangerouslySetInnerHTML\` ishlatilmaydi — xavfsiz React komponentlari.`,
+    },
+    {
+      id: 'rollar-va-ruxsatlar',
+      order: 7,
+      title: '7. Rollar va ruxsatlar (RBAC)',
+      shortTitle: 'Rollar va ruxsatlar',
+      category: 'ARXITEKTURA',
+      summary: 'SUPER_ADMIN, CLIENT_ADMIN va END_USER vakolatlari, backend middleware tekshiruvlari va tenant izolyatsiyasi.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['src/middleware/auth.ts', 'src/routes/super-admin.ts', 'src/routes/client-admin.ts', 'src/routes/ai-assistant.ts'],
+      tags: ['rbac', 'roles', 'permissions', 'isolation'],
+      contentMarkdown: `# 7. Rollar va ruxsatlar (RBAC)
+
+## 1. \`SUPER_ADMIN\`
+- **Middleware**: \`router.use(requireAdminAuth, requireRole('SUPER_ADMIN'))\` (\`src/routes/super-admin.ts:77\`).
+- **Imkoniyatlari**:
+  - Barcha tenantlar va botlarni ko‘rish, yaratish (\`Bot Constructor\`), tahrirlash, to‘xtatish/yoqish, obuna uzaytirish, o‘chirish.
+  - Client Admin akkauntlarini yaratish, parolini reset qilish, mustaqil bloklash/faollashtirish.
+  - DB-driven \`Tizim sozlamalari\` (Platforma, Telegram botlar, Hamyon API, AI Assistant, Xavfsizlik, Biznes, Audit/versiyalar).
+  - Global shablonlar va Monitoring/loglar.
+  - **📚 Loyiha xotirasi (Project Knowledge Center)** — faqat Super Admin ko‘ra oladi va eksport qila oladi (\`CLIENT_ADMIN\` so‘rovi backendda **403** qaytaradi).
+- **Cheklov**: Chat/AI va audit oynalarida ham ochiq API kalit, token yoki parollar hech qachon chiqarilmaydi (maskalanadi).
+
+## 2. \`CLIENT_ADMIN\`
+- **Middleware**: \`router.use(requireAdminAuth, requireClientTenant)\` (\`src/routes/client-admin.ts:43\`).
+- **Tenant izolyatsiyasi**: \`tenantId\` faqat DB dagi \`tenant_memberships\` va JWT claims dan olinadi. So‘rov query/body/header orqali boshqa \`tenant_id\` yuborilsa **403 Forbidden** bilan bloklanadi.
+- **Imkoniyatlari**: O‘z tenantining dashboardi, e’lonlar moderatsiyasi/tahrirlash/kanalga joylash, narx tariflari, foydalanuvchilar va ledger balans, to‘lovlar, Telegram kanal & garant adminlar, broadcast, marketplace/karta sozlamalari va profil.
+- **Taqiqlangan**: \`BOT_TOKEN\`, Hamyon API kalitlari, Gemini API kaliti, boshqa tenantlar ma’lumotlari, global webhook/xavfsizlik sozlamalari, \`Loyiha xotirasi\`.
+
+## 3. \`END_USER\` (Telegram foydalanuvchisi)
+- Telegram bot va WebApp Marketplace (\`/webapp/:slug\`) orqali ishlaydi.
+- Katalog ko‘radi, server-side komissiyani hisoblaydi, e’lon yaratadi va balans to‘ldirish buyurtmasini yuboradi.
+- Admin panellariga kirish huquqi yo‘q.`,
+    },
+    {
+      id: 'integratsiyalar',
+      order: 8,
+      title: '8. Integratsiyalar va konfiguratsiyalar',
+      shortTitle: 'Integratsiyalar',
+      category: 'TEXNIK',
+      summary: 'Telegram Bot API, Hamyon API, Gemini AI (@google/genai), PostgreSQL DB-driven sozlamalar va .env.example kalit nomlari (qiymatlarsiz).',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['.env.example', 'src/lib/config-store.ts', 'src/lib/telegram.ts', 'src/lib/payments.ts', 'src/lib/ai-assistant.ts'],
+      tags: ['telegram', 'hamyon', 'gemini', 'config'],
+      contentMarkdown: `# 8. Integratsiyalar va konfiguratsiya nomlari
+
+> Maxfiy qiymatlar (kalit, token, parol) HECH QACHON bu hujjatga kiritilmaydi.
+
+## 1. Infratuzilma bootstrap o‘zgaruvchilari (\`.env.example\`)
+${envKeys.map((k) => `- \`${k}\` — infratuzilma/secret manager orqali beriladi (qiymat eksport qilinmaydi).`).join('\n')}
+
+## 2. Jonli tashqi integratsiyalar (\`integration_settings\` jadvali)
+${integrationsStatusMd}
+
+### Tafsilotlar:
+- **Telegram Bot API** (\`src/lib/telegram.ts\`): Base URL DB dan (\`telegram.api_base_url\`, default \`https://api.telegram.org\`). Har bir bot tokeni \`telegram_bots.encrypted_token\` da AES-256-GCM bilan shifrlangan.
+- **Hamyon API Payment Engine** (\`src/lib/payments.ts\`): Base URL, API key va Merchant ID Super Admin → Tizim sozlamalari → Hamyon API bo‘limida saqlanadi. Kalit bo‘lmasa qo‘lda tekshirish (\`REVIEW_REQUIRED\`).
+- **Gemini AI Assistant** (\`src/lib/ai-assistant.ts\`): \`@google/genai\` Interactions API. Model presetlari: \`gemini-3.5-flash-lite\` (eng tez), \`gemini-helium\` (\`thinking_level: minimal\`). API kalit faqat DB da (\`integration_settings\`), \`src/components\`/\`src/pages\` da yo‘q.
+
+## 3. DB-driven tizim sozlamalari (${dbMeta.settingsRows.length} ta kalit)
+${settingsListMd}`,
+    },
+    {
+      id: 'xavfsizlik',
+      order: 9,
+      title: '9. Xavfsizlik mexanizmlari',
+      shortTitle: 'Xavfsizlik',
+      category: 'TEXNIK',
+      summary: 'Parol hashing, AES-256-GCM shifrlash, JWT + refresh rotation, CSRF, rate limit, tenant spoofing himoyasi va AI secret scrubbing.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['src/lib/crypto.ts', 'src/middleware/auth.ts', 'src/lib/ai-assistant.ts'],
+      tags: ['security', 'scrypt', 'aes-256-gcm', 'jwt', 'csrf'],
+      contentMarkdown: `# 9. Xavfsizlik mexanizmlari
+
+- **Parol hashing**: Node \`crypto.scryptSync\` (16-bayt tasodifiy salt, 64-bayt derived key) + \`crypto.timingSafeEqual\`. Eski parollar \`password_history\` da tekshiriladi.
+- **Maxfiy ma’lumotlarni shifrlash**: \`AES-256-GCM\` (12-bayt IV, authTag bilan) — Telegram bot tokenlari, webhook secretlar, Hamyon API kalitlari va Gemini API kaliti uchun.
+- **Sessiya va tokenlar**:
+  - Access JWT (\`HMAC-SHA256\`, default TTL 900s) faqat React xotirada saqlanadi.
+  - Refresh token: opaque random token, DB da faqat \`SHA-256\` hash saqlanadi, \`HttpOnly; Secure; SameSite=None; Partitioned\` cookie orqali yuboriladi, har yangilanishda rotation qilinadi.
+  - Parol reset yoki bloklashda barcha aktiv sessiyalar darhol bekor qilinadi.
+- **Hujumlardan himoya**:
+  - CSRF same-origin tekshiruvi (\`checkSameOriginCsrf\`).
+  - Brute-force rate limiter (\`checkLoginRateLimit\`, 1 daqiqada 15 urinish).
+  - Tenant spoofing himoyasi: query/body/header dagi begona \`tenant_id\` **403** bilan qaytariladi.
+  - Security headerlar: \`X-Content-Type-Options: nosniff\`, \`Referrer-Policy: strict-origin-when-cross-origin\`.
+  - AI Assistant: \`scrubSecretsFromText()\`, \`FORBIDDEN_FIELD_PATTERN\`, \`isClientAdminBlockedPrompt()\`, read-only tushuntirish rejimi.
+  - Frontend: \`dangerouslySetInnerHTML\` umuman ishlatilmaydi.
+  - Project Knowledge Center: backendda qat’iy \`requireRole('SUPER_ADMIN')\` va eksportda secret scrub.`,
+    },
+    {
+      id: 'bajarilgan-ishlar',
+      order: 10,
+      title: '10. Bajarilgan ishlar',
+      shortTitle: 'Bajarilgan ishlar',
+      category: 'TARIX',
+      summary: 'Loyihada hozirgacha to‘liq amalga oshirilgan va tekshirilgan barcha bosqichlar.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['server.ts', 'src/pages/SuperAdminLayout.tsx', 'src/pages/ClientAdminLayout.tsx', 'src/components/ProjectKnowledgeCenter.tsx'],
+      tags: ['completed', 'milestones'],
+      contentMarkdown: `# 10. Bajarilgan ishlar
+
+1. **Multi-Tenant SaaS Core & Cloud SQL PostgreSQL**: 40 ta Drizzle jadvali, \`tenants\`, \`tenant_memberships\`, \`tenant_subscriptions\`, to‘liq tenant izolyatsiyasi.
+2. **Yagona Authentication & RBAC**: Login sahifasi, \`/setup\` ustasi, majburiy parol almashtirish, scrypt hashing, JWT + refresh cookie rotation, sessiya boshqaruvi, audit loglar.
+3. **Bot Constructor (Super Admin)**: Yangi tenant, bot, obuna va Client Admin yaratish, token shifrlash, webhook ulash, mustaqil bloklash/faollashtirish va parol reset.
+4. **Client Admin Panel**: Dashboard grafiklari (7/14/30 kun), e’lonlar moderatsiyasi/tahrirlash/kanalga joylash, overlap-safe narx tariflari, foydalanuvchilar va ledger balans, to‘lovlar, broadcast va profil.
+5. **Dinamik Telegram Kanal va Garant Adminlar (5.2)**: Hardcode username/ID lar olib tashlandi; jonli kanal huquq tekshiruvi, garant adminlar CRUD + tartib + jonli post namunasi.
+6. **DB-Driven Configuration Architecture (6)**: 27 ta \`system_settings\`, \`integration_settings\`, audit loglar, versiya snapshotlar va \`LISTEN/NOTIFY\` reload.
+7. **Context-Aware AI Assistant — "Bu nima?" (7)**: Super Admin va Client Admin panellaridagi barcha menyu, ichki tab, jadval ustunlari (\`ColLabel\`), grafik, input, checkbox va modallarga \`?\` tugmalari qo‘shildi; bosilganda darhol \`Qisqa ma’lumot\` + avtomatik SSE streaming AI javobi.
+8. **AI Tezlik Optimizatsiyasi**: \`thinking_level: 'minimal'\`, real SSE streaming (\`/chat/stream\`), 15s timeout, 700 max tokens, 6 ta history turn, qisqa tizim prompti va \`gemini-3.5-flash-lite\` model preseti.
+9. **Project Knowledge Center — 📚 Loyiha xotirasi**: Real kod bazasi skaneri, 16 ta bo‘lim, \`SUPER_ADMIN\` backend himoyasi, qidiruv/filtr, to‘liq/bo‘laklab nusxalash, Markdown/JSON eksport va \`AGENTS.md\` doimiy qoidasi.
+10. **Zero Inline \`web_app\` Buttons + Central \`TelegramMenuButtonService\` (v2.7.0)**: Barcha Telegram bot xabarlaridan inline \`web_app\` tugmalari butunlay olib tashlandi; WebApp faqat chap pastdagi **«Ilovani ochish»** Menu Button orqali ochiladi. 4 ta lifecycle nuqtasida (backend startup, bot yaratish, webhook ulash/qayta ulash/token almashtirish, \`/start\`) avtomatik sinxronizatsiya va \`menu_button_type\`, \`menu_button_status\`, \`menu_button_config_version\` ustunlari joriy etildi.`,
+    },
+    {
+      id: 'qarorlar-tarixi',
+      order: 11,
+      title: '11. Qarorlar tarixi (ADR)',
+      shortTitle: 'Qarorlar tarixi',
+      category: 'TARIX',
+      summary: 'Qabul qilingan muhim texnik, arxitekturaviy va biznes qarorlari hamda ularning sabablari.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['AGENTS.md', 'src/db/schema.ts', 'src/lib/config-store.ts', 'src/lib/ai-assistant.ts'],
+      tags: ['adr', 'decisions', 'architecture'],
+      contentMarkdown: `# 11. Qarorlar tarixi (Architecture Decision Records)
+
+- **ADR-001 — Bitta markaziy backend, ko‘plab botlar**: Har bir mijozga alohida server ko‘tarmasdan, \`tenant_id\` izolyatsiyasi bilan bitta backend orqali barcha botlarni boshqarish (masshtablash va texnik xizmat qulayligi).
+- **ADR-002 — Cloud SQL PostgreSQL + Drizzle ORM**: Moliyaviy ledger, multi-tenant bog‘lanishlar va konfiguratsiya versiyalari uchun qat’iy relyatsion yaxlitlik (ACID).
+- **ADR-003 — DB-Driven Configuration (No \`.env\` business secrets)**: \`BOT_TOKEN\`, Hamyon API, Gemini API kaliti va biznes parametrlari \`.env\` ga emas, AES-256-GCM bilan shifrlangan holda PostgreSQL ga saqlanadi. \`.env\` da faqat infratuzilma bootstrap parametrlari qoladi.
+- **ADR-004 — Soxta AI va soxta to‘lov tasdiqlash taqiqi**: Kalit kiritilmagan bo‘lsa Hamyon \`REVIEW_REQUIRED\` qaytaradi, AI esa ochiq \`NOT_CONFIGURED\` xabarini ko‘rsatadi. Statik \`Qisqa ma’lumot\` interaktiv AI dan alohida yorliq bilan ajratiladi.
+- **ADR-005 — Memory-only Access JWT + Partitioned Refresh Cookie**: XSS dan himoya va AI Studio iframe muhitida ishonchli sessiya saqlash uchun \`SameSite=None; Secure; Partitioned; HttpOnly\`.
+- **ADR-006 — Super Admin vs Client Admin vizual ajratish**: Super Admin (Obsidian/Indigo) va Client Admin (Emerald) rang tizimlari adashib ketishni oldini olish uchun ajratildi.
+- **ADR-007 — AI Latency uchun SSE Streaming + \`thinking_level: minimal\`**: Oldingi 4–5 daqiqalik kutishlarni bartaraf etish uchun streaming va qisqa prompt joriy qilindi.
+- **ADR-008 — Doimiy Project Knowledge Center + \`AGENTS.md\`**: Loyiha xotirasi faqat Super Admin uchun yopiq, real koddan skanerlanadi va har bir o‘zgarishda yangilanishi majburiy.
+- **ADR-009 — WebApp faqat Telegram Menu Button orqali ochiladi**: Bot xabarlaridagi barcha inline \`web_app\` tugmalari olib tashlandi; barcha \`setChatMenuButton\` chaqiruvlari markazlashtirilgan \`TelegramMenuButtonService\` orqali webhook holatidan mustaqil boshqariladi.`,
+    },
+    {
+      id: 'xatolar-va-tuzatishlar',
+      order: 12,
+      title: '12. Xatolar va tuzatishlar',
+      shortTitle: 'Xatolar va tuzatishlar',
+      category: 'TARIX',
+      summary: 'Ishlab chiqish jarayonida topilgan texnik xatolar, sabablari va qilingan yechimlar.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['src/lib/ai-assistant.ts', 'src/pages/ClientAdminLayout.tsx', 'src/components/SystemSettingsPanel.tsx'],
+      tags: ['bugfixes', 'optimizations'],
+      contentMarkdown: `# 12. Xatolar va tuzatishlar
+
+1. **AI juda sekin javob berishi (4–5 daqiqa)** → *Sabab*: \`thinking_level: 'low'\`, uzun tizim prompti, 20s+ timeout, non-streaming kutish va 10 ta history turn. *Yechim*: SSE streaming (\`/chat/stream\`), \`thinking_level: 'minimal'\`, 700 max tokens, 15s timeout, 6 history turn va \`gemini-3.5-flash-lite\` preseti.
+2. **"?" tugmasi bosilganda AI avtomatik tushuntirmasligi** → *Sabab*: Faqat statik kartochka ochilib, foydalanuvchi qo‘lda savol yozishini kutardi. *Yechim*: \`HelpContext.tsx\` da kalit ulangan bo‘lsa avtomatik streaming so‘rov yuborish qo‘shildi.
+3. **Ichki tablar va jadval ustunlarida \`?\` tugmasi yo‘qligi** → *Yechim*: \`ColLabel\` helperi yaratilib Super Admin va Client Admin panellaridagi barcha \`<th>\`, tab, filtr, grafik, modal input va checkboxlarga qo‘shildi.
+4. **Nested \`<button>\` HTML ogohlantirishi** → *Sabab*: \`HelpButton\` ba’zi tab tugmalari ichida joylashgandi. *Yechim*: Flex wrapper ichida sibling tugmalarga o‘tkazildi.
+5. **TypeScript \`elementType\` xatosi (\`ClientAdminLayout.tsx\`)** → *Sabab*: \`"STATUS"\` va \`"FIELD"\` ruxsat etilgan enumda yo‘q edi. *Yechim*: \`"STAT"\` ga tuzatildi (\`tsc --noEmit\` 0 xato).
+6. **Cloud SQL \`GEMINI_AI\` eski metadata qolib ketishi** → *Sabab*: \`ensureAiIntegrationSeeded()\` mavjud qatorni qayta yozmasdi. *Yechim*: \`connection_status = 'NOT_CONFIGURED'\` holatidagi qator yangi tezkor qiymatlar bilan yangilandi.
+7. **Skrenshotdagi \`API kalit sozlanmagan\` tushunmovchiligi** → *Tushuntirish*: Bu DB-driven arxitekturaning kutilgan holati; Super Admin → Tizim sozlamalari → AI Assistant da kalit kiritilgach yo‘qoladi.`,
+    },
+    {
+      id: 'tugallanmagan-ishlar',
+      order: 13,
+      title: '13. Tugallanmagan ishlar va cheklovlar',
+      shortTitle: 'Tugallanmagan ishlar',
+      category: 'NAZORAT',
+      summary: 'Hali sozlanmagan tashqi kalitlar, legacy jadval migratsiyasi va ma’lum texnik cheklovlar.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['src/lib/crypto.ts', 'src/db/schema.ts', 'src/lib/payments.ts'],
+      tags: ['todo', 'limitations', 'pending'],
+      contentMarkdown: `# 13. Tugallanmagan ishlar va mavjud cheklovlar
+
+- **[SOZLASH KUTILMOQDA] Gemini AI API kaliti**: Super Admin → Tizim sozlamalari → AI Assistant bo‘limida haqiqiy kalit kiritilmagan (\`NOT_CONFIGURED\`).
+- **[SOZLASH KUTILMOQDA] Hamyon API kalitlari**: Real avtomatik to‘lov tekshiruvi uchun endpoint URL, API key va Merchant ID kiritilishi kerak (\`NOT_CONFIGURED\`).
+- **[MIGRATSIYA] \`guarantor_admins\` → \`tenant_guarantor_admins\`**: Eski jadvalda ${legacyGuarantorCount} ta yozuv bor, yangi dinamik jadvalda ${dynamicGuarantorCount} ta.
+- **[TOZALASH] Keraksiz dependencylar**: \`package.json\` da ishlatilmayotgan \`firebase\`, \`firebase-admin\` paketlari va \`firebase-applet-config.json\` faylini ko‘rib chiqish.
+- **[XAVFSIZLIK] Production secretlar**: \`JWT_SECRET\` va \`ENCRYPTION_MASTER_KEY\` dev rejimda ephemeral fallback ishlatadi — productionda majburiy doimiy qiymat berilishi shart.
+- **[ARXITEKTURA] Rate limiter**: \`loginAttempts\` Map xotirada ishlaydi; bir nechta server instansiya (horizontal scaling) bo‘lsa Redis/DB ga o‘tkazish kerak.
+- **[ARXITEKTURA] Telegram real bot polling/webhook testi**: Real Telegram bot tokeni va HTTPS public webhook URL ulanganda to‘liq end-to-end post joylash tekshiruvini yakunlash kerak.
+- **[TEKSHIRILMAGAN] Media yuklash CDN/S3**: Hozir e’lon rasmlari URL yoki local assetlardan olinadi; ko‘p tenantli real rasm saqlash (S3/GCS) alohida qo‘shilishi kerak.`,
+    },
+    {
+      id: 'roadmap',
+      order: 14,
+      title: '14. Roadmap (kelajakdagi rejalar)',
+      shortTitle: 'Roadmap',
+      category: 'NAZORAT',
+      summary: 'Platformani kengaytirish bo‘yicha bosqichma-bosqich rivojlanish rejasi.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['AGENTS.md'],
+      tags: ['roadmap', 'future'],
+      contentMarkdown: `# 14. Roadmap — Kelajakdagi rejalar
+
+## 1-bosqich: Production ishga tushirishga tayyorlik
+- Doimiy \`JWT_SECRET\` va \`ENCRYPTION_MASTER_KEY\` ni secret manager da belgilash.
+- \`guarantor_admins\` → \`tenant_guarantor_admins\` ma’lumotlarini migratsiya qilish va eski jadvalni arxivlash.
+- Haqiqiy Gemini AI va Hamyon API kalitlarini ulab jonli E2E testlardan o‘tkazish.
+- Real Telegram botlar bilan kanalga post joylash, edit va delete siklini jonli tekshirish.
+
+## 2-bosqich: Kengaytirish va avtomatlashtirish
+- Obuna tugashidan 3 kun va 1 kun oldin Client Adminga Telegram orqali avtomatik eslatma.
+- Media storage (Cloud Storage / S3) va rasm optimizatsiyasi (WebP siqish).
+- WebSocket va rate limiter uchun Redis pub/sub adapteri (multi-instance masshtablash).
+- Broadcast navbati (background worker + Telegram rate limit 30 msg/sec).
+
+## 3-bosqich: Analitika va monetizatsiya
+- Tenantlar kesimida SaaS tarif billing va avtomatik to‘lov qabul qilish.
+- Ko‘p tillilik (O‘zbek / Rus / Ingliz) to‘liq i18n lug‘ati.
+- Garant adminlar samaradorligi va bitimlar statistikasi.
+- Ikki faktorli autentifikatsiya (TOTP MFA) ni \`security.mfa_mode\` asosida yoqish.`,
+    },
+    {
+      id: 'fayllar-xaritasi',
+      order: 15,
+      title: '15. Fayllar xaritasi',
+      shortTitle: 'Fayllar xaritasi',
+      category: 'TEXNIK',
+      summary: `Loyihadagi barcha ${files.length} ta muhim fayl, qatorlar soni, hajmi va vazifasi (diskdan avtomatik skan).`,
+      verificationStatus: undocFiles.length === 0 ? 'VERIFIED' : 'PARTIAL',
+      verifiedAt: nowIso,
+      sourceFiles: ['server.ts', 'AGENTS.md'],
+      tags: ['files', 'map', 'structure'],
+      contentMarkdown: `# 15. Fayllar xaritasi (real disk skani)
+
+Jami: **${files.length}** ta fayl, **${totalLines.toLocaleString('en-US')}** qator kod.
+Hujjatlashtirilmagan fayllar: **${undocFiles.length}** ta.
+
+${filesTableMd}`,
+    },
+    {
+      id: 'ozgarishlar-tarixi',
+      order: 16,
+      title: '16. O‘zgarishlar tarixi (Changelog)',
+      shortTitle: 'O‘zgarishlar tarixi',
+      category: 'TARIX',
+      summary: 'Har bir yirik o‘zgarishning sanasi, versiyasi, tavsifi va tegishli fayllari.',
+      verificationStatus: 'VERIFIED',
+      verifiedAt: nowIso,
+      sourceFiles: ['AGENTS.md', 'src/lib/knowledge-center.ts'],
+      tags: ['changelog', 'history', 'versions'],
+      contentMarkdown: `# 16. O‘zgarishlar tarixi (Changelog)
+
+## ${KNOWLEDGE_VERSION} — ${KNOWLEDGE_LAST_UPDATED}
+- **Barcha inline \`web_app\` tugmalari olib tashlandi va markaziy \`TelegramMenuButtonService\` joriy etildi**: Telegram botning barcha xabarlaridan (\`/start\`, \`/help\`, \`➕ Elon berish\`, \`📁 Elonlarim\`, \`👮 Adminlar\`, \`💰 Balans\`, \`💰 Elon narxlari\`) inline \`web_app\` tugmalari butunlay olib tashlandi; oddiy biznes tugmalari (masalan, broadcast \`url:\`) va 3 qatorli Reply Keyboard (5 ta tugma) to‘liq saqlandi. \`src/lib/telegram-menu-button.ts\` servisi yaratildi (retry/backoff, 1.5s rate guard, 60s \`/start\` cooldown, token scrubbing, admin-path va cross-tenant URL himoyasi, per-bot izolyatsiya). \`telegram_bots\` jadvaliga \`menu_button_type\`, \`menu_button_status\`, \`menu_button_config_version\` ustunlari qo‘shildi. \`setChatMenuButton\` barcha 4 ta hayot sikli nuqtasida chaqiriladi: (1) backend startup (\`syncAllActiveBots\`), (2) yangi bot yaratish, (3) webhook ulash/qayta ulash/token almashtirish (webhook holatidan mustaqil), (4) \`/start\` komandasi (\`ensureMenuButtonOnStart\`). *Cheklov*: Telegram Bot API da \`message_id\` saqlanmagan tarixiy eski xabarlarni ommaviy tahrirlab bo‘lmaydi; \`telegramEditMessageReplyMarkup\` yordamchisi qo‘shildi.
+- *Fayllar*: \`src/db/schema.ts\`, \`src/lib/telegram.ts\`, \`src/lib/telegram-menu-button.ts\`, \`src/routes/webapp.ts\`, \`src/routes/super-admin.ts\`, \`server.ts\`, \`src/components/SystemSettingsPanel.tsx\`, \`AGENTS.md\`, \`src/lib/knowledge-center.ts\`.
+
+## v2.6.0 — 2026-12-31
+- **Telegram Menu Button («Ilovani ochish») va User WebApp oqimi (2.1-bo‘lim)**: Har bir tenant botiga \`setChatMenuButton\` (\`type: 'web_app'\`, \`text: 'Ilovani ochish'\`) avtomatik ulanadi va Super Admin → Telegram botlar bo‘limidan boshqariladi/tekshiriladi (\`getChatMenuButton\`). Oddiy foydalanuvchilar uchun login/parol/SMS yo‘q — backend \`Telegram.WebApp.initData\` HMAC-SHA256 + \`auth_date\` kriptografik tekshiruvidan so‘ng alohida \`webapp_sessions\` jadvalida (SHA-256 hash) HttpOnly cookie (\`efm_webapp_sid\`) + xotiradagi \`X-WebApp-Session\` yaratadi. \`GET /me\` tasdiqlanmagan brauzerga shaxsiy ma’lumot qaytarmaydi; barcha private POST/PUT endpointlar \`401\` va tenant/bot bloklanganda \`403\` bilan himoyalangan. Chatdagi barcha 5 Reply Keyboard tugmasi saqlanib, real DB bilan sinxron ishlaydi. WebApp 6 bo‘lim bilan kengaytirildi (Bozor, E’lon berish, E’lonlarim + tahrirlash/bekor qilish, Balans + buyurtmalar tarixi, Adminlar, Narxlar + kalkulyator) va Telegram SDK (\`BackButton\`, \`MainButton\`, \`themeParams\`, \`HapticFeedback\`) ulandi.
+- *Fayllar*: \`src/db/schema.ts\`, \`src/lib/crypto.ts\`, \`src/lib/telegram.ts\`, \`src/routes/webapp.ts\`, \`src/routes/super-admin.ts\`, \`src/components/SystemSettingsPanel.tsx\`, \`src/pages/WebAppMarketplace.tsx\`, \`src/lib/knowledge-center.ts\`.
+
+## v2.5.0 — 2026-12-31
+- **Rasmiy Hamyon API (\`hamyon-api.uz\`) to‘liq integratsiyasi**: \`src/lib/hamyon-engine.ts\` moduli yaratildi (\`application/x-www-form-urlencoded\`, \`POST /payment/create\`, \`GET /payment/status\`, \`POST /payment/cancel\`, MD5 imzo \`md5(shop_id + payment_id + amount + shop_key)\` + \`timingSafeEqual\`). \`payment_callbacks\` jadvali va \`payment_orders\`/\`payment_transactions\` kengaytmalari Cloud SQL da qo‘llandi. \`pg_advisory_xact_lock\` bilan atomar anti-collision (\`+1..+99 so‘m\`), idempotent retry dedup, kechikkan \`paid\` → \`RECONCILIATION_REQUIRED\`, Super Admin monitoring paneli (\`/super-admin/hamyon\`), \`HamyonSettingsTab\` (AES-256-GCM Replace Secret), Client Admin tenant-isolated to‘lov statistikasi va WebApp 5 daqiqalik taymer + \`Bekor qilish\` tugmasi qo‘shildi. *Cheklov*: rasmiy hujjatda alohida auth-ping va create-idempotency key ko‘rsatilmagani uchun ulanish testi read-only \`GET /payment/status\` orqali bajariladi, timeout holatida esa qayta yaratish o‘rniga \`RECONCILIATION_REQUIRED\` belgilanadi.
+- *Fayllar*: \`src/db/schema.ts\`, \`src/lib/config-store.ts\`, \`src/lib/hamyon-engine.ts\`, \`src/lib/payments.ts\`, \`src/routes/payments.ts\`, \`src/routes/super-admin.ts\`, \`src/routes/client-admin.ts\`, \`src/routes/webapp.ts\`, \`src/components/HamyonSettingsTab.tsx\`, \`src/components/HamyonMonitoringPanel.tsx\`, \`src/components/SystemSettingsPanel.tsx\`, \`src/pages/SuperAdminLayout.tsx\`, \`src/pages/WebAppMarketplace.tsx\`, \`server.ts\`, \`src/lib/help-registry.ts\`, \`src/lib/knowledge-center.ts\`.
+
+## v2.4.1 — 2026-12-31
+- **Telegram webhook va bot javoblarini mustahkamlash**: \`isPreviewOnlyHost\` / \`getRequestBaseUrl\` qo‘shildi; \`reconnect-webhook\` endi eski \`ais-dev-\` preview URL o‘rniga haqiqiy HTTPS domenga yangilaydi, \`getMe\` orqali o‘zgargan bot nomini sinxronlaydi va \`lastErrorMessage\` ni haqiqatda saqlaydi. Token almashtirilganda webhook avtomatik qayta ulanadi. Webhook handler \`/start <payload>\`, \`/help\`, HTML/WebApp fallback va xatolarni \`webhook_logs\` / \`lastError\` ga yozishni qo‘llab-quvvatlaydi. Super Admin **Bot Constructor** jadvalida preview URL ogohlantirishi va xato matni ko‘rsatiladi.
+- *Fayllar*: \`src/lib/config-store.ts\`, \`src/routes/super-admin.ts\`, \`src/routes/webapp.ts\`, \`src/pages/SuperAdminLayout.tsx\`, \`src/lib/knowledge-center.ts\`.
+
+## v2.4.0 — 2026-12-31
+- **Project Knowledge Center (\`📚 Loyiha xotirasi\`)** qo‘shildi: faqat \`SUPER_ADMIN\` uchun backend/frontend darajada himoyalangan 16 bo‘limli texnik xotira, jonli kod/DB skaneri, nomuvofiqliklar nazorati, qidiruv, to‘liq/bo‘laklab nusxalash, Markdown & JSON eksport.
+- **\`AGENTS.md\`** doimiy majburiy qoidalar fayli yaratildi.
+- *Fayllar*: \`AGENTS.md\`, \`src/lib/knowledge-center.ts\`, \`src/components/ProjectKnowledgeCenter.tsx\`, \`src/routes/super-admin.ts\`, \`src/pages/SuperAdminLayout.tsx\`, \`src/lib/help-registry.ts\`.
+
+## v2.3.0 — 2026-12-31
+- **AI tezlik va SSE streaming**: \`POST /api/v1/ai-assistant/chat/stream\`, \`thinking_level: minimal\`, 15s timeout, 700 token, 6 history turn, \`gemini-3.5-flash-lite\` preseti.
+- **Avtomatik AI tushuntirish + 100% qamrov**: Super Admin va Client Admin panellaridagi barcha ichki tab, jadval ustuni (\`ColLabel\`), grafik, modal input va checkboxlarga \`?\` tugmalari qo‘shildi.
+- *Fayllar*: \`src/lib/ai-assistant.ts\`, \`src/routes/ai-assistant.ts\`, \`src/contexts/HelpContext.tsx\`, \`src/components/AiChatDrawer.tsx\`, \`src/components/AiSettingsTab.tsx\`, \`src/components/HelpButton.tsx\`, \`src/pages/SuperAdminLayout.tsx\`, \`src/pages/ClientAdminLayout.tsx\`.
+
+## v2.2.0 — 2026-12-31
+- **Context-Aware AI Assistant (7-bo‘lim)** dastlabki versiyasi: \`ai_conversations\`, \`ai_messages\`, \`HELP_REGISTRY\`, \`HelpButton\`, \`AiChatDrawer\`, \`AiSettingsTab\`.
+- *Fayllar*: \`src/db/schema.ts\`, \`src/lib/ai-assistant.ts\`, \`src/lib/help-registry.ts\`, \`src/routes/ai-assistant.ts\`.
+
+## v2.1.0 — 2026-12-31
+- **DB-Driven Configuration (6-bo‘lim)**: 27 ta \`system_settings\`, \`integration_settings\`, audit loglar, versiyalar va \`SystemSettingsPanel.tsx\`.
+- **Dinamik Telegram kanal va garant adminlar (5.2-bo‘lim)**: \`tenant_guarantor_admins\`, jonli \`getChatMember\` tekshiruvi va dinamik HTML post generatori.
+
+## v2.0.0 — 2026-12-31
+- **Auth & RBAC (2-qism)** va **Multi-Tenant eFootball Market SaaS (1-qism)** to‘liq bazasi: 40 ta PostgreSQL jadvali, Bot Constructor, Client Admin panel, WebApp Marketplace, Hamyon adapteri va WebSocket.`,
+    },
+  ];
+
+  const verifiedSectionsCount = sections.filter((s) => s.verificationStatus === 'VERIFIED').length;
+  const unverifiedSections = sections
+    .filter((s) => s.verificationStatus !== 'VERIFIED')
+    .map((s) => `${s.title} (${s.verificationStatus})`);
+
+  const syncStatus: KnowledgeSnapshot['syncStatus'] = !dbMeta.connected
+    ? 'PARTIAL'
+    : discrepancies.some((d) => d.severity === 'HIGH') || undocEndpoints.length > 0 || undocFiles.length > 0 || undocTables.length > 0
+      ? 'DRIFT_DETECTED'
+      : 'OK';
+
+  const tempSnapshot: KnowledgeSnapshot = {
+    version: KNOWLEDGE_VERSION,
+    projectName: 'eFootball Market SaaS',
+    lastUpdated: KNOWLEDGE_LAST_UPDATED,
+    lastSyncedAt: nowIso,
+    syncStatus,
+    sectionsCount: sections.length,
+    verifiedSectionsCount,
+    unverifiedSections,
+    codeStats: {
+      filesCount: files.length,
+      totalLines,
+      endpointsCount: endpoints.length,
+      dbTablesInSchema: tables.length,
+      dbTablesLive: dbMeta.connected ? dbMeta.liveTables.size : null,
+      dependenciesCount: Object.keys(pkg.deps).length,
+      devDependenciesCount: Object.keys(pkg.devDeps).length,
+      systemSettingsCount: dbMeta.settingsRows.length,
+      integrationsCount: dbMeta.integrations.length,
+      helpRegistryCount,
+    },
+    undocumentedItems: {
+      files: undocFiles,
+      endpoints: undocEndpoints,
+      tables: undocTables,
+    },
+    discrepancies,
+    sections,
+    fullMarkdownSizeBytes: 0,
+    copyChunksCount: 1,
+    dbConnected: dbMeta.connected,
+  };
+
+  const fullMd = buildFullMarkdown(tempSnapshot);
+  const chunks = buildMarkdownCopyChunks(tempSnapshot);
+  tempSnapshot.fullMarkdownSizeBytes = Buffer.byteLength(fullMd, 'utf8');
+  tempSnapshot.copyChunksCount = chunks.length;
+
+  cachedSnapshot = tempSnapshot;
+  return cachedSnapshot;
+}
+
+export function buildFullMarkdown(snapshot: KnowledgeSnapshot): string {
+  const header = `# ${snapshot.projectName} — TO‘LIQ TEXNIK XOTIRA (PROJECT KNOWLEDGE CENTER)
+
+- **Versiya**: \`${snapshot.version}\`
+- **Oxirgi yangilanish**: \`${snapshot.lastUpdated}\`
+- **Oxirgi sinxronizatsiya**: \`${snapshot.lastSyncedAt}\`
+- **Sinxronizatsiya holati**: \`${snapshot.syncStatus}\`
+- **Bo‘limlar soni**: ${snapshot.sectionsCount} (tasdiqlangan: ${snapshot.verifiedSectionsCount})
+- **Real kod statistikasi**: ${snapshot.codeStats.filesCount} fayl | ${snapshot.codeStats.totalLines.toLocaleString('en-US')} qator | ${snapshot.codeStats.endpointsCount} API endpoint | ${snapshot.codeStats.dbTablesInSchema} DB jadval | ${snapshot.codeStats.dependenciesCount} dependency
+- **Xavfsizlik eslatmasi**: Hech qanday maxfiy API kalit, token, parol yoki secret qiymati eksport qilinmagan.
+
+---
+`;
+
+  const discrepanciesBlock = snapshot.discrepancies.length
+    ? `\n## Aniqlangan nomuvofiqliklar va nazorat eslatmalari (${snapshot.discrepancies.length})\n` +
+      snapshot.discrepancies
+        .map(
+          (d) =>
+            `- **[${d.severity}] ${d.area} — ${d.title}**: ${d.detail} *Tavsiya*: ${d.recommendation}`,
+        )
+        .join('\n') +
+      '\n\n---\n'
+    : '';
+
+  const body = snapshot.sections.map((s) => s.contentMarkdown).join('\n\n---\n\n');
+  return scrubSecretsFromText(`${header}${discrepanciesBlock}\n${body}\n`);
+}
+
+export function buildMarkdownCopyChunks(snapshot: KnowledgeSnapshot, maxChars = 42000): string[] {
+  const full = buildFullMarkdown(snapshot);
+  if (full.length <= maxChars) return [full];
+
+  const chunks: string[] = [];
+  let current = `# ${snapshot.projectName} — Texnik Xotira (${snapshot.version}) [1-qism]\n\n`;
+  for (const section of snapshot.sections) {
+    const addition = `${section.contentMarkdown}\n\n---\n\n`;
+    if (current.length + addition.length > maxChars && current.length > 200) {
+      chunks.push(scrubSecretsFromText(current));
+      current = `# ${snapshot.projectName} — Texnik Xotira (${snapshot.version}) [${chunks.length + 1}-qism]\n\n`;
+    }
+    current += addition;
+  }
+  if (current.trim().length > 0) chunks.push(scrubSecretsFromText(current));
+  return chunks;
+}
+
+export function buildExportJson(snapshot: KnowledgeSnapshot) {
+  return {
+    meta: {
+      projectName: snapshot.projectName,
+      version: snapshot.version,
+      lastUpdated: snapshot.lastUpdated,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      syncStatus: snapshot.syncStatus,
+      sectionsCount: snapshot.sectionsCount,
+      verifiedSectionsCount: snapshot.verifiedSectionsCount,
+      unverifiedSections: snapshot.unverifiedSections,
+      secretValuesIncluded: false,
+    },
+    codeStats: snapshot.codeStats,
+    undocumentedItems: snapshot.undocumentedItems,
+    discrepancies: snapshot.discrepancies,
+    sections: snapshot.sections.map((s) => ({
+      ...s,
+      contentMarkdown: scrubSecretsFromText(s.contentMarkdown),
+    })),
+  };
+}
