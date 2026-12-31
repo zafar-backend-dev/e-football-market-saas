@@ -118,6 +118,16 @@
 1. **3-qatorli faol inline tugmalar (`src/lib/telegram.ts`)**: `buildChannelListingInlineKeyboard` yangilandi — 1-qator yonma-yon: `💬 Sotuvchiga yozish` va `🛡 Garant orqali`, 2-qator keng: `🛍 Boshqa e'lonlar` (`https://t.me/<bot>/<shortName>`, ixtiyoriy `miniAppShortName`, default `market`), 3-qator keng: `➕ E’lon berish` (`https://t.me/<bot>?start=new_listing`). `botUsername`, `sellerUsername` va `garantUsername` boshidagi `@` tozalanadi.
 2. **Moslik**: `buildChannelSoldInlineKeyboard` (`✅ #SOTILDI`) o‘zgarishsiz qoldi (1-qator: `🛍 Boshqa e'lonlar`, 2-qator: `➕ E’lon berish`).
 
+## v2.22.0 — Client Admin Dashboard Premium SaaS Design System & Responsive UI/UX (2026-12-31)
+1. **Design System tokenlari (`src/index.css`)**: Light (`#F8FAFC`/`#FFFFFF`/`#E2E8F0`) va Dark (`#0B1120`/`#0F172A`/`#111827`/`#172033`) CSS custom property’lar (`--ca-*`), `.ca-card` / `.ca-kpi-card` hover lift va `prefers-reduced-motion` qo‘llab-quvvatlovi qo‘shildi. Mavjud Emerald brand identifikatsiyasi va `Plus Jakarta Sans` / `DM Sans` / `JetBrains Mono` shriftlari saqlandi.
+2. **Yangi modulli Dashboard (`src/components/client-admin/ClientAdminDashboard.tsx`)**:
+   - **KPI kartalar**: `Jami foydalanuvchilar` (`Users`/Blue), `Faol e’lonlar` (`Megaphone`/Violet), `Oylik tushum` (`Wallet`/Emerald), `Balans to‘ldirishlar` (`CreditCard`/Amber), `tabular-nums`, real ikkilamchi ko‘rsatkich va saqlangan `?` `HelpButton`.
+   - **Dark/Light Recharts Tooltip tuzatildi (`DashboardChartTooltip`)**: Qorong‘i rejimdagi oq fonda o‘qib bo‘lmaydigan tooltip muammosi barcha grafiklarda bartaraf etildi; `bg-white/95 dark:bg-[#172033]/95 backdrop-blur-md` va aniq matn kontrasti.
+   - **Grafiklar**: `Tushum dinamikasi` AreaChart (Emerald gradient, glowing `activeDot`, `Davr jami`, ixcham Y-o‘q), `Sotish va olish nisbati` DonutChart (`paddingAngle={4}`, `cornerRadius={6}`, markaziy `Jami` total va toza `Sotish`/`Olish` + `%` legenda), `E’lonlar va yangi foydalanuvchilar` BarChart (`radius={[6,6,0,0]}`, yumshoq hover cursor `rgba(148,163,184,0.08)`).
+   - **So‘nggi to‘lovlar (Stripe uslubida)**: Tur ikonkalari (`BALANCE_TOPUP` / `LISTING_PAYMENT`), `font-mono` `orderCode`, ajratilgan `name · @username`, `tabular-nums` UZS summa va xavfsiz status pill (`PAID` → `Tasdiqlangan`, `PREPARE`/`PENDING`/`WAITING`/`CREATED`/`VERIFYING`/`PROCESSING`/`CANCEL_REQUESTED` → `Kutilmoqda`, `CANCELLED` → `Bekor qilingan`, `EXPIRED` → `Muddati tugagan`, noma’lum → xom kod).
+   - **Holatlar va klaviatura boshqaruvi**: Mos geometriyali `DashboardSkeleton`, retry tugmali error state, empty state va `ArrowLeft`/`ArrowRight` bilan boshqariladigan `7 kun | 14 kun | 30 kun` segmented control.
+3. **Layout, Sidebar & Mobile Drawer (`src/pages/ClientAdminLayout.tsx`, `src/lib/format.ts`)**: Sticky desktop sidebar (`lg:sticky lg:h-screen`), chap indikator chiziqli Emerald aktiv menyu, foydalanuvchi monogram avatarli footer, translucent sticky header (breadcrumb + mavzu almashtirgich + `Moderatsiya navbati`), `<1024px` slide-in drawer (`aria-expanded`, `aria-controls`, `role="dialog"`, `Escape` yopish, body scroll lock, ≥44px touch targetlar). Backend API, DB sxema va biznes mantiqqa tegilmadi. `PAYMENT_STATUS_LABEL` ga `PREPARE`/`PENDING`/`PROCESSING`/`CANCEL_REQUESTED` qo‘shildi.
+
 
 
 

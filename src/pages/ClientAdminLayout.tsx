@@ -30,30 +30,16 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { useAuth } from '../contexts/AuthContext.tsx';
 import {
   EmptyState,
   ImageWithFallback,
   Modal,
-  StatCard,
   TableSkeleton,
   ToastHost,
   useToasts,
 } from '../components/ui.tsx';
+import ClientAdminDashboard from '../components/client-admin/ClientAdminDashboard.tsx';
 import {
   formatDateTime,
   formatShortDate,
@@ -82,12 +68,44 @@ const NAV_ITEMS = [
   { to: '/admin/settings', label: 'Sozlamalar va profil', icon: Settings, helpKey: 'ca.nav.settings' },
 ];
 
+function getInitials(name?: string | null): string {
+  const parts = (name || 'Admin')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'CA';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
 export default function ClientAdminLayout() {
   const { user, tenant, logout, theme, toggleTheme, authFetch, wsEvent } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { toasts, push, dismiss } = useToasts();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const activeNav = NAV_ITEMS.find((i) => location.pathname.startsWith(i.to)) || NAV_ITEMS[0];
+
+  // Close mobile drawer on Escape and lock body scroll while open
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sidebarOpen]);
+
+  // Ensure drawer closes on route change
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [location.pathname]);
 
   const handleLogout = async () => {
     await logout();
@@ -96,312 +114,232 @@ export default function ClientAdminLayout() {
 
   return (
     <HelpProvider>
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-950/60 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      {/* Clean Emerald Client Admin Sidebar (distinct from Super Admin) */}
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-transform lg:static lg:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5">
-          <div className="min-w-0">
-            <p className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
-              {tenant?.name || 'Marketplace Panel'}
-            </p>
-            <p className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 truncate">
-              @{tenant?.botUsername || 'client_bot'}
-            </p>
-          </div>
-          <button
-            type="button"
+      <div className="min-h-screen flex bg-[var(--ca-bg)] text-[var(--ca-text-primary)] overflow-x-clip">
+        {/* Soft mobile backdrop */}
+        {sidebarOpen && (
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-30 bg-slate-950/55 backdrop-blur-[2px] transition-opacity lg:hidden"
             onClick={() => setSidebarOpen(false)}
-            className="lg:hidden text-slate-400 hover:text-slate-700 dark:hover:text-white"
-            aria-label="Yopish"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+          />
+        )}
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = location.pathname.startsWith(item.to);
-            return (
-              <div
-                key={item.to}
-                className={`flex items-center gap-1 rounded-lg pr-1.5 transition-colors ${
-                  active
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Link
-                  to={item.to}
-                  onClick={() => setSidebarOpen(false)}
-                  className="flex-1 min-w-0 flex items-center gap-3 px-3 py-2.5 text-sm font-medium whitespace-nowrap"
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </Link>
-                <HelpButton
-                  contextKey={item.helpKey}
-                  className={active ? 'border-emerald-400/60 bg-emerald-500/40 text-white hover:bg-emerald-500 hover:text-white' : ''}
-                />
+        {/* Premium Emerald Client Admin Sidebar (sticky desktop rail + slide-in mobile drawer) */}
+        <aside
+          id="ca-sidebar-drawer"
+          aria-label="Client Admin navigatsiyasi"
+          aria-modal={sidebarOpen ? true : undefined}
+          role={sidebarOpen ? 'dialog' : undefined}
+          className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-[264px] shrink-0 flex-col border-r border-[var(--ca-border)] bg-white dark:bg-[#0F172A] transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+            sidebarOpen ? 'translate-x-0 shadow-2xl lg:shadow-none' : '-translate-x-full'
+          }`}
+        >
+          {/* Brand Header */}
+          <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--ca-border)] px-5">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white font-display text-xs font-bold shadow-sm shadow-emerald-600/20">
+                {getInitials(tenant?.name || 'MP')}
               </div>
-            );
-          })}
-        </nav>
-
-        <div className="border-t border-slate-200 dark:border-slate-800 p-4 space-y-3">
-          <div className="text-xs">
-            <p className="font-semibold text-slate-900 dark:text-white truncate">{user?.fullName}</p>
-            <p className="text-slate-500 font-mono truncate">Obuna: {formatShortDate(tenant?.subscriptionEndsAt)}</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to={tenant?.slug ? `/webapp/${tenant.slug}` : '/webapp'}
-              className="flex-1 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-            >
-              <ExternalLink className="h-3.5 w-3.5" /> WebApp
-            </Link>
+              <div className="min-w-0">
+                <p className="font-display text-sm font-bold text-slate-900 dark:text-slate-50 truncate leading-tight">
+                  {tenant?.name || 'Marketplace Panel'}
+                </p>
+                <p className="font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400 truncate mt-0.5">
+                  @{tenant?.botUsername || 'client_bot'}
+                </p>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={toggleTheme}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Mavzuni almashtirish"
+              onClick={() => setSidebarOpen(false)}
+              className="lg:hidden flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors"
+              aria-label="Menyuni yopish"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50"
-              aria-label="Chiqish"
-            >
-              <LogOut className="h-4 w-4" />
+              <X className="h-5 w-5" />
             </button>
           </div>
-        </div>
-      </aside>
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 lg:px-8">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              className="lg:hidden rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Menyu"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <div className="flex items-center gap-2 min-w-0">
-              <h1 className="font-display text-base font-semibold truncate">
-                {NAV_ITEMS.find((i) => location.pathname.startsWith(i.to))?.label || 'Dashboard'}
-              </h1>
-              <HelpButton
-                contextKey={NAV_ITEMS.find((i) => location.pathname.startsWith(i.to))?.helpKey || 'ca.nav.dashboard'}
-              />
+          {/* Scrollable Navigation */}
+          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+            {NAV_ITEMS.map((item, idx) => {
+              const Icon = item.icon;
+              const active = location.pathname.startsWith(item.to);
+              const showDivider = idx === 5;
+              return (
+                <div key={item.to}>
+                  {showDivider && (
+                    <div className="my-3 border-t border-[var(--ca-border-subtle)]" />
+                  )}
+                  <div
+                    className={`relative flex items-center gap-1 rounded-xl pr-2 transition-colors duration-150 ${
+                      active
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-r-full bg-emerald-500"
+                      />
+                    )}
+                    <Link
+                      to={item.to}
+                      onClick={() => setSidebarOpen(false)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`flex-1 min-w-0 flex items-center gap-3 px-3.5 py-2.5 min-h-[44px] lg:min-h-[40px] text-[13px] whitespace-nowrap rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                        active ? 'font-semibold' : 'font-medium'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          active ? 'text-emerald-600 dark:text-emerald-400' : 'opacity-80'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                    <HelpButton
+                      contextKey={item.helpKey}
+                      className={
+                        active
+                          ? 'text-emerald-600/80 hover:text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300/80 dark:hover:text-emerald-200 dark:hover:bg-emerald-500/20'
+                          : ''
+                      }
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </nav>
+
+          {/* Footer Profile & Quick Controls */}
+          <div className="shrink-0 border-t border-[var(--ca-border)] p-4 space-y-3 bg-slate-50/60 dark:bg-slate-950/30">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200/80 text-slate-700 font-display text-[11px] font-bold dark:bg-slate-800 dark:text-slate-200">
+                {getInitials(user?.fullName)}
+              </div>
+              <div className="min-w-0 text-xs">
+                <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {user?.fullName || 'Client Admin'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate tabular-nums">
+                  Obuna: {formatShortDate(tenant?.subscriptionEndsAt)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Link
+                to={tenant?.slug ? `/webapp/${tenant.slug}` : '/webapp'}
+                className="flex-1 inline-flex min-h-[40px] lg:min-h-[34px] items-center justify-center gap-1.5 rounded-xl border border-[var(--ca-border)] bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> WebApp
+              </Link>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="flex h-10 w-10 lg:h-[34px] lg:w-[34px] shrink-0 items-center justify-center rounded-xl border border-[var(--ca-border)] bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                aria-label="Mavzuni almashtirish"
+                title={theme === 'dark' ? 'Yorug‘ rejim' : 'Qorong‘i rejim'}
+              >
+                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex h-10 w-10 lg:h-[34px] lg:w-[34px] shrink-0 items-center justify-center rounded-xl border border-[var(--ca-border)] bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600 dark:hover:border-rose-900 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
+                aria-label="Chiqish"
+                title="Chiqish"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
             </div>
           </div>
-          <div className="inline-flex items-center gap-1.5 shrink-0">
-            <Link
-              to="/admin/listings"
-              className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap shrink-0"
-            >
-              Moderatsiya navbati
-            </Link>
-            <HelpButton page="Dashboard" section="Yuqori panel" elementType="BUTTON" field="Moderatsiya navbati" fieldKey="ca_header_moderation" description="Tekshiruv kutayotgan yangi e’lonlar ro‘yxatiga tez o‘tish tugmasi." />
-          </div>
-        </header>
+        </aside>
 
-        <main className="flex-1 p-5 lg:p-8 max-w-[1440px] w-full mx-auto">
-          <Routes>
-            <Route path="dashboard" element={<ClientDashboard authFetch={authFetch} wsSeq={wsEvent?.seq || 0} />} />
-            <Route path="listings" element={<ListingsView authFetch={authFetch} toast={push} wsSeq={wsEvent?.seq || 0} />} />
-            <Route path="pricing" element={<PricingTiersView authFetch={authFetch} toast={push} />} />
-            <Route path="users" element={<UsersView authFetch={authFetch} toast={push} />} />
-            <Route path="payments" element={<PaymentsView authFetch={authFetch} toast={push} wsSeq={wsEvent?.seq || 0} />} />
-            <Route path="channel" element={<TelegramSettingsView authFetch={authFetch} toast={push} />} />
-            <Route path="telegram" element={<TelegramSettingsView authFetch={authFetch} toast={push} />} />
-            <Route path="broadcast" element={<BroadcastView authFetch={authFetch} toast={push} wsEvent={wsEvent} />} />
-            <Route path="settings" element={<ClientSettingsView authFetch={authFetch} toast={push} />} />
-            <Route path="*" element={<ClientDashboard authFetch={authFetch} wsSeq={wsEvent?.seq || 0} />} />
-          </Routes>
-        </main>
+        {/* Main Content Column */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[var(--ca-border)] bg-white/85 dark:bg-[#0B1120]/85 backdrop-blur-md px-4 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-expanded={sidebarOpen}
+                aria-controls="ca-sidebar-drawer"
+                aria-label="Menyuni ochish"
+                className="lg:hidden flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--ca-border)] bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="hidden sm:inline text-xs font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                  Panel
+                </span>
+                <span className="hidden sm:inline text-xs text-slate-300 dark:text-slate-700" aria-hidden="true">
+                  /
+                </span>
+                <h1 className="font-display text-[15px] sm:text-base font-semibold text-slate-900 dark:text-slate-50 truncate">
+                  {activeNav.label}
+                </h1>
+                <HelpButton contextKey={activeNav.helpKey} />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ca-border)] bg-white/90 dark:bg-slate-900/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                aria-label="Mavzuni almashtirish"
+                title={theme === 'dark' ? 'Yorug‘ rejim' : 'Qorong‘i rejim'}
+              >
+                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                <Link
+                  to="/admin/listings"
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-xl bg-emerald-600 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white shadow-sm shadow-emerald-600/20 hover:bg-emerald-500 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                >
+                  <span className="sm:hidden">Moderatsiya</span>
+                  <span className="hidden sm:inline">Moderatsiya navbati</span>
+                </Link>
+                <HelpButton
+                  page="Dashboard"
+                  section="Yuqori panel"
+                  elementType="BUTTON"
+                  field="Moderatsiya navbati"
+                  fieldKey="ca_header_moderation"
+                  description="Tekshiruv kutayotgan yangi e’lonlar ro‘yxatiga tez o‘tish tugmasi."
+                />
+              </div>
+            </div>
+          </header>
+
+          <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto min-w-0">
+            <Routes>
+              <Route path="dashboard" element={<ClientAdminDashboard authFetch={authFetch} wsSeq={wsEvent?.seq || 0} />} />
+              <Route path="listings" element={<ListingsView authFetch={authFetch} toast={push} wsSeq={wsEvent?.seq || 0} />} />
+              <Route path="pricing" element={<PricingTiersView authFetch={authFetch} toast={push} />} />
+              <Route path="users" element={<UsersView authFetch={authFetch} toast={push} />} />
+              <Route path="payments" element={<PaymentsView authFetch={authFetch} toast={push} wsSeq={wsEvent?.seq || 0} />} />
+              <Route path="channel" element={<TelegramSettingsView authFetch={authFetch} toast={push} />} />
+              <Route path="telegram" element={<TelegramSettingsView authFetch={authFetch} toast={push} />} />
+              <Route path="broadcast" element={<BroadcastView authFetch={authFetch} toast={push} wsEvent={wsEvent} />} />
+              <Route path="settings" element={<ClientSettingsView authFetch={authFetch} toast={push} />} />
+              <Route path="*" element={<ClientAdminDashboard authFetch={authFetch} wsSeq={wsEvent?.seq || 0} />} />
+            </Routes>
+          </main>
+        </div>
+
+        <ToastHost toasts={toasts} onDismiss={dismiss} />
+        <AiChatDrawer />
       </div>
-
-      <ToastHost toasts={toasts} onDismiss={dismiss} />
-      <AiChatDrawer />
-    </div>
     </HelpProvider>
   );
 }
 
-// ==================== 1. CLIENT DASHBOARD ====================
-function ClientDashboard({
-  authFetch,
-  wsSeq,
-}: {
-  authFetch: (u: string, i?: RequestInit) => Promise<Response>;
-  wsSeq: number;
-}) {
-  const [days, setDays] = useState(14);
-  const [data, setData] = useState<{
-    stats: Record<string, number>;
-    ratio: Array<{ name: string; value: number }>;
-    chart: Array<{ date: string; revenue: number; listings: number; users: number }>;
-    topUsers: Array<{ id: number; firstName: string; username: string | null; listingsCount: number }>;
-    recentOrders: Array<{ id: number; orderCode: string; userLabel: string; uniqueAmountUzs: number; status: string; createdAt: string }>;
-  } | null>(null);
-
-  const load = useCallback(async () => {
-    const res = await authFetch(`/api/v1/admin/dashboard?days=${days}`);
-    if (res.ok) setData(await res.json());
-  }, [authFetch, days]);
-
-  useEffect(() => {
-    void load();
-  }, [load, wsSeq]);
-
-  if (!data) return <TableSkeleton rows={6} />;
-
-  return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Faqat sizning tenantingizga tegishli real savdo va foydalanuvchi ko‘rsatkichlari.
-        </p>
-        <div className="inline-flex items-center gap-1.5">
-          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 p-1">
-            {[7, 14, 30].map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setDays(d)}
-                className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap ${
-                  days === d
-                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {d} kun
-              </button>
-            ))}
-          </div>
-          <HelpButton page="Dashboard" section="Davr filtri" elementType="BUTTON" field="Statistika davri (7/14/30 kun)" fieldKey="ca_dash_days" description="Barcha grafik va ko‘rsatkichlar qaysi kunlar oralig‘i bo‘yicha hisoblanishini tanlaydi." />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Jami foydalanuvchilar" value={data.stats['totalUsers'] ?? 0} hint={`Bugun yangi: +${data.stats['todayNewUsers'] ?? 0}`} helpKey="common.stat.overview" />
-        <StatCard label="Faol e’lonlar" value={data.stats['activeListings'] ?? 0} hint={`Moderatsiyada: ${data.stats['pendingModeration'] ?? 0}`} helpKey="common.stat.overview" />
-        <StatCard label="Oylik tushum" value={formatUzs(data.stats['monthlyRevenueUzs'])} hint={`Bugungi tushum: ${formatUzs(data.stats['todayRevenueUzs'])}`} helpKey="common.stat.overview" />
-        <StatCard label="Balans to‘ldirishlar" value={formatUzs(data.stats['totalTopupsUzs'])} hint={`E’lon to‘lovlari: ${formatUzs(data.stats['listingPaymentsUzs'])}`} helpKey="common.stat.overview" />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-          <div className="flex items-center gap-1.5 mb-4">
-            <h2 className="font-display text-base font-semibold">Tushum dinamikasi</h2>
-            <HelpButton page="Dashboard" section="Tushum dinamikasi" elementType="SECTION" field="Tushum dinamikasi" fieldKey="ca_dash_rev_chart" description="Tanlangan davr bo‘yicha tasdiqlangan e’lon va balans to‘lovlarining kunlik tushum grafigi." />
-          </div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.chart}>
-                <defs>
-                  <linearGradient id="caRev" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#059669" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#059669" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
-                <XAxis dataKey="date" tick={{ fontSize: 12 }} stroke="#94a3b8" />
-                <YAxis tick={{ fontSize: 12 }} stroke="#94a3b8" />
-                <Tooltip formatter={(val) => formatUzs(Number(val))} />
-                <Area type="monotone" dataKey="revenue" stroke="#059669" strokeWidth={2} fill="url(#caRev)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-          <div className="flex items-center gap-1.5 mb-4">
-            <h2 className="font-display text-base font-semibold">Sotish va olish nisbati</h2>
-            <HelpButton page="Dashboard" section="Sotish va olish nisbati" elementType="SECTION" field="Sotish va olish nisbati" fieldKey="ca_dash_ratio" description="Marketplace’dagi sotish (SELL) va sotib olish (BUY) e’lonlarining ulush taqsimoti." />
-          </div>
-          <div className="h-52">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={data.ratio} dataKey="value" nameKey="name" innerRadius={48} outerRadius={78} paddingAngle={3}>
-                  <Cell fill="#059669" />
-                  <Cell fill="#0284c7" />
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="flex items-center justify-center gap-6 text-xs text-slate-600 dark:text-slate-300 mt-2">
-            {data.ratio.map((item, idx) => (
-              <span key={item.name} className="font-mono tabular-nums">
-                {item.name}: {item.value} {idx === 0 ? '(sotish)' : '(olish)'}
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-          <div className="flex items-center gap-1.5 mb-4">
-            <h2 className="font-display text-base font-semibold">E’lonlar va yangi foydalanuvchilar</h2>
-            <HelpButton page="Dashboard" section="Faollik grafigi" elementType="SECTION" field="E’lonlar va yangi foydalanuvchilar" fieldKey="ca_dash_bar" description="Kunlik qo‘shilgan yangi e’lonlar va botga qo‘shilgan foydalanuvchilar soni taqqoslanadi." />
-          </div>
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.chart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.2)" />
-                <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="#94a3b8" />
-                <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" />
-                <Tooltip />
-                <Bar dataKey="listings" name="E’lonlar" fill="#059669" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="users" name="Foydalanuvchilar" fill="#64748b" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-          <div className="flex items-center gap-1.5 mb-4">
-            <h2 className="font-display text-base font-semibold">So‘nggi to‘lovlar</h2>
-            <HelpButton page="Dashboard" section="So‘nggi to‘lovlar" elementType="SECTION" field="So‘nggi to‘lovlar" fieldKey="ca_dash_orders" description="Oxirgi yaratilgan yoki tasdiqlangan to‘lov buyurtmalari va ularning holati." />
-          </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-            {data.recentOrders.map((o) => (
-              <div key={o.id} className="flex items-center justify-between py-3 gap-2">
-                <div className="min-w-0">
-                  <p className="font-mono font-medium text-slate-900 dark:text-slate-100">{o.orderCode}</p>
-                  <p className="text-slate-500 truncate">{o.userLabel}</p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="font-mono tabular-nums font-medium">{formatUzs(o.uniqueAmountUzs)}</p>
-                  <p className={statusTextColor(o.status)}>{PAYMENT_STATUS_LABEL[o.status] || o.status}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
+// ==================== 1. CLIENT DASHBOARD (modularized in src/components/client-admin/ClientAdminDashboard.tsx) ====================
 
 // ==================== 2. LISTINGS MANAGEMENT ====================
 interface ListingRow {

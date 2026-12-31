@@ -38,10 +38,14 @@ export const LISTING_STATUS_LABEL: Record<string, string> = {
 };
 
 export const PAYMENT_STATUS_LABEL: Record<string, string> = {
-  CREATED: 'Yaratilgan',
+  CREATED: 'Kutilmoqda',
+  PREPARE: 'Kutilmoqda',
+  PENDING: 'Kutilmoqda',
   WAITING: 'Kutilmoqda',
+  PROCESSING: 'Kutilmoqda',
   VERIFYING: 'Tekshirilmoqda',
-  PAID: 'To‘langan',
+  CANCEL_REQUESTED: 'Bekor qilinmoqda',
+  PAID: 'Tasdiqlangan',
   FAILED: 'Xatolik',
   EXPIRED: 'Muddati tugagan',
   CANCELLED: 'Bekor qilingan',
@@ -66,8 +70,13 @@ export function statusTextColor(status: string): string {
     case 'EXCHANGED':
       return 'text-emerald-700 dark:text-emerald-400';
     case 'PENDING_MODERATION':
+    case 'CREATED':
+    case 'PREPARE':
+    case 'PENDING':
     case 'WAITING':
+    case 'PROCESSING':
     case 'VERIFYING':
+    case 'CANCEL_REQUESTED':
     case 'REVIEW_REQUIRED':
     case 'SETUP_PENDING':
     case 'SUSPENDED':

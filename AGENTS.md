@@ -51,3 +51,7 @@ Ushbu fayl ushbu loyihada ishlaydigan barcha AI agentlar va dasturchilar uchun *
     - Barcha dinamik qiymatlar qat’iy HTML escape qilinadi; custom emoji ID lar `/^\d{10,25}$/` tekshiruvidan o‘tadi va Telegram rad etsa oddiy emoji fallback bilan bir marta avtomatik qayta uriniladi.
     - `global_templates` dagi `listing_custom_emojis` (yoki tenantga xos `listing_custom_emojis:<tenantId>`) sxema migratsiyasisiz ishlatiladi.
     - Publish xatolik qaytarsa `listings.status` `ACTIVE` holatiga o‘tkazilmaydi; barcha tokenlar log va xatolardan `[REDACTED]` bilan tozalanadi.
+12. **Client Admin SaaS Design System va Theme-Aware Grafik Standarti (`v2.22.0` / `ADR-028`)**:
+    - Client Admin yuzalari `src/index.css` dagi `--ca-*` tokenlaridan (`#F8FAFC`/`#FFFFFF` Light, `#0B1120`/`#0F172A`/`#111827`/`#172033` Dark) va Emerald accent identifikatsiyasidan foydalanadi.
+    - Barcha Recharts grafiklarida default oq tooltip ishlatilmaydi — faqat Light/Dark mos `DashboardChartTooltip` (`backdrop-blur-md`) ishlatiladi; BarChart hover cursor `rgba(148,163,184,0.08)` bilan beriladi.
+    - To‘lov holat pillari hech qachon noma’lum status kodlarini `PAID` deb ko‘rsatmaydi; `HelpButton` (`?`) barcha KPI/grafik/filtr/navigatsiya elementlarida saqlanadi.
