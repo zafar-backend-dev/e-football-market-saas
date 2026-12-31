@@ -172,6 +172,7 @@ function resolveTabFromQuery(raw: string | null): WebTab | null {
       return 'add';
     case 'my':
     case 'mine':
+    case 'my_listings':
       return 'mine';
     case 'balance':
       return 'balance';

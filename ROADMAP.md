@@ -13,6 +13,8 @@
   - `📁 Elonlarim`, `💰 Balans` + per-tenant Hamyon API to‘ldirish/tekshirish, `👮 Adminlar`, `💰 Elon narxlari`.
   - Telegram ichidan WebApp ochib `←` tugmasi yo‘qligi va `SELL` rasm yuklash / `BUY` rasmsiz yaratishni tekshirish.
   - White-Label & Standalone Payment Mode E2E: bot `💳 To'lov qilish` deep-linkidan navigatsiyasiz ochilishi, refreshda saqlanishi, `ensure-listing-order` dublikatsiz reuse, `PAID`/`CANCELLED` ekranlarida `Oynani yopish` (`Telegram.WebApp.close()`), cross-user `orderId` rad etilishi.
+  - Telegram bot balans to‘ldirish White-Label E2E (`v2.16.0`): qo‘lda summa va tayyor tugmalar (`10 000`, `25 000`, `50 000`, `100 000`) bir xil White-Label HTML xabar + aynan 2 ta inline tugma (`💳 To‘lov qilish` `web_app` va `❌ Bekor qilish`) chiqarishi; `pay:cancel:` holatlar bo‘yicha (`PENDING`, `PAID`, `EXPIRED`, processing/noaniq, takroriy bosish, boshqa foydalanuvchi) xavfsiz ishlashi va eski tugmalarni olib tashlashi.
+  - Asosiy menyu `📁 Elonlarim` (`v2.17.0`): jonli botda tugma bosilganda to‘g‘ridan-to‘g‘ri `/webapp/<slug>?tab=my_listings` (**«Mening e’lonlarim»**) ochilishi va `Adminlar`/`Narxlari`/`Bekor qilish` xabarlaridan keyin ham `web_app` holatini saqlab qolishini tekshirish.
 - Super Admin → **Loyiha xotirasi** sahifasida **Hujjatlarni yangilash** tugmasini bosish.
 
 ## 2. Kelajakdagi kengaytirishlar

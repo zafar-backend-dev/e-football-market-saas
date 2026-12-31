@@ -23,7 +23,13 @@ export interface TelegramPostResult {
   messageId?: string;
   usedFallbackText?: boolean;
   error?: string;
-  errorCode?: 'TELEGRAM_API_ERROR' | 'BOT_NOT_IN_CHANNEL' | 'NO_POST_PERMISSION' | 'INVALID_CHANNEL_ID';
+  errorCode?:
+    | 'TELEGRAM_API_ERROR'
+    | 'BOT_NOT_IN_CHANNEL'
+    | 'NO_POST_PERMISSION'
+    | 'INVALID_CHANNEL_ID'
+    | 'MESSAGE_NOT_MODIFIED'
+    | 'MESSAGE_NOT_FOUND';
 }
 
 export type ChannelCheckErrorCode =
@@ -485,6 +491,12 @@ export function buildDynamicListingPostHtml(
 
 function classifyTelegramError(description?: string): TelegramPostResult['errorCode'] {
   const lower = (description || '').toLowerCase();
+  if (lower.includes('message is not modified')) {
+    return 'MESSAGE_NOT_MODIFIED';
+  }
+  if (lower.includes('message to edit not found') || lower.includes('message identifier is not specified')) {
+    return 'MESSAGE_NOT_FOUND';
+  }
   if (lower.includes('not enough rights') || lower.includes('need administrator rights')) {
     return 'NO_POST_PERMISSION';
   }
@@ -499,6 +511,10 @@ function classifyTelegramError(description?: string): TelegramPostResult['errorC
 
 function mapPostErrorToUzbek(code: TelegramPostResult['errorCode'], raw?: string): string {
   switch (code) {
+    case 'MESSAGE_NOT_MODIFIED':
+      return 'Xabar o‘zgarmagan.';
+    case 'MESSAGE_NOT_FOUND':
+      return 'Tahrirlash uchun xabar topilmadi.';
     case 'NO_POST_PERMISSION':
       return 'Botda post joylash huquqi yo‘q.';
     case 'BOT_NOT_IN_CHANNEL':

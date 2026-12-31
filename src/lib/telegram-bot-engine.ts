@@ -19,6 +19,7 @@ import {
 } from '../db/schema.ts';
 import { decryptSecret, generateCode, normalizeUzsPrice } from './crypto.ts';
 import { getRequestBaseUrl, getRuntimeSetting, isPreviewOnlyHost } from './config-store.ts';
+import { formatUzs } from './format.ts';
 import { PaymentOrchestrator } from './hamyon-engine.ts';
 import {
   countListingImages,
@@ -44,8 +45,21 @@ import { loadListingCustomEmojiMap } from './listing-template-config.ts';
 import { TelegramMenuButtonService } from './telegram-menu-button.ts';
 import { broadcastToTenant } from './ws.ts';
 
-// Exact preserved Reply Keyboard (chat works 100% independently of WebApp)
-export const MAIN_REPLY_KEYBOARD = {
+export interface ReplyKeyboardButton {
+  text: string;
+  web_app?: { url: string };
+}
+
+export interface MainReplyKeyboardMarkup {
+  keyboard: ReplyKeyboardButton[][];
+  resize_keyboard: true;
+  [key: string]: unknown;
+}
+
+/**
+ * Fallback/default static Reply Keyboard (used when no valid HTTPS tenant WebApp URL is configured).
+ */
+export const MAIN_REPLY_KEYBOARD: MainReplyKeyboardMarkup = {
   keyboard: [
     [{ text: '➕ Elon berish' }, { text: '📁 Elonlarim' }],
     [{ text: '👮 Adminlar' }, { text: '💰 Balans' }],
@@ -541,18 +555,13 @@ export interface ListingPaymentWebAppUrlError {
 const TENANT_SLUG_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$/;
 const SCHEME_PREFIX_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
-/**
- * Builds the tenant-scoped User WebApp payment URL strictly from DB platform settings.
- * Priority: 1) platform.frontend_public_url, 2) platform.webapp_domain (auto https:// when scheme absent).
- * Rejects empty, non-HTTPS, preview/local hosts, and invalid tenant slugs.
- */
-export function buildListingPaymentWebAppUrl(params: {
+function resolveValidatedWebAppBaseUrl(params: {
   frontendPublicUrl?: string | null;
   webappDomain?: string | null;
   tenantSlug?: string | null;
-  listingId?: number | null;
-  orderId?: number | null;
-}): ListingPaymentWebAppUrlResult | ListingPaymentWebAppUrlError {
+}):
+  | { ok: true; origin: string; fullPath: string; source: 'frontend_public_url' | 'webapp_domain' }
+  | ListingPaymentWebAppUrlError {
   const slug = (params.tenantSlug ?? '').trim();
   if (!slug || !TENANT_SLUG_REGEX.test(slug)) {
     return { ok: false, reason: 'TENANT_SLUG_INVALID' };
@@ -592,7 +601,110 @@ export function buildListingPaymentWebAppUrl(params: {
 
   const cleanBasePath = parsed.pathname.replace(/\/+$/, '');
   const fullPath = `${cleanBasePath}/webapp/${encodeURIComponent(slug)}`;
+
+  return {
+    ok: true,
+    origin: parsed.origin,
+    fullPath,
+    source,
+  };
+}
+
+/**
+ * Builds a tenant-scoped User WebApp URL for any allowed tab (e.g. `my_listings`, `balance`, `payment`).
+ * Strictly validates HTTPS, non-preview/local host, no URL credentials, and safe tenant slug.
+ */
+export function buildTenantWebAppTabUrl(params: {
+  frontendPublicUrl?: string | null;
+  webappDomain?: string | null;
+  tenantSlug?: string | null;
+  tab: string;
+  listingId?: number | null;
+  orderId?: number | null;
+}): ListingPaymentWebAppUrlResult | ListingPaymentWebAppUrlError {
+  const base = resolveValidatedWebAppBaseUrl(params);
+  if (!base.ok) return base;
+
   const search = new URLSearchParams();
+  search.set('tab', params.tab);
+  if (typeof params.orderId === 'number' && Number.isInteger(params.orderId) && params.orderId > 0) {
+    search.set('orderId', String(params.orderId));
+  }
+  if (typeof params.listingId === 'number' && Number.isInteger(params.listingId) && params.listingId > 0) {
+    search.set('listingId', String(params.listingId));
+  }
+
+  return {
+    ok: true,
+    url: `${base.origin}${base.fullPath}?${search.toString()}`,
+    source: base.source,
+  };
+}
+
+/**
+ * Builds the main Reply Keyboard where `📁 Elonlarim` opens the tenant's WebApp `?tab=my_listings`
+ * directly when a valid HTTPS platform URL & tenant slug are available; falls back safely to plain text
+ * otherwise so Telegram never rejects `sendMessage` with HTTP 400.
+ */
+export function buildMainReplyKeyboard(options?: {
+  tenantSlug?: string | null;
+  frontendPublicUrl?: string | null;
+  webappDomain?: string | null;
+}): MainReplyKeyboardMarkup {
+  const urlResult = buildTenantWebAppTabUrl({
+    frontendPublicUrl:
+      options && 'frontendPublicUrl' in options
+        ? options.frontendPublicUrl
+        : getRuntimeSetting('platform.frontend_public_url'),
+    webappDomain:
+      options && 'webappDomain' in options
+        ? options.webappDomain
+        : getRuntimeSetting('platform.webapp_domain'),
+    tenantSlug: options?.tenantSlug,
+    tab: 'my_listings',
+  });
+
+  const myListingsBtn: ReplyKeyboardButton = urlResult.ok
+    ? { text: '📁 Elonlarim', web_app: { url: urlResult.url } }
+    : { text: '📁 Elonlarim' };
+
+  return {
+    keyboard: [
+      [{ text: '➕ Elon berish' }, myListingsBtn],
+      [{ text: '👮 Adminlar' }, { text: '💰 Balans' }],
+      [{ text: '💰 Elon narxlari' }],
+    ],
+    resize_keyboard: true,
+  };
+}
+
+async function getMainReplyKeyboardForTenant(
+  tenantId: number,
+  tenantSlug?: string | null,
+): Promise<MainReplyKeyboardMarkup> {
+  if (tenantSlug) {
+    return buildMainReplyKeyboard({ tenantSlug });
+  }
+  const [tenantRow] = await db
+    .select({ slug: tenants.slug })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+  return buildMainReplyKeyboard({ tenantSlug: tenantRow?.slug ?? null });
+}
+
+/**
+ * Builds the tenant-scoped User WebApp payment URL strictly from DB platform settings.
+ * Priority: 1) platform.frontend_public_url, 2) platform.webapp_domain (auto https:// when scheme absent).
+ * Rejects empty, non-HTTPS, preview/local hosts, and invalid tenant slugs.
+ */
+export function buildListingPaymentWebAppUrl(params: {
+  frontendPublicUrl?: string | null;
+  webappDomain?: string | null;
+  tenantSlug?: string | null;
+  listingId?: number | null;
+  orderId?: number | null;
+}): ListingPaymentWebAppUrlResult | ListingPaymentWebAppUrlError {
   const validListingId =
     typeof params.listingId === 'number' &&
     Number.isInteger(params.listingId) &&
@@ -606,19 +718,14 @@ export function buildListingPaymentWebAppUrl(params: {
       ? params.orderId
       : null;
 
-  if (validListingId || validOrderId) {
-    search.set('tab', 'payment');
-    if (validOrderId) search.set('orderId', String(validOrderId));
-    if (validListingId) search.set('listingId', String(validListingId));
-  } else {
-    search.set('tab', 'balance');
-  }
-
-  return {
-    ok: true,
-    url: `${parsed.origin}${fullPath}?${search.toString()}`,
-    source,
-  };
+  return buildTenantWebAppTabUrl({
+    frontendPublicUrl: params.frontendPublicUrl,
+    webappDomain: params.webappDomain,
+    tenantSlug: params.tenantSlug,
+    tab: validListingId || validOrderId ? 'payment' : 'balance',
+    orderId: validOrderId,
+    listingId: validListingId,
+  });
 }
 
 export function buildListingPreviewReplyMarkup(
@@ -1100,7 +1207,7 @@ async function handleIncomingPhoto(params: {
       token,
       chatId,
       'Rasm yuborish uchun avval «➕ Elon berish» bo‘limiga o‘ting va «🔺 Akkaunt sotish» turini tanlang.',
-      MAIN_REPLY_KEYBOARD,
+      await getMainReplyKeyboardForTenant(tenantId),
     );
     return;
   }
@@ -1388,7 +1495,12 @@ async function sendAdminsMessage(
     }
   }
 
-  await telegramSendMessage(token, chatId, lines.join('\n'), MAIN_REPLY_KEYBOARD);
+  await telegramSendMessage(
+    token,
+    chatId,
+    lines.join('\n'),
+    await getMainReplyKeyboardForTenant(tenantId),
+  );
 }
 
 async function sendPricingMessage(token: string, chatId: string, tenantId: number) {
@@ -1408,56 +1520,175 @@ async function sendPricingMessage(token: string, chatId: string, tenantId: numbe
           .join('\n')
       : 'Tariflar hali belgilanmagan.';
 
-  await telegramSendMessage(token, chatId, `<b>💰 E’lon narxlari:</b>\n\n${body}`, MAIN_REPLY_KEYBOARD);
+  await telegramSendMessage(
+    token,
+    chatId,
+    `<b>💰 E’lon narxlari:</b>\n\n${body}`,
+    await getMainReplyKeyboardForTenant(tenantId),
+  );
 }
 
-async function sendHamyonOrderInstructions(
-  token: string,
-  chatId: string,
-  order: typeof paymentOrders.$inferSelect,
-  message?: string,
-) {
-  const expiresStr = order.expiresAt.toLocaleTimeString('uz-UZ', {
+const PAYMENT_ORDER_TECH_RE =
+  /hamyon|provider|provayder|gateway|\bapi\b|anti[\s-]?collision|payment[\s_-]?id|providertxid|tx[\s_-]?id|reconciliation|webhook/i;
+
+const PROCESSING_PAYMENT_STATUSES = new Set([
+  'VERIFYING',
+  'CANCEL_REQUESTED',
+  'RECONCILIATION_REQUIRED',
+  'PREPARE',
+]);
+
+const OPEN_CANCELABLE_STATUSES = new Set(['PENDING', 'CREATED', 'WAITING']);
+
+export function sanitizeTelegramPaymentMessage(
+  raw: string | null | undefined,
+  fallback: string,
+): string {
+  const cleaned = (raw || '').trim();
+  if (!cleaned || PAYMENT_ORDER_TECH_RE.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
+export function formatPaymentExpiryTime(expiresAt: Date | string | null | undefined): string {
+  if (!expiresAt) return '—';
+  const date = typeof expiresAt === 'string' ? new Date(expiresAt) : expiresAt;
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleTimeString('uz-UZ', {
     hour: '2-digit',
     minute: '2-digit',
     timeZone: 'Asia/Tashkent',
   });
-  const cardLine = order.cardNumber ? `\n💳 Karta: <code>${escapeHtml(order.cardNumber)}</code>` : '';
-  const holderLine = order.cardHolder ? `\n👤 Egasi: <b>${escapeHtml(order.cardHolder)}</b>` : '';
-  const payIdLine = order.providerTxId ? `\n🧾 Payment ID: <code>${escapeHtml(order.providerTxId)}</code>` : '';
-  const adjNote =
-    order.paymentAdjustmentUzs > 0
-      ? `\n\n<i>To‘lov to‘qnashuvini oldini olish uchun +${order.paymentAdjustmentUzs} so‘m qo‘shilgan. Aynan ko‘rsatilgan summani o‘tkazing.</i>`
-      : '';
+}
 
-  const text =
-    `<b>💳 Hamyon API to‘lov buyurtmasi</b>\n\n` +
-    `Buyurtma: <code>${escapeHtml(order.orderCode)}</code>` +
-    payIdLine +
-    `\nSumma: <b>${order.uniqueAmountUzs.toLocaleString('uz-UZ')} UZS</b>` +
-    cardLine +
-    holderLine +
-    `\n⏳ Muddat: <b>${escapeHtml(expiresStr)}</b> gacha` +
-    adjNote +
-    (message ? `\n\n${escapeHtml(message)}` : '');
+export function buildWhiteLabelPaymentOrderHtml(
+  order: Pick<typeof paymentOrders.$inferSelect, 'orderCode' | 'uniqueAmountUzs' | 'expiresAt'>,
+  options?: { webAppUnavailable?: boolean },
+): string {
+  const expiresTime = formatPaymentExpiryTime(order.expiresAt);
+  const footer = options?.webAppUnavailable
+    ? '⚠️ To‘lov sahifasi havolasi vaqtincha mavjud emas. Birozdan so‘ng qayta urinib ko‘ring yoki administratorga murojaat qiling.'
+    : 'To‘lovni amalga oshirish uchun quyidagi <b>«To‘lov qilish»</b> tugmasini bosing.';
 
-  await telegramSendMessage(token, chatId, text, {
+  return (
+    `💳 <b>To‘lov buyurtmasi yaratildi</b>\n\n` +
+    `🆔 <b>Buyurtma:</b> <code>${escapeHtml(order.orderCode)}</code>\n` +
+    `💵 <b>Summa:</b> ${escapeHtml(formatUzs(order.uniqueAmountUzs))}\n` +
+    `⏳ <b>Muddat:</b> ${escapeHtml(expiresTime)} gacha\n\n` +
+    footer
+  );
+}
+
+export function buildWhiteLabelPaymentOrderMarkup(
+  orderId: number,
+  paymentWebAppUrl: string | null,
+): Record<string, unknown> {
+  const cancelBtn = { text: '❌ Bekor qilish', callback_data: `pay:cancel:${orderId}` };
+  if (!paymentWebAppUrl) {
+    return { inline_keyboard: [[cancelBtn]] };
+  }
+  return {
     inline_keyboard: [
-      [{ text: '🔄 To‘lovni tekshirish', callback_data: `pay:check:${order.id}` }],
-      [{ text: '❌ Bekor qilish', callback_data: `pay:cancel:${order.id}` }],
+      [{ text: '💳 To‘lov qilish', web_app: { url: paymentWebAppUrl } }],
+      [cancelBtn],
     ],
+  };
+}
+
+async function editPaymentMessageSafe(
+  token: string,
+  chatId: string,
+  messageId: number | undefined,
+  textHtml: string,
+  replyMarkup?: Record<string, unknown>,
+): Promise<void> {
+  if (messageId) {
+    const edited = await telegramEditMessageText(
+      token,
+      chatId,
+      messageId,
+      textHtml,
+      replyMarkup ?? { inline_keyboard: [] },
+    );
+    if (edited.ok || edited.errorCode === 'MESSAGE_NOT_MODIFIED') {
+      return;
+    }
+  }
+  await telegramSendMessage(
+    token,
+    chatId,
+    textHtml,
+    replyMarkup && Array.isArray((replyMarkup as { inline_keyboard?: unknown[] }).inline_keyboard) &&
+      (replyMarkup as { inline_keyboard: unknown[] }).inline_keyboard.length > 0
+      ? replyMarkup
+      : undefined,
+  );
+}
+
+async function sendWhiteLabelPaymentOrder(params: {
+  token: string;
+  chatId: string;
+  tenantId: number;
+  botId: number;
+  order: typeof paymentOrders.$inferSelect;
+}): Promise<void> {
+  const { token, chatId, tenantId, botId, order } = params;
+  const [tenantRow] = await db
+    .select({ slug: tenants.slug })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+
+  const urlResult = buildListingPaymentWebAppUrl({
+    frontendPublicUrl: getRuntimeSetting('platform.frontend_public_url'),
+    webappDomain: getRuntimeSetting('platform.webapp_domain'),
+    tenantSlug: tenantRow?.slug,
+    listingId: order.listingId ?? null,
+    orderId: order.id,
   });
+
+  if (!urlResult.ok) {
+    console.error('[telegram-bot] payment order WebApp URL unavailable', {
+      tenantId,
+      botId,
+      orderId: order.id,
+      reason: urlResult.reason,
+    });
+    try {
+      await db.insert(webhookLogs).values({
+        tenantId,
+        botId,
+        eventType: 'webapp_payment_url_missing',
+        statusCode: 500,
+        payloadSummary: `Buyurtma #${order.id} uchun to'lov WebApp havolasi shakllantirilmadi (${urlResult.reason}).`,
+        error: urlResult.reason,
+      });
+    } catch {
+      // Do not break user notification if logging fails
+    }
+  }
+
+  const text = buildWhiteLabelPaymentOrderHtml(order, {
+    webAppUnavailable: !urlResult.ok,
+  });
+  const replyMarkup = buildWhiteLabelPaymentOrderMarkup(
+    order.id,
+    urlResult.ok ? urlResult.url : null,
+  );
+
+  await telegramSendMessage(token, chatId, text, replyMarkup);
 }
 
 async function createTopupOrderInChat(params: {
   tenantId: number;
+  botId: number;
   userId: number;
   token: string;
   chatId: string;
   amount: number;
-  settings: typeof tenantSettings.$inferSelect | null;
 }) {
-  const { tenantId, userId, token, chatId, amount, settings } = params;
+  const { tenantId, botId, userId, token, chatId, amount } = params;
   if (amount < 3000 || amount > 50_000_000) {
     await telegramSendMessage(
       token,
@@ -1480,19 +1711,24 @@ async function createTopupOrderInChat(params: {
       orderPrefix: 'TOP',
     });
     await setUserFsm(tenantId, userId, null, null);
-    await sendHamyonOrderInstructions(token, chatId, out.order, out.message);
-    await telegramSendMessage(
+    await sendWhiteLabelPaymentOrder({
       token,
       chatId,
-      'To‘lovni amalga oshirgach «🔄 To‘lovni tekshirish» tugmasini bosing. Balans faqat provayder tasdiqlagach oshiriladi.',
-      MAIN_REPLY_KEYBOARD,
-    );
+      tenantId,
+      botId,
+      order: out.order,
+    });
   } catch (err) {
     const msg =
       err instanceof Error && err.message === 'AMOUNT_COLLISION_EXHAUSTED'
         ? 'Hozirda bir xil summadagi ochiq to‘lovlar juda ko‘p. Bir necha daqiqadan so‘ng qayta urinib ko‘ring.'
-        : 'To‘lov yaratishda xatolik yuz berdi. Keyinroq qayta urinib ko‘ring.';
-    await telegramSendMessage(token, chatId, `⚠️ ${msg}`, MAIN_REPLY_KEYBOARD);
+        : 'To‘lov buyurtmasini yaratib bo‘lmadi. Keyinroq qayta urinib ko‘ring.';
+    await telegramSendMessage(
+      token,
+      chatId,
+      `⚠️ ${msg}`,
+      await getMainReplyKeyboardForTenant(tenantId),
+    );
   }
 }
 
@@ -1583,7 +1819,7 @@ async function payListingWithBalance(params: {
         `Yechilgan summa: <b>${result.feeUzs.toLocaleString('uz-UZ')} so‘m</b>\n` +
         `Qolgan balans: <b>${result.nextBal.toLocaleString('uz-UZ')} so‘m</b>\n\n` +
         `E’loningiz <b>moderatsiyaga</b> yuborildi. Tasdiqlangach sizga xabar beramiz.`,
-      MAIN_REPLY_KEYBOARD,
+      await getMainReplyKeyboardForTenant(tenantId),
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
@@ -1592,10 +1828,10 @@ async function payListingWithBalance(params: {
       await telegramSendMessage(
         token,
         chatId,
-        `⚠️ Balansingizda mablag‘ yetarli emas.\nKerak: <b>${Number(fee).toLocaleString('uz-UZ')} so‘m</b>\nMavjud: <b>${Number(bal).toLocaleString('uz-UZ')} so‘m</b>\n\nHamyon API orqali to‘lashingiz yoki balansni to‘ldirishingiz mumkin.`,
+        `⚠️ Balansingizda mablag‘ yetarli emas.\nKerak: <b>${Number(fee).toLocaleString('uz-UZ')} so‘m</b>\nMavjud: <b>${Number(bal).toLocaleString('uz-UZ')} so‘m</b>\n\nKarta orqali to‘lashingiz yoki balansni to‘ldirishingiz mumkin.`,
         {
           inline_keyboard: [
-            [{ text: '💳 Hamyon API orqali to‘lash', callback_data: `fsm:pay_hamyon:${listingId}` }],
+            [{ text: '💳 To‘lov qilish', callback_data: `fsm:pay_hamyon:${listingId}` }],
             [{ text: '➕ Balansni to‘ldirish', callback_data: 'bal:topup' }],
           ],
         },
@@ -1604,34 +1840,54 @@ async function payListingWithBalance(params: {
     }
     if (msg === 'ALREADY_SUBMITTED') {
       await setUserFsm(tenantId, user.id, null, null);
-      await telegramSendMessage(token, chatId, 'Bu e’lon allaqachon yuborilgan.', MAIN_REPLY_KEYBOARD);
+      await telegramSendMessage(
+        token,
+        chatId,
+        'Bu e’lon allaqachon yuborilgan.',
+        await getMainReplyKeyboardForTenant(tenantId),
+      );
       return;
     }
-    await telegramSendMessage(token, chatId, 'To‘lovni bajarishda xatolik yuz berdi.', MAIN_REPLY_KEYBOARD);
+    await telegramSendMessage(
+      token,
+      chatId,
+      'To‘lovni bajarishda xatolik yuz berdi.',
+      await getMainReplyKeyboardForTenant(tenantId),
+    );
   }
 }
 
 async function payListingWithHamyon(params: {
   tenantId: number;
+  botId: number;
   user: typeof tenantUsers.$inferSelect;
   listingId: number;
   token: string;
   chatId: string;
-  settings: typeof tenantSettings.$inferSelect | null;
 }) {
-  const { tenantId, user, listingId, token, chatId, settings } = params;
+  const { tenantId, botId, user, listingId, token, chatId } = params;
   const [listing] = await db
     .select()
     .from(listings)
     .where(and(eq(listings.id, listingId), eq(listings.tenantId, tenantId), eq(listings.userId, user.id)))
     .limit(1);
   if (!listing) {
-    await telegramSendMessage(token, chatId, 'E’lon topilmadi.', MAIN_REPLY_KEYBOARD);
+    await telegramSendMessage(
+      token,
+      chatId,
+      'E’lon topilmadi.',
+      await getMainReplyKeyboardForTenant(tenantId),
+    );
     return;
   }
   if (listing.status !== 'DRAFT' && listing.status !== 'PENDING_PAYMENT') {
     await setUserFsm(tenantId, user.id, null, null);
-    await telegramSendMessage(token, chatId, 'Bu e’lon allaqachon yuborilgan.', MAIN_REPLY_KEYBOARD);
+    await telegramSendMessage(
+      token,
+      chatId,
+      'Bu e’lon allaqachon yuborilgan.',
+      await getMainReplyKeyboardForTenant(tenantId),
+    );
     return;
   }
 
@@ -1651,15 +1907,20 @@ async function payListingWithHamyon(params: {
       orderPrefix: 'ORD',
     });
     await setUserFsm(tenantId, user.id, null, null);
-    await sendHamyonOrderInstructions(token, chatId, out.order, out.message);
+    await sendWhiteLabelPaymentOrder({
+      token,
+      chatId,
+      tenantId,
+      botId,
+      order: out.order,
+    });
+  } catch {
     await telegramSendMessage(
       token,
       chatId,
-      'To‘lovni amalga oshirgach «🔄 To‘lovni tekshirish» tugmasini bosing. E’lon faqat provayder tasdiqlagandan keyin moderatsiyaga o‘tadi.',
-      MAIN_REPLY_KEYBOARD,
+      '⚠️ To‘lov buyurtmasini yaratib bo‘lmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
+      await getMainReplyKeyboardForTenant(tenantId),
     );
-  } catch {
-    await telegramSendMessage(token, chatId, '⚠️ Hamyon API orqali to‘lov yaratib bo‘lmadi.', MAIN_REPLY_KEYBOARD);
   }
 }
 
@@ -1700,7 +1961,12 @@ async function handleStepBack(params: {
   if (!prev) {
     await deleteDraftIfExists(tenantId, user.id, data);
     await setUserFsm(tenantId, user.id, null, null);
-    await telegramSendMessage(token, chatId, 'Asosiy menyu.', MAIN_REPLY_KEYBOARD);
+    await telegramSendMessage(
+      token,
+      chatId,
+      'Asosiy menyu.',
+      await getMainReplyKeyboardForTenant(tenantId),
+    );
     return;
   }
 
@@ -1717,7 +1983,12 @@ async function handleCancelFsm(
   const data = readFsmData(user);
   await deleteDraftIfExists(tenantId, user.id, data);
   await setUserFsm(tenantId, user.id, null, null);
-  await telegramSendMessage(token, chatId, '❌ Jarayon bekor qilindi.', MAIN_REPLY_KEYBOARD);
+  await telegramSendMessage(
+    token,
+    chatId,
+    '❌ Jarayon bekor qilindi.',
+    await getMainReplyKeyboardForTenant(tenantId),
+  );
 }
 
 async function handleCallbackQuery(params: {
@@ -1743,8 +2014,11 @@ async function handleCallbackQuery(params: {
     return;
   }
 
-  // Always answer callback promptly so Telegram removes spinner
-  await telegramAnswerCallbackQuery(token, cbId);
+  // Answer non-payment callbacks immediately; payment callbacks answer with status toast below
+  const isPaymentCallback = cbData.startsWith('pay:cancel:') || cbData.startsWith('pay:check:');
+  if (!isPaymentCallback) {
+    await telegramAnswerCallbackQuery(token, cbId);
+  }
 
   if (cbData === 'fsm:photos_done') {
     const fsmData = readFsmData(user);
@@ -1819,7 +2093,7 @@ async function handleCallbackQuery(params: {
   if (cbData.startsWith('fsm:pay_hamyon:')) {
     const listingId = Number(cbData.split(':')[2]);
     if (Number.isInteger(listingId) && listingId > 0) {
-      await payListingWithHamyon({ tenantId, user, listingId, token, chatId, settings });
+      await payListingWithHamyon({ tenantId, botId: bot.id, user, listingId, token, chatId });
     }
     return;
   }
@@ -1849,44 +2123,187 @@ async function handleCallbackQuery(params: {
   }
 
   if (cbData.startsWith('pay:check:')) {
-    const orderId = cbData.split(':')[2] || '';
+    const orderId = (cbData.split(':')[2] || '').trim();
     const order = await PaymentOrchestrator.findOrderByIdentifier(orderId, tenantId);
-    if (!order || order.userId !== user.id) {
-      await telegramSendMessage(token, chatId, 'To‘lov buyurtmasi topilmadi.', MAIN_REPLY_KEYBOARD);
+    if (!order || order.tenantId !== tenantId || order.userId !== user.id) {
+      await telegramAnswerCallbackQuery(token, cbId, 'To‘lov buyurtmasi topilmadi.', true);
       return;
     }
     const out = await PaymentOrchestrator.checkOrderStatus(order);
-    await telegramSendMessage(
-      token,
-      chatId,
-      out.verified
-        ? `✅ <b>To‘lov tasdiqlandi!</b>\nBuyurtma: <code>${escapeHtml(out.order.orderCode)}</code>\n${escapeHtml(out.message || '')}`
-        : `ℹ️ <b>Buyurtma #${escapeHtml(out.order.orderCode)}</b>\n${escapeHtml(out.message || 'To‘lov hali tasdiqlanmagan.')}`,
-      out.verified
-        ? MAIN_REPLY_KEYBOARD
-        : {
-            inline_keyboard: [
-              [{ text: '🔄 To‘lovni tekshirish', callback_data: `pay:check:${out.order.id}` }],
-              [{ text: '❌ Bekor qilish', callback_data: `pay:cancel:${out.order.id}` }],
-            ],
-          },
+    const safeMsg = sanitizeTelegramPaymentMessage(
+      out.message,
+      out.verified ? 'To‘lov muvaffaqiyatli qabul qilindi.' : 'To‘lov hali tasdiqlanmagan.',
     );
+    if (out.verified || out.order.status === 'PAID') {
+      await telegramAnswerCallbackQuery(token, cbId, 'To‘lov tasdiqlandi!');
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `✅ <b>To‘lov tasdiqlandi!</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>\n💵 <b>Summa:</b> ${escapeHtml(formatUzs(out.order.uniqueAmountUzs))}`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+    if (out.order.status === 'CANCELLED') {
+      await telegramAnswerCallbackQuery(token, cbId, 'To‘lov bekor qilingan.');
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `❌ <b>To‘lov bekor qilindi</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+    if (out.order.status === 'EXPIRED') {
+      await telegramAnswerCallbackQuery(token, cbId, 'Buyurtma muddati tugagan.', true);
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `⏳ <b>To‘lov muddati tugagan</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+    await telegramAnswerCallbackQuery(token, cbId, safeMsg);
     return;
   }
 
   if (cbData.startsWith('pay:cancel:')) {
-    const orderId = cbData.split(':')[2] || '';
+    const orderId = (cbData.split(':')[2] || '').trim();
     const order = await PaymentOrchestrator.findOrderByIdentifier(orderId, tenantId);
-    if (!order || order.userId !== user.id) {
-      await telegramSendMessage(token, chatId, 'To‘lov buyurtmasi topilmadi.', MAIN_REPLY_KEYBOARD);
+    if (!order || order.tenantId !== tenantId || order.userId !== user.id) {
+      await telegramAnswerCallbackQuery(token, cbId, 'To‘lov buyurtmasi topilmadi.', true);
       return;
     }
+
+    // 1. Terminal states — never mutate or re-cancel
+    if (order.status === 'PAID') {
+      await telegramAnswerCallbackQuery(token, cbId, 'Tasdiqlangan to‘lovni bekor qilib bo‘lmaydi.', true);
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `✅ <b>To‘lov tasdiqlangan</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(order.orderCode)}</code>\n💵 <b>Summa:</b> ${escapeHtml(formatUzs(order.uniqueAmountUzs))}`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+
+    if (order.status === 'CANCELLED') {
+      await telegramAnswerCallbackQuery(token, cbId, 'Buyurtma allaqachon bekor qilingan.');
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `❌ <b>To‘lov bekor qilindi</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(order.orderCode)}</code>`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+
+    if (order.status === 'EXPIRED') {
+      await telegramAnswerCallbackQuery(token, cbId, 'Buyurtma muddati tugagan.', true);
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `⏳ <b>To‘lov muddati tugagan</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(order.orderCode)}</code>`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+
+    // 2. Processing / uncertain / expired-by-clock states — verify status before allowing cancellation
+    const isExpiredByClock =
+      order.expiresAt instanceof Date &&
+      !Number.isNaN(order.expiresAt.getTime()) &&
+      order.expiresAt.getTime() < Date.now();
+    if (PROCESSING_PAYMENT_STATUSES.has(order.status) || isExpiredByClock) {
+      const checked = await PaymentOrchestrator.checkOrderStatus(order);
+      if (checked.verified || checked.order.status === 'PAID') {
+        await telegramAnswerCallbackQuery(token, cbId, 'To‘lov tasdiqlangan — bekor qilib bo‘lmaydi.', true);
+        await editPaymentMessageSafe(
+          token,
+          chatId,
+          messageId,
+          `✅ <b>To‘lov tasdiqlangan</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(checked.order.orderCode)}</code>\n💵 <b>Summa:</b> ${escapeHtml(formatUzs(checked.order.uniqueAmountUzs))}`,
+          { inline_keyboard: [] },
+        );
+        return;
+      }
+      if (checked.order.status === 'CANCELLED') {
+        await telegramAnswerCallbackQuery(token, cbId, 'To‘lov bekor qilingan.');
+        await editPaymentMessageSafe(
+          token,
+          chatId,
+          messageId,
+          `❌ <b>To‘lov bekor qilindi</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(checked.order.orderCode)}</code>`,
+          { inline_keyboard: [] },
+        );
+        return;
+      }
+      if (checked.order.status === 'EXPIRED') {
+        await telegramAnswerCallbackQuery(token, cbId, 'Buyurtma muddati tugagan.', true);
+        await editPaymentMessageSafe(
+          token,
+          chatId,
+          messageId,
+          `⏳ <b>To‘lov muddati tugagan</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(checked.order.orderCode)}</code>`,
+          { inline_keyboard: [] },
+        );
+        return;
+      }
+      await telegramAnswerCallbackQuery(
+        token,
+        cbId,
+        'To‘lov holati tekshirilmoqda. Hozircha bekor qilib bo‘lmaydi.',
+        true,
+      );
+      return;
+    }
+
+    // 3. Open cancelable status (PENDING / CREATED / WAITING)
+    if (!OPEN_CANCELABLE_STATUSES.has(order.status)) {
+      await telegramAnswerCallbackQuery(
+        token,
+        cbId,
+        'To‘lov holati tekshirilmoqda. Birozdan so‘ng qayta urinib ko‘ring.',
+        true,
+      );
+      return;
+    }
+
     const out = await PaymentOrchestrator.cancelOrder(order, 'merchant');
-    await telegramSendMessage(
+    if (out.status === 'PAID' || out.order.status === 'PAID') {
+      await telegramAnswerCallbackQuery(token, cbId, 'To‘lov shu orada tasdiqlandi!', true);
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `✅ <b>To‘lov tasdiqlangan</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>\n💵 <b>Summa:</b> ${escapeHtml(formatUzs(out.order.uniqueAmountUzs))}`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+    if (out.order.status === 'CANCELLED') {
+      await telegramAnswerCallbackQuery(token, cbId, 'To‘lov bekor qilindi.');
+      await editPaymentMessageSafe(
+        token,
+        chatId,
+        messageId,
+        `❌ <b>To‘lov bekor qilindi</b>\n\n🆔 <b>Buyurtma:</b> <code>${escapeHtml(out.order.orderCode)}</code>`,
+        { inline_keyboard: [] },
+      );
+      return;
+    }
+    await telegramAnswerCallbackQuery(
       token,
-      chatId,
-      out.message || 'To‘lov bekor qilindi.',
-      MAIN_REPLY_KEYBOARD,
+      cbId,
+      'Bekor qilish tasdiqlanmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
+      true,
     );
   }
 }
@@ -2012,7 +2429,7 @@ export async function processTelegramWebhookUpdate(params: {
       token,
       chatId,
       `${escapeHtml(welcomeRaw)}\n\nQuyidagi tugmalar orqali barcha xizmatlardan to‘g‘ridan-to‘g‘ri chat ichida foydalaning:`,
-      MAIN_REPLY_KEYBOARD,
+      buildMainReplyKeyboard({ tenantSlug: tenant.slug }),
     );
     return;
   }
@@ -2286,11 +2703,11 @@ export async function processTelegramWebhookUpdate(params: {
     }
     await createTopupOrderInChat({
       tenantId,
+      botId: bot.id,
       userId: user.id,
       token,
       chatId,
       amount: parsedAmount,
-      settings: settings || null,
     });
     return;
   }
@@ -2300,6 +2717,6 @@ export async function processTelegramWebhookUpdate(params: {
     token,
     chatId,
     'Quyidagi menyudan kerakli bo‘limni tanlang:',
-    MAIN_REPLY_KEYBOARD,
+    buildMainReplyKeyboard({ tenantSlug: tenant.slug }),
   );
 }
