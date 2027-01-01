@@ -569,28 +569,13 @@ export function MarketplaceBottomNavigation({
           const active = activeTab === key;
           const isCenterAdd = key === 'add';
 
-          if (isCenterAdd) {
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => onSelect(key)}
-                aria-label="E’lon berish"
-                title="E’lon berish"
-                aria-current={active ? 'page' : undefined}
-                className="wa-brand-pill wa-btn-sheen flex flex-col items-center justify-center gap-0.5 py-2 rounded-[16px] font-semibold transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--wa-accent)]"
-              >
-                <Icon className="h-[20px] w-[20px]" strokeWidth={2.5} aria-hidden="true" />
-                <span className="text-[11px] leading-tight">{label}</span>
-              </button>
-            );
-          }
-
           return (
             <button
               key={key}
               type="button"
               onClick={() => onSelect(key)}
+              aria-label={isCenterAdd ? 'E’lon berish' : undefined}
+              title={isCenterAdd ? 'E’lon berish' : undefined}
               aria-current={active ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center gap-0.5 py-2 rounded-[16px] transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--wa-accent)] ${
                 active
@@ -599,7 +584,7 @@ export function MarketplaceBottomNavigation({
               }`}
             >
               <span className={`relative inline-flex items-center justify-center ${active ? 'wa-nav-active-pop' : ''}`}>
-                <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.2 : 1.8} />
+                <Icon className="h-[20px] w-[20px]" strokeWidth={active || isCenterAdd ? 2.2 : 1.8} />
                 {typeof badgeCount === 'number' && badgeCount > 0 && (
                   <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full wa-brand-pill text-[9px] font-mono font-bold leading-none flex items-center justify-center tabular-nums shadow-sm">
                     {badgeCount > 9 ? '9+' : badgeCount}

@@ -268,3 +268,6 @@
 
 ## v2.35.3 — Markaziy `+` (`E’lon`) tugmasi pastki navigatsiya ichiga tekislandi (2027-01-01)
 1. **Real Android skrinshot tuzatishi (`src/components/webapp/MarketplaceCards.tsx`)**: Chiqib turgan `-mt-6` dumaloq doira olib tashlandi; o‘rniga barcha 4 ta qo‘shni tab bilan bir xil balandlik, bir xil `rounded-[16px]` radius va bir xil bazaviy chiziqda turadigan, konteynerdan chiqmaydigan toza `wa-brand-pill` (`+` + `E’lon`) tugmasi qo‘yildi (`items-stretch`).
+
+## v2.35.4 — Markaziy `+` (`E’lon`) tugmasi foni qolgan tablar bilan birxillashtirildi (2027-01-01)
+1. **`src/components/webapp/MarketplaceCards.tsx`**: `+` (`E’lon`) tugmasidan alohida `wa-brand-pill` foni olib tashlandi; u endi `Bozor`, `Mening`, `Balans` va `Garant` bilan aynan bir xil fon, matn va faol/nofaol holat stillarida chiqadi.
