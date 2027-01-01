@@ -632,6 +632,31 @@
   background: linear-gradient(to left, var(--wa-fade-bg) 0%, transparent 100%);
 }
 
+.wa-hero-v3 {
+  background: var(--wa-banner-gradient);
+  border: 1px solid var(--wa-border);
+  border-radius: 16px;
+}
+
+.wa-search-input {
+  background-color: var(--wa-card);
+  border: 1px solid var(--wa-border);
+  color: var(--wa-text-primary);
+  border-radius: var(--wa-radius-control);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wa-search-input::placeholder {
+  color: var(--wa-text-muted);
+}
+
+.wa-search-input:focus {
+  outline: none;
+  border-color: var(--wa-accent);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
 .wa-input {
   background-color: var(--wa-surface);
   border: 1px solid var(--wa-border);

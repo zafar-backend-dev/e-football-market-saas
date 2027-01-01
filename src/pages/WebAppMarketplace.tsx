@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
   BadgeCheck,
   Calculator,
@@ -15,6 +16,7 @@ import {
   Loader2,
   Moon,
   Pencil,
+  Plus,
   PlusCircle,
   RefreshCw,
   Repeat,
@@ -1643,215 +1645,309 @@ export default function WebAppMarketplace() {
     />
   );
 
+  const botTitle = bootstrap?.settings?.marketplaceTitle || 'eFootball Bozor';
+  const botSubtitle = bootstrap?.bot?.botUsername ? `@${bootstrap.bot.botUsername}` : 'eFootball Bozor';
+  const addStepReady =
+    form.type === 'BUY'
+      ? form.description.trim().length > 0 && parsedFormPrice > 0
+      : form.title.trim().length > 0 && (form.exchangeOnly || parsedFormPrice > 0);
+  const addStepSubtitle =
+    addMode === 'preview'
+      ? '3-qadam · Tekshiruv'
+      : addStepReady
+        ? '2-qadam · Ma’lumot'
+        : '1-qadam · E’lon turi';
+  const showBottomNav = !standalonePaymentMode && tab !== 'payment' && tab !== 'add';
+
   return (
     <div
-      className={`min-h-screen overflow-x-clip bg-[#F7F8FA] dark:bg-[#05080F] text-[#0F172A] dark:text-[#F8FAFC] transition-colors duration-200 ${
-        standalonePaymentMode
-          ? 'pb-[max(1.5rem,env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]'
-          : 'pb-[calc(5.75rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))] md:pb-12'
-      }`}
+      className="min-h-screen overflow-x-clip bg-[var(--wa-bg)] text-[var(--wa-text-primary)] transition-colors duration-200"
     >
-      {/* Stitch v3 Sticky Glass Header (hidden in Standalone Payment Mode) */}
-      {!standalonePaymentMode && (
-        <header
-          className="sticky top-0 z-30 wa-glass border-b pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]"
-          style={{ borderColor: 'var(--wa-border)' }}
-        >
-          <div className="max-w-7xl mx-auto px-4 h-[60px] flex items-center justify-between gap-2.5">
-            <button
-              type="button"
-              onClick={() => setTab('home')}
-              className="flex items-center gap-2.5 min-w-0 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 rounded-xl"
-            >
-              <span className="wa-brand-pill flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-sm transition-transform group-active:scale-95">
-                <Gamepad2 className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <span className="min-w-0 flex flex-col">
-                <span className="font-display text-[15px] font-bold leading-tight truncate text-slate-900 dark:text-[#F8FAFC]">
-                  {bootstrap?.settings?.marketplaceTitle || 'eFootball Bozor'}
+      <div
+        className={`min-h-screen max-w-md mx-auto flex flex-col sm:border-x sm:border-[var(--wa-border)] bg-[var(--wa-bg)] ${
+          standalonePaymentMode || tab === 'payment'
+            ? 'pb-[max(1.5rem,env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]'
+            : tab === 'add'
+              ? 'pb-[calc(6.5rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))]'
+              : 'pb-[calc(5.75rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))]'
+        }`}
+      >
+        {/* Stitch v3 Contextual Sticky Glass Header (each screen gets its own exact header; PaymentExperience renders its own) */}
+        {!standalonePaymentMode && tab !== 'payment' && (
+          <header
+            className="sticky top-0 z-30 wa-glass border-b border-[var(--wa-border)] px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))] flex items-center justify-between gap-2"
+          >
+            {/* LEFT SLOT */}
+            {tab === 'home' && (
+              <button
+                type="button"
+                onClick={() => setTab('home')}
+                className="flex items-center gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 rounded-xl"
+              >
+                <span className="wa-brand-pill w-9 h-9 rounded-xl flex items-center justify-center shadow-sm shrink-0">
+                  <Gamepad2 className="h-[20px] w-[20px]" aria-hidden="true" />
                 </span>
-                <span className="font-mono text-[11px] leading-tight truncate text-slate-500 dark:text-slate-400">
-                  {bootstrap?.bot?.botUsername ? `@${bootstrap.bot.botUsername}` : 'Rasmiy market'}
+                <span className="flex flex-col min-w-0">
+                  <span className="font-display font-bold text-[15px] leading-tight text-[var(--wa-text-primary)] truncate">
+                    {botTitle}
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--wa-text-muted)] truncate">
+                    {botSubtitle}
+                  </span>
                 </span>
-              </span>
-            </button>
+              </button>
+            )}
 
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-[#94A3B8]">
-              {(
-                [
-                  ['home', 'Bozor'],
-                  ['add', 'E’lon berish'],
-                  ['mine', 'E’lonlarim'],
-                  ['balance', 'Balans'],
-                  ['admins', 'Adminlar'],
-                  ['prices', 'Narxlar'],
-                ] as const
-              ).map(([k, label]) => (
+            {tab === 'add' && (
+              <div className="flex items-center gap-2.5 min-w-0">
                 <button
-                  key={k}
                   type="button"
-                  onClick={() => setTab(k)}
-                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
-                    tab === k
-                      ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
-                      : 'hover:text-slate-900 dark:hover:text-white'
-                  }`}
+                  onClick={() => setTab('home')}
+                  aria-label="Orqaga"
+                  className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)] flex items-center justify-center shrink-0 hover:border-emerald-500/40 transition-colors"
                 >
-                  {label}
-                  {tab === k && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 -bottom-[18px] h-0.5 rounded-full bg-emerald-500"
-                    />
-                  )}
+                  <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
                 </button>
-              ))}
-            </nav>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-display font-bold text-[15px] leading-tight text-[var(--wa-text-primary)] truncate">
+                    Yangi e’lon
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--wa-text-muted)] truncate">
+                    {addStepSubtitle}
+                  </span>
+                </div>
+              </div>
+            )}
 
+            {tab === 'mine' && (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="wa-brand-pill w-9 h-9 rounded-xl flex items-center justify-center shadow-sm shrink-0">
+                  <FolderOpen className="h-[20px] w-[20px]" aria-hidden="true" />
+                </span>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-display font-bold text-[15px] leading-tight text-[var(--wa-text-primary)] truncate">
+                    Mening e’lonlarim
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--wa-text-muted)] tabular-nums truncate">
+                    {meData?.authenticated ? `${filteredMyListings.length} ta e’lon` : 'Shaxsiy kabinet'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {tab === 'balance' && (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="wa-brand-pill w-9 h-9 rounded-xl flex items-center justify-center shadow-sm shrink-0">
+                  <Wallet className="h-[20px] w-[20px]" aria-hidden="true" />
+                </span>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-display font-bold text-[15px] leading-tight text-[var(--wa-text-primary)] truncate">
+                    Hamyon va Balans
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--wa-text-muted)] truncate">
+                    {botTitle}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {tab === 'admins' && (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="wa-brand-pill w-9 h-9 rounded-xl flex items-center justify-center shadow-sm shrink-0">
+                  <ShieldCheck className="h-[20px] w-[20px]" aria-hidden="true" />
+                </span>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-display font-bold text-[15px] leading-tight text-[var(--wa-text-primary)] truncate">
+                    Rasmiy Garantlar
+                  </span>
+                  <span className="text-[11px] text-[var(--wa-text-muted)] truncate">
+                    Xavfsiz bitim kafolati
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {tab === 'prices' && (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setTab('home')}
+                  aria-label="Orqaga"
+                  className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)] flex items-center justify-center shrink-0 hover:border-emerald-500/40 transition-colors"
+                >
+                  <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+                </button>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-display font-bold text-[15px] leading-tight text-[var(--wa-text-primary)] truncate">
+                    Narxlar va Kalkulyator
+                  </span>
+                  <span className="text-[11px] text-[var(--wa-text-muted)] truncate">
+                    Dinamik server tariflari
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* RIGHT SLOT */}
             <div className="flex items-center gap-1.5 shrink-0">
-              {meData?.authenticated && (
+              {tab === 'home' && meData?.authenticated && (
                 <button
                   type="button"
                   onClick={() => setTab('balance')}
-                  className="wa-brand-soft inline-flex h-9 items-center gap-1.5 rounded-full border border-emerald-500/20 px-2.5 sm:px-3 font-mono text-[12px] font-semibold tabular-nums whitespace-nowrap transition-transform active:scale-95"
+                  className="wa-brand-soft inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-[var(--wa-border)] text-[12px] font-mono font-semibold tabular-nums whitespace-nowrap transition-transform active:scale-95"
                   title="Balans"
                 >
-                  <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <Wallet className="h-[14px] w-[14px] shrink-0" aria-hidden="true" />
                   <span>{formatUzs(meData.balanceUzs)}</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setTab('prices')}
-                aria-label="Narxlar va kalkulyator"
-                title="Narxlar va kalkulyator"
-                className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
-                  tab === 'prices'
-                    ? 'wa-brand-soft border-emerald-500/40'
-                    : 'bg-white dark:bg-[#121B2E] border-slate-200/80 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-emerald-500/40'
-                }`}
-              >
-                <Calculator className="h-[18px] w-[18px]" aria-hidden="true" />
-              </button>
-              {tenants.length > 1 && !window.Telegram?.WebApp?.initData && (
-                <select
-                  value={activeSlug}
-                  onChange={(e) => navigate(`/webapp/${e.target.value}`)}
-                  className="wa-input h-9 px-2.5 text-xs max-w-[130px]"
+
+              {tab === 'home' && (
+                <button
+                  type="button"
+                  onClick={() => setTab('prices')}
+                  aria-label="Narxlar va kalkulyator"
+                  className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-muted)] flex items-center justify-center transition-colors hover:border-emerald-500/40 hover:text-[var(--wa-text-primary)]"
                 >
-                  {tenants.map((t) => (
-                    <option key={t.id} value={t.slug} className="dark:bg-[#0F172A]">
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+                  <Calculator className="h-[18px] w-[18px]" aria-hidden="true" />
+                </button>
               )}
+
+              {tab === 'mine' && (
+                <button
+                  type="button"
+                  onClick={() => setTab('add')}
+                  className="wa-brand-pill px-3 py-1.5 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap active:scale-95 transition-transform"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Yangi</span>
+                </button>
+              )}
+
+              {tab === 'add' && (
+                <WebAppHelpButton
+                  title="Yangi e’lon"
+                  description="E’lon berish 3 bosqichdan iborat: tur, ma’lumot va tekshiruv. To‘lov server tarifidan avtomatik olinadi."
+                />
+              )}
+
+              {tab === 'balance' && (
+                <WebAppHelpButton
+                  title="Balansni to‘ldirish"
+                  description="Balansni to‘ldirish Uzcard/Humo orqali avtomatik amalga oshadi. Barcha kirim-chiqimlar serverda saqlanadi."
+                />
+              )}
+
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#121B2E] text-slate-600 dark:text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-slate-900 dark:hover:text-white"
                 aria-label="Mavzuni almashtirish"
+                className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-muted)] flex items-center justify-center transition-colors hover:border-emerald-500/40 hover:text-[var(--wa-text-primary)]"
               >
                 {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
               </button>
             </div>
-          </div>
-        </header>
-      )}
-
-      <main className={standalonePaymentMode ? 'w-full' : 'max-w-7xl mx-auto px-4 py-5 space-y-5'}>
-        {/* Safe Browser Notice (no login form, no personal data leak) */}
-        {!standalonePaymentMode && showBrowserNotice && tab === 'home' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
-            <span>
-              Siz ommaviy katalog ko‘rish rejimidasiz. E’lon berish va balansni boshqarishni Telegram bot chatida yoki tekshirilgan WebApp sessiyasida bajarishingiz mumkin.
-            </span>
-            {botLink && (
-              <a
-                href={botLink}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-semibold underline hover:no-underline shrink-0"
-              >
-                Botga o‘tish <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-          </div>
+          </header>
         )}
 
-        {/* TAB 1: HOME / CATALOG — Stitch v3 Sports-Fintech Bozor */}
-        {tab === 'home' && (
-          <div className="space-y-4 wa-page-enter">
-            {/* Compact Sports-Fintech Hero Banner (Light/Dark WebP via CSS :root/.dark) */}
-            <div className="wa-hero-banner relative overflow-hidden rounded-2xl min-h-[112px] sm:min-h-[156px]">
-              {bootstrap?.settings?.bannerUrl && (
-                <ImageWithFallback
-                  src={bootstrap.settings.bannerUrl}
-                  alt=""
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
+        <main className={standalonePaymentMode || tab === 'payment' ? 'flex-1 w-full' : 'flex-1 px-4 pt-4 flex flex-col gap-4'}>
+          {/* Tenant selector only in multi-tenant browser mode */}
+          {!standalonePaymentMode && tab === 'home' && tenants.length > 1 && !window.Telegram?.WebApp?.initData && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] px-3 py-2">
+              <span className="text-[12px] text-[var(--wa-text-muted)]">Bozorni tanlang</span>
+              <select
+                value={activeSlug}
+                onChange={(e) => navigate(`/webapp/${e.target.value}`)}
+                className="wa-input h-8 px-2 text-xs max-w-[160px]"
+              >
+                {tenants.map((t) => (
+                  <option key={t.id} value={t.slug} className="dark:bg-[#0F172A]">
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Safe Browser Notice */}
+          {!standalonePaymentMode && showBrowserNotice && tab === 'home' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-[12px] text-amber-800 dark:text-amber-200 leading-snug">
+              <span>
+                Ommaviy katalog rejimi. E’lon berish va balans uchun Telegram botdan kiring.
+              </span>
+              {botLink && (
+                <a
+                  href={botLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold underline hover:no-underline shrink-0"
+                >
+                  Botga o‘tish <ExternalLink className="h-3 w-3" />
+                </a>
               )}
-              <div className="wa-hero-banner-overlay relative inset-0 flex items-center justify-between gap-3 p-4 sm:p-6 min-h-[112px] sm:min-h-[156px]">
-                <div className="space-y-1 max-w-xl min-w-0">
-                  <p className="wa-hero-banner-handle inline-flex items-center gap-1.5 text-[11px] font-semibold">
+            </div>
+          )}
+
+          {/* TAB 1: HOME / CATALOG — Exact Stitch v3 Bozor */}
+          {tab === 'home' && (
+            <div className="flex flex-col gap-4 wa-page-enter">
+              {/* Exact Stitch v3 Sports-Fintech Gradient Hero Card */}
+              <section className="wa-hero-v3 relative overflow-hidden p-4 flex items-center justify-between gap-3">
+                {bootstrap?.settings?.bannerUrl && (
+                  <>
+                    <ImageWithFallback
+                      src={bootstrap.settings.bannerUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover opacity-25"
+                    />
+                    <div className="pointer-events-none absolute inset-0 bg-[var(--wa-bg)]/45" />
+                  </>
+                )}
+                <div className="flex flex-col gap-1 z-10 min-w-0">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--wa-accent-soft-text)]">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Rasmiy garant nazorati</span>
-                  </p>
-                  <h1 className="wa-hero-banner-title font-display text-[18px] sm:text-2xl font-extrabold leading-snug tracking-tight">
+                    <span className="truncate">Rasmiy Garant Nazorati</span>
+                  </div>
+                  <h1 className="font-display font-extrabold text-[18px] leading-snug text-[var(--wa-text-primary)]">
                     {bootstrap?.settings?.marketplaceTitle || 'Xavfsiz akkaunt savdosi va obmen'}
                   </h1>
-                  {bootstrap?.settings?.botDescription && (
-                    <p className="wa-hero-banner-subtext hidden sm:block text-sm line-clamp-2">
-                      {bootstrap.settings.botDescription}
-                    </p>
-                  )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setTab('add')}
-                    className="wa-btn wa-brand-pill inline-flex items-center gap-1.5 px-3.5 sm:px-5 text-[13px] font-bold shadow-sm hover:opacity-95 whitespace-nowrap shrink-0"
-                  >
-                    <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>E’lon</span>
-                  </button>
-                  <div className="hidden sm:flex">
-                    <WebAppHelpButton
-                      title={WEBAPP_HELP_COPY.heroCta.title}
-                      description={WEBAPP_HELP_COPY.heroCta.description}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('add')}
+                  className="wa-btn wa-brand-pill z-10 shrink-0 px-3.5 py-2.5 inline-flex items-center gap-1 font-semibold text-[13px] shadow-sm hover:opacity-95 whitespace-nowrap"
+                >
+                  <Plus className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                  <span>E’lon</span>
+                </button>
+              </section>
 
-            {/* Search + Category Filter Chips */}
-            <div className="space-y-3">
-              <div className="flex flex-col lg:flex-row gap-3 lg:items-center">
-                <div className="flex items-center gap-2 flex-1 min-w-0">
-                  <MarketplaceSearch
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="O‘yinchi, OVR yoki kod..."
-                  />
-                  <WebAppHelpButton
-                    title={WEBAPP_HELP_COPY.marketHeader.title}
-                    description={WEBAPP_HELP_COPY.marketHeader.description}
-                  />
-                </div>
-                <MarketplaceCategoryFilter
-                  filterType={filterType}
-                  onlyExchange={onlyExchange}
-                  onSelectFilterType={setFilterType}
-                  onToggleExchange={() => setOnlyExchange((p) => !p)}
+              {/* Search + Help */}
+              <div className="flex items-center gap-2">
+                <MarketplaceSearch
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="O‘yinchi, OVR yoki kod..."
+                />
+                <WebAppHelpButton
+                  title={WEBAPP_HELP_COPY.marketHeader.title}
+                  description={WEBAPP_HELP_COPY.marketHeader.description}
                 />
               </div>
 
-              {/* Feed Header + Real Refresh */}
+              {/* Clean Filter Chips */}
+              <MarketplaceCategoryFilter
+                filterType={filterType}
+                onlyExchange={onlyExchange}
+                onSelectFilterType={setFilterType}
+                onToggleExchange={() => setOnlyExchange((p) => !p)}
+              />
+
+              {/* Feed Header + Refresh */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold text-slate-600 dark:text-slate-300">
+                <span className="text-[13px] font-semibold text-[var(--wa-text-secondary)]">
                   Faol e’lonlar{' '}
-                  <span className="font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                  <span className="font-mono tabular-nums text-[var(--wa-text-muted)]">
                     ({listingsLoading && listings.length === 0 ? '…' : listingsTotal})
                   </span>
                 </span>
@@ -1859,203 +1955,180 @@ export default function WebAppMarketplace() {
                   type="button"
                   disabled={listingsLoading}
                   onClick={() => void loadListings({ page: 1, append: false })}
-                  className="wa-brand-soft inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                  className="wa-brand-soft inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1 rounded-lg transition-opacity hover:opacity-90 disabled:opacity-60"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${listingsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <RefreshCw className={`h-[14px] w-[14px] ${listingsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
                   <span>Yangilash</span>
                 </button>
               </div>
-            </div>
 
-            {listingsError && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/25 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
-                <span>{listingsError}</span>
-                <button
-                  type="button"
-                  onClick={() => void loadListings({ page: 1, append: false })}
-                  className="font-semibold underline hover:no-underline"
-                >
-                  Qayta yuklash
-                </button>
-              </div>
-            )}
-
-            {listingsLoading && listings.length === 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                <MarketplaceCardSkeleton />
-                <MarketplaceCardSkeleton />
-                <MarketplaceCardSkeleton />
-              </div>
-            ) : listings.length === 0 ? (
-              <div className="wa-card p-6 sm:p-10">
-                <EmptyState
-                  title="E’lonlar topilmadi"
-                  description={
-                    onlyExchange || filterType !== 'ALL' || search.trim()
-                      ? 'Tanlangan filtr bo‘yicha faol e’lonlar topilmadi.'
-                      : 'Qidiruv so‘zini o‘zgartiring yoki birinchi bo‘lib yangi e’lon joylang.'
-                  }
-                  action={
-                    onlyExchange || filterType !== 'ALL' || search.trim() ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFilterType('ALL');
-                          setOnlyExchange(false);
-                          setSearch('');
-                        }}
-                        className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl border border-slate-300 dark:border-slate-700 px-5 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                      >
-                        Filtrlarni tozalash
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setTab('add')}
-                        className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
-                      >
-                        <PlusCircle className="h-4 w-4" aria-hidden="true" />
-                        E’lon berish
-                      </button>
-                    )
-                  }
-                />
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div
-                  className={`wa-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 transition-opacity ${
-                    listingsLoading ? 'opacity-65' : 'opacity-100'
-                  }`}
-                >
-                  {listings.map((item) => (
-                    <MarketplaceListingCard
-                      key={item.id}
-                      item={item}
-                      onClick={(clicked) => {
-                        const full = listings.find((l) => l.id === clicked.id) || item;
-                        setSelectedListing(full);
-                      }}
-                    />
-                  ))}
+              {listingsError && (
+                <div className="wa-card border-rose-500/35 px-4 py-3 flex items-center justify-between gap-2 text-[12px] text-rose-700 dark:text-rose-300">
+                  <span>{listingsError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadListings({ page: 1, append: false })}
+                    className="font-semibold underline hover:no-underline shrink-0"
+                  >
+                    Qayta
+                  </button>
                 </div>
-                {listingsHasMore && (
-                  <div className="flex justify-center pt-1">
+              )}
+
+              {listingsLoading && listings.length === 0 ? (
+                <div className="flex flex-col gap-4">
+                  <MarketplaceCardSkeleton />
+                  <MarketplaceCardSkeleton />
+                </div>
+              ) : listings.length === 0 ? (
+                <div className="wa-card p-6">
+                  <EmptyState
+                    title="E’lonlar topilmadi"
+                    description={
+                      onlyExchange || filterType !== 'ALL' || search.trim()
+                        ? 'Tanlangan filtr bo‘yicha faol e’lonlar topilmadi.'
+                        : 'Qidiruv so‘zini o‘zgartiring yoki birinchi bo‘lib yangi e’lon joylang.'
+                    }
+                    action={
+                      onlyExchange || filterType !== 'ALL' || search.trim() ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterType('ALL');
+                            setOnlyExchange(false);
+                            setSearch('');
+                          }}
+                          className="wa-btn border border-[var(--wa-border)] bg-[var(--wa-card)] px-5 text-[13px] font-semibold text-[var(--wa-text-primary)]"
+                        >
+                          Filtrlarni tozalash
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setTab('add')}
+                          className="wa-btn wa-brand-pill inline-flex items-center gap-1.5 px-5 text-[13px] font-semibold"
+                        >
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                          E’lon berish
+                        </button>
+                      )
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <div
+                    className={`wa-stagger flex flex-col gap-4 transition-opacity ${
+                      listingsLoading ? 'opacity-65' : 'opacity-100'
+                    }`}
+                  >
+                    {listings.map((item) => (
+                      <MarketplaceListingCard
+                        key={item.id}
+                        item={item}
+                        onClick={(clicked) => {
+                          const full = listings.find((l) => l.id === clicked.id) || item;
+                          setSelectedListing(full);
+                        }}
+                      />
+                    ))}
+                  </div>
+                  {listingsHasMore && (
                     <button
                       type="button"
                       disabled={listingsLoading}
                       onClick={() => void loadListings({ page: listingsPage + 1, append: true })}
-                      className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-[#1E293B] bg-white dark:bg-[#0F172A] px-6 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-emerald-500/50 transition-colors disabled:opacity-60"
+                      className="wa-btn w-full inline-flex items-center justify-center gap-2 border border-[var(--wa-border)] bg-[var(--wa-card)] text-[13px] font-semibold text-[var(--wa-text-primary)] disabled:opacity-60"
                     >
                       {listingsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                       Yana yuklash
                     </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Loading Auth State for Private Tabs */}
-        {isPrivateTab && authStatus === 'checking' && (
-          <div className="flex flex-col items-center justify-center py-16 gap-3 text-slate-500">
-            <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
-            <p className="text-xs">Telegram orqali xavfsiz tekshirilmoqda...</p>
-          </div>
-        )}
-
-        {/* Require Verified Telegram Session for Private Tabs */}
-        {isPrivateTab && authStatus !== 'checking' && !meData?.authenticated && renderTelegramRequiredCard()}
-
-        {/* TAB 2: ADD LISTING — Stitch v3 Stepper & Editor */}
-        {tab === 'add' && meData?.authenticated && (
-          <div className="max-w-5xl mx-auto space-y-4 wa-page-enter">
-            {/* Compact Title */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
-                  Yangi e’lon
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-[#94A3B8]">
-                  To‘lov server tarifidan avtomatik hisoblanadi.
-                </p>
-              </div>
-            </div>
-
-            {/* Stitch v3 Stepper Progress Card */}
-            {(() => {
-              const step2Ready =
-                form.type === 'BUY'
-                  ? form.description.trim().length > 0 && parsedFormPrice > 0
-                  : form.title.trim().length > 0 && (form.exchangeOnly || parsedFormPrice > 0);
-              const progressPct = addMode === 'preview' ? 100 : step2Ready ? 72 : 36;
-              return (
-                <div className="wa-card p-3.5 space-y-2.5">
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setAddMode('edit')}
-                      className={`py-2 px-2 rounded-xl text-xs font-semibold text-center transition-colors ${
-                        addMode === 'edit' && !step2Ready
-                          ? 'wa-brand-pill shadow-sm'
-                          : 'wa-brand-soft'
-                      }`}
-                    >
-                      1. Tur
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddMode('edit')}
-                      className={`py-2 px-2 rounded-xl text-xs font-semibold text-center transition-colors ${
-                        addMode === 'edit' && step2Ready
-                          ? 'wa-brand-pill shadow-sm'
-                          : step2Ready
-                            ? 'wa-brand-soft'
-                            : 'wa-subtle-surface text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      2. Ma’lumot
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddMode('preview')}
-                      className={`py-2 px-2 rounded-xl text-xs font-semibold text-center transition-colors inline-flex items-center justify-center gap-1 ${
-                        addMode === 'preview'
-                          ? 'wa-brand-pill shadow-sm'
-                          : 'wa-subtle-surface text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      3. Ko‘rinish
-                    </button>
-                  </div>
-                  <div className="wa-subtle-surface w-full h-1.5 rounded-full overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  </div>
+                  )}
                 </div>
-              );
-            })()}
+              )}
+            </div>
+          )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              {/* Left Column: Modular Form Cards */}
+          {/* Loading Auth State for Private Tabs */}
+          {isPrivateTab && authStatus === 'checking' && (
+            <div className="flex flex-col items-center justify-center py-16 gap-3 text-[var(--wa-text-muted)]">
+              <Loader2 className="h-6 w-6 animate-spin text-[var(--wa-accent)]" />
+              <p className="text-xs">Telegram orqali xavfsiz tekshirilmoqda...</p>
+            </div>
+          )}
+
+          {/* Require Verified Telegram Session for Private Tabs */}
+          {isPrivateTab && authStatus !== 'checking' && !meData?.authenticated && renderTelegramRequiredCard()}
+
+          {/* TAB 2: ADD LISTING — Exact Stitch v3 Vertical Stack + Sticky Submit Bar */}
+          {tab === 'add' && meData?.authenticated && (
+            <div className="flex flex-col gap-4 wa-page-enter">
+              {/* Stepper Progress Card */}
+              {(() => {
+                const progressPct = addMode === 'preview' ? 100 : addStepReady ? 66 : 33;
+                return (
+                  <div className="wa-card p-3.5 flex flex-col gap-2.5">
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAddMode('edit')}
+                        className={`py-2 px-2 rounded-xl text-[12px] font-semibold text-center transition-all ${
+                          addMode === 'edit' && !addStepReady
+                            ? 'wa-brand-pill'
+                            : 'wa-subtle-surface text-[var(--wa-text-muted)]'
+                        }`}
+                      >
+                        1. Tur
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddMode('edit')}
+                        className={`py-2 px-2 rounded-xl text-[12px] font-semibold text-center transition-all ${
+                          addMode === 'edit' && addStepReady
+                            ? 'wa-brand-pill'
+                            : 'wa-subtle-surface text-[var(--wa-text-muted)]'
+                        }`}
+                      >
+                        2. Ma’lumot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddMode('preview')}
+                        className={`py-2 px-2 rounded-xl text-[12px] font-semibold text-center transition-all inline-flex items-center justify-center gap-1 ${
+                          addMode === 'preview'
+                            ? 'wa-brand-pill'
+                            : 'wa-subtle-surface text-[var(--wa-text-muted)]'
+                        }`}
+                      >
+                        <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        3. Tekshiruv
+                      </button>
+                    </div>
+                    <div className="wa-subtle-surface w-full h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{ width: `${progressPct}%`, backgroundColor: 'var(--wa-accent)' }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
               <form
                 ref={formRef}
                 onSubmit={handleSubmitListing}
-                className={`lg:col-span-7 space-y-4 min-w-0 ${addMode === 'preview' ? 'hidden lg:block' : 'block'}`}
+                className={`flex flex-col gap-4 ${addMode === 'preview' ? 'hidden' : 'flex'}`}
               >
                 {/* 1. Interactive Listing Type Selector Cards */}
-                <section className="wa-card p-4 sm:p-5 space-y-3">
+                <section className="wa-card p-4 flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      1. E’lon turi
-                    </h3>
-                    <span className="text-[11px] text-slate-400 dark:text-[#64748B]">
-                      {form.type === 'SELL' ? 'Sotuvchi' : 'Xaridor'}
-                    </span>
+                    <h2 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
+                      E’lon turini tanlang
+                    </h2>
+                    <WebAppHelpButton
+                      title="E’lon turi"
+                      description="Sotishda rasm va obmen qo‘shish mumkin. Sotib olishda faqat obmen o‘chiriladi."
+                    />
                   </div>
                   <ListingTypeSelector
                     value={form.type}
@@ -2077,18 +2150,23 @@ export default function WebAppMarketplace() {
                 </section>
 
                 {/* 2. Core Details */}
-                <section className="wa-card p-4 sm:p-5 space-y-4">
-                  <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    {form.type === 'BUY' ? '2. Xarid talablari' : '2. Asosiy ma’lumotlar'}
-                  </h3>
+                <section className="wa-card p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
+                      {form.type === 'BUY' ? 'Xarid talablari' : 'Asosiy ma’lumotlar'}
+                    </h2>
+                    <span className="font-mono text-[11px] text-[var(--wa-text-muted)]">
+                      Server tarifi
+                    </span>
+                  </div>
 
                   {form.type === 'SELL' && (
-                    <div className="space-y-1.5">
+                    <div className="flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="wa-listing-title" className="text-xs font-medium text-slate-600 dark:text-[#94A3B8]">
+                        <label htmlFor="wa-listing-title" className="text-[12px] font-semibold text-[var(--wa-text-muted)]">
                           Sarlavha
                         </label>
-                        <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-[#64748B]">
+                        <span className="font-mono text-[11px] tabular-nums text-[var(--wa-text-muted)]">
                           {form.title.length}/120
                         </span>
                       </div>
@@ -2099,98 +2177,83 @@ export default function WebAppMarketplace() {
                         value={form.title}
                         onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
                         placeholder="Masalan: Epic Gullit + Messi 3180"
-                        className="wa-input h-12 w-full px-3.5 text-sm"
+                        className="wa-input w-full rounded-xl px-3.5 py-2.5 text-[14px]"
                       />
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5 min-w-0">
-                      <label htmlFor="wa-listing-price" className="text-xs font-medium text-slate-600 dark:text-[#94A3B8]">
-                        {form.type === 'BUY' ? 'Budjet' : 'Narx'}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <label htmlFor="wa-listing-price" className="text-[12px] font-semibold text-[var(--wa-text-muted)] truncate">
+                        {form.type === 'BUY' ? 'Budjet (so‘m)' : 'Narx (so‘m)'}
                       </label>
-                      <div className="relative">
-                        <input
-                          id="wa-listing-price"
-                          type="text"
-                          inputMode="numeric"
-                          disabled={form.type === 'SELL' && form.exchangeOnly}
-                          required={form.type === 'BUY' || !form.exchangeOnly}
-                          value={form.type === 'SELL' && form.exchangeOnly ? '' : form.price}
-                          onChange={(e) => {
-                            const cleaned = e.target.value.replace(/[^\d.,\s]/g, '');
-                            setForm((prev) => ({ ...prev, price: cleaned }));
-                          }}
-                          placeholder={
-                            form.type === 'BUY'
-                              ? '500.000'
-                              : form.exchangeOnly
-                                ? 'Obmen'
-                                : '299000'
-                          }
-                          className="wa-input h-12 w-full pl-3.5 pr-16 text-sm font-mono tabular-nums disabled:opacity-50"
-                        />
-                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-slate-200/75 dark:bg-[#172338] px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8]">
-                          so‘m
-                        </span>
-                      </div>
+                      <input
+                        id="wa-listing-price"
+                        type="text"
+                        inputMode="numeric"
+                        disabled={form.type === 'SELL' && form.exchangeOnly}
+                        required={form.type === 'BUY' || !form.exchangeOnly}
+                        value={form.type === 'SELL' && form.exchangeOnly ? '' : form.price}
+                        onChange={(e) => {
+                          const cleaned = e.target.value.replace(/[^\d.,\s]/g, '');
+                          setForm((prev) => ({ ...prev, price: cleaned }));
+                        }}
+                        placeholder={
+                          form.type === 'BUY'
+                            ? '500000'
+                            : form.exchangeOnly
+                              ? 'Obmen'
+                              : '299000'
+                        }
+                        className="wa-input w-full rounded-xl px-3.5 py-2.5 text-[14px] font-mono tabular-nums disabled:opacity-50"
+                      />
                       {(form.type === 'BUY' || !form.exchangeOnly) && parsedFormPrice > 0 && (
-                        <p className="font-mono text-[11px] tabular-nums text-emerald-600 dark:text-[#10B981] truncate">
+                        <p className="font-mono text-[11px] tabular-nums text-[var(--wa-accent-soft-text)] truncate">
                           {formatUzs(parsedFormPrice)}
                         </p>
                       )}
                     </div>
 
-                    <div className="space-y-1.5 min-w-0">
-                      <label htmlFor="wa-listing-ovr" className="text-xs font-medium text-slate-600 dark:text-[#94A3B8]">
-                        {form.type === 'BUY' ? 'Min OVR (ixtiyoriy)' : 'Jamoa kuchi'}
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <label htmlFor="wa-listing-ovr" className="text-[12px] font-semibold text-[var(--wa-text-muted)] truncate">
+                        Jamoa kuchi (OVR)
                       </label>
-                      <div className="relative">
-                        <input
-                          id="wa-listing-ovr"
-                          type="number"
-                          inputMode="numeric"
-                          min={1000}
-                          max={4000}
-                          value={form.teamStrength}
-                          onChange={(e) => setForm((prev) => ({ ...prev, teamStrength: e.target.value }))}
-                          placeholder={form.type === 'BUY' ? '3100' : '3120'}
-                          className="wa-input h-12 w-full pl-3.5 pr-14 text-sm font-mono tabular-nums"
-                        />
-                        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-slate-200/75 dark:bg-[#172338] px-2 py-0.5 text-[10px] font-bold tracking-wide text-slate-600 dark:text-[#94A3B8]">
-                          OVR
-                        </span>
-                      </div>
+                      <input
+                        id="wa-listing-ovr"
+                        type="number"
+                        inputMode="numeric"
+                        min={1000}
+                        max={4000}
+                        value={form.teamStrength}
+                        onChange={(e) => setForm((prev) => ({ ...prev, teamStrength: e.target.value }))}
+                        placeholder={form.type === 'BUY' ? '3100' : '3180'}
+                        className="wa-input w-full rounded-xl px-3.5 py-2.5 text-[14px] font-mono tabular-nums"
+                      />
                     </div>
                   </div>
-                </section>
 
-                {/* 3. Account Features Toggle Chips */}
-                <section className="wa-card p-4 sm:p-5 space-y-3">
-                  <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    {form.type === 'BUY' ? '3. Qo‘shimcha talablar (ixtiyoriy)' : '3. Akkaunt xususiyatlari'}
-                  </h3>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  {/* Clean Pill Toggle Chips */}
+                  <div className="flex flex-wrap gap-2 pt-1">
                     {(
                       form.type === 'BUY'
                         ? ([
                             {
                               key: 'googleLinked',
-                              label: form.googleLinked ? 'Google kerak' : 'Google (farqi yo‘q)',
+                              label: form.googleLinked ? 'Google kerak' : 'Google',
                               active: form.googleLinked,
                               Icon: ShieldCheck,
                               onToggle: () => setForm((prev) => ({ ...prev, googleLinked: !prev.googleLinked })),
                             },
                             {
                               key: 'gameCenterLinked',
-                              label: form.gameCenterLinked ? 'GC kerak' : 'GC (farqi yo‘q)',
+                              label: form.gameCenterLinked ? 'GC kerak' : 'Game Center',
                               active: form.gameCenterLinked,
                               Icon: Gamepad2,
                               onToggle: () => setForm((prev) => ({ ...prev, gameCenterLinked: !prev.gameCenterLinked })),
                             },
                             {
                               key: 'exchangeAllowed',
-                              label: form.exchangeAllowed ? 'Obmen qabul qilinadi' : 'Faqat sotib olish',
+                              label: 'Obmen qabul',
                               active: form.exchangeAllowed,
                               Icon: Repeat,
                               onToggle: () =>
@@ -2206,7 +2269,7 @@ export default function WebAppMarketplace() {
                         : ([
                             {
                               key: 'googleLinked',
-                              label: form.googleLinked ? 'Google ulangan' : 'Google',
+                              label: 'Google',
                               active: form.googleLinked,
                               Icon: ShieldCheck,
                               onToggle: () => setForm((prev) => ({ ...prev, googleLinked: !prev.googleLinked })),
@@ -2256,35 +2319,40 @@ export default function WebAppMarketplace() {
                           e.preventDefault();
                           onToggle();
                         }}
-                        className={`flex min-h-[44px] min-w-0 items-center justify-between gap-2 rounded-xl border px-3 text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
+                        className={`px-3 py-1.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 transition-all ${
                           active
-                            ? key === 'exchangeOnly'
-                              ? 'border-emerald-500 bg-emerald-500/18 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500/30'
-                              : 'border-emerald-500/60 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                            : 'border-slate-200 dark:border-[#1E293B] bg-slate-50 dark:bg-[#111C30] text-slate-600 dark:text-[#94A3B8] hover:border-slate-300 dark:hover:border-slate-700'
+                            ? 'wa-brand-soft'
+                            : 'wa-subtle-surface border border-[var(--wa-border)] text-[var(--wa-text-muted)]'
                         }`}
                       >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{label}</span>
-                        </span>
-                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-[#10B981]" />}
+                        {active ? (
+                          <Check className="h-[14px] w-[14px] shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Icon className="h-[14px] w-[14px] shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
                   {form.type === 'SELL' && form.exchangeOnly && (
-                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300 leading-relaxed">
-                      «Faqat obmen» faol: e’lon bozorda «Obmen bor» filtrida va narx o‘rniga «Faqat obmen» yozuvi bilan ko‘rinadi.
+                    <p className="text-[11px] text-[var(--wa-accent-soft-text)] leading-relaxed">
+                      «Faqat obmen» faol: e’lon bozorda narx o‘rniga «Faqat obmen» yozuvi bilan ko‘rinadi.
                     </p>
                   )}
                 </section>
 
-                {/* 4. Images Uploader (SELL only — BUY never requires images) */}
+                {/* 3. Media Uploader (SELL only) */}
                 {form.type === 'SELL' ? (
-                  <section className="wa-card p-4 sm:p-5 space-y-3">
-                    <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      4. Media (rasmlar va GIF)
-                    </h3>
+                  <section className="wa-card p-4 flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
+                        Media yuklash ({selectedFiles.length}/8)
+                      </h2>
+                      <WebAppHelpButton
+                        title="Media yuklash"
+                        description="Birinchi rasm avtomatik «Asosiy rasm» sifatida Bozor kartasida ko‘rinadi."
+                      />
+                    </div>
                     <LocalImageUploader
                       files={selectedFiles}
                       previews={localMedia}
@@ -2297,18 +2365,18 @@ export default function WebAppMarketplace() {
                     />
                   </section>
                 ) : (
-                  <section className="rounded-2xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/25 px-4 py-3 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
+                  <section className="wa-card border-indigo-500/25 px-4 py-3 text-[12px] text-[var(--wa-indigo-soft-text)] leading-relaxed">
                     Akkaunt sotib olish e’lonida rasm yuklash talab qilinmaydi — kanalga matnli e’lon sifatida joylanadi.
                   </section>
                 )}
 
-                {/* 5. Description / Buyer Requirements */}
-                <section className="wa-card p-4 sm:p-5 space-y-2.5">
+                {/* 4. Description / Buyer Requirements */}
+                <section className="wa-card p-4 flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="wa-listing-desc" className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      {form.type === 'BUY' ? '4. Qanday akkaunt kerak? *' : '5. Qo‘shimcha izoh'}
+                    <label htmlFor="wa-listing-desc" className="font-display font-bold text-[15px] text-[var(--wa-text-primary)]">
+                      {form.type === 'BUY' ? 'Qanday akkaunt kerak? *' : 'Qo‘shimcha izoh'}
                     </label>
-                    <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-[#64748B]">
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--wa-text-muted)]">
                       {form.description.length}/1500
                     </span>
                   </div>
@@ -2321,14 +2389,14 @@ export default function WebAppMarketplace() {
                     onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
                     placeholder={
                       form.type === 'BUY'
-                        ? 'Masalan: Yaxshi tarkibli, kuchli futbolchilari bor, kamida 3100 strength, Google bog‘langan akkaunt kerak.'
+                        ? 'Masalan: Yaxshi tarkibli, kamida 3100 strength, Google bog‘langan akkaunt kerak.'
                         : 'Konami ID holati, asosiy o‘yinchilar, murabbiy...'
                     }
-                    className="wa-input w-full px-3.5 py-3 text-sm resize-none"
+                    className="wa-input w-full rounded-xl px-3.5 py-2.5 text-[14px] resize-none"
                   />
                 </section>
 
-                {/* 6. Stitch v3 Payment Summary Card */}
+                {/* 5. Server Fee Summary Card */}
                 <PaymentSummaryCard
                   feeLoading={feeLoading}
                   feeError={feeError}
@@ -2336,279 +2404,247 @@ export default function WebAppMarketplace() {
                   balanceUzs={meData?.balanceUzs ?? 0}
                   onOpenPrices={() => setTab('prices')}
                 />
-
-                {/* Browser-only Fallback Submit Button (NEVER rendered when Telegram SDK MainButton is active) */}
-                {!hasTelegramMainButton && (
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full min-h-[52px] flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 dark:bg-[#10B981] dark:hover:bg-emerald-400 dark:text-slate-950 px-5 text-sm font-bold text-white shadow-lg shadow-emerald-600/20 active:scale-[0.99] transition-all disabled:opacity-60"
-                  >
-                    {submitting ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <CreditCard className="h-4 w-4" />
-                    )}
-                    {submitting
-                      ? 'Yuborilmoqda...'
-                      : calculatedFee !== null
-                        ? (meData?.balanceUzs ?? 0) >= calculatedFee
-                          ? `Balansdan to‘lash (${formatUzs(calculatedFee)})`
-                          : `To‘lov qilish (${formatUzs(calculatedFee)})`
-                        : 'To‘lov qilish'}
-                  </button>
-                )}
               </form>
 
-              {/* Right Column / Mobile Preview Tab: Live Marketplace Card */}
-              <div
-                className={`lg:col-span-5 space-y-3 lg:sticky lg:top-20 min-w-0 ${
-                  addMode === 'edit' ? 'hidden lg:block' : 'block'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    E’lon ko‘rinishi
-                  </span>
-                  <span className="text-[11px] text-slate-400 dark:text-[#64748B]">
-                    Real vaqtda yangilanadi
-                  </span>
-                </div>
-                {renderListingPreviewCard()}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: MY LISTINGS — Redesigned Marketplace Cards (NO uploader inside card) */}
-        {tab === 'mine' && meData?.authenticated && (
-          <div className="space-y-4">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
-                      Mening e’lonlarim
-                    </h2>
-                    <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                      {filteredMyListings.length} ta
+              {/* Step 3: Live Preview */}
+              {addMode === 'preview' && (
+                <div className="flex flex-col gap-3 wa-page-enter">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[13px] font-semibold text-[var(--wa-text-primary)]">
+                      E’lon ko‘rinishi
+                    </span>
+                    <span className="text-[11px] text-[var(--wa-text-muted)]">
+                      Real vaqtda yangilanadi
                     </span>
                   </div>
-                  <WebAppHelpButton
-                    title={WEBAPP_HELP_COPY.mineHeader.title}
-                    description={WEBAPP_HELP_COPY.mineHeader.description}
-                  />
+                  {renderListingPreviewCard()}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTab('add')}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950 whitespace-nowrap shrink-0"
-                >
-                  <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  E’lon berish
-                </button>
-              </div>
+              )}
 
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="wa-scroll-fade-x flex-1 min-w-0">
-                  <div
-                    role="tablist"
-                    aria-label="Mening e’lonlarim holatlari"
-                    className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory pr-8 py-0.5 scroll-px-2"
-                  >
-                    {(
-                      [
-                        ['ALL', 'Hammasi'],
-                        ['PENDING', 'Tekshiruvda'],
-                        ['ACTIVE', 'Faol'],
-                        ['WAITING_PAY', 'To‘lov kutilmoqda'],
-                        ['CLOSED', 'Yakunlangan'],
-                      ] as const
-                    ).map(([k, label]) => {
-                      const active = mineFilter === k;
-                      return (
-                        <button
-                          key={k}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setMineFilter(k)}
-                          className={`snap-start min-h-[40px] shrink-0 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
-                            active ? 'wa-chip-active shadow-sm' : 'wa-chip'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <WebAppHelpButton
-                  title={WEBAPP_HELP_COPY.mineTabs.title}
-                  description={WEBAPP_HELP_COPY.mineTabs.description}
-                />
-              </div>
-            </div>
-
-            {filteredMyListings.length === 0 ? (
-              <div className="wa-card p-6 sm:p-10 wa-page-enter">
-                <EmptyState
-                  title="Sizda ushbu bo‘limda e’lon topilmadi"
-                  description="Yangi e’lon joylashtirib savdoni boshlang."
-                  action={
+              {/* Fixed Bottom Glass Submit Bar (Browser fallback ONLY — NEVER duplicate Telegram MainButton!) */}
+              {!hasTelegramMainButton && (
+                <div className="fixed bottom-0 inset-x-0 z-30 wa-glass border-t border-[var(--wa-border)] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))]">
+                  <div className="max-w-md mx-auto">
                     <button
                       type="button"
-                      onClick={() => setTab('add')}
-                      className="wa-btn wa-brand-pill inline-flex items-center gap-2 px-5 text-xs font-bold shadow-sm hover:opacity-95"
+                      disabled={submitting}
+                      onClick={() => formRef.current?.requestSubmit()}
+                      className="wa-btn wa-brand-pill w-full font-display font-bold text-[14px] flex items-center justify-center gap-2 shadow-sm hover:opacity-95 disabled:opacity-60"
                     >
-                      <PlusCircle className="h-4 w-4" aria-hidden="true" />
-                      E’lon berish
+                      {submitting ? (
+                        <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-[18px] w-[18px]" />
+                      )}
+                      <span>
+                        {submitting
+                          ? 'Yuborilmoqda...'
+                          : calculatedFee !== null
+                            ? (meData?.balanceUzs ?? 0) >= calculatedFee
+                              ? `Balansdan to‘lash (${formatUzs(calculatedFee)})`
+                              : `To‘lov qilish (${formatUzs(calculatedFee)})`
+                            : 'Moderatsiyaga yuborish'}
+                      </span>
                     </button>
-                  }
-                />
-              </div>
-            ) : (
-              <div className="wa-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-                {filteredMyListings.map((l) => (
-                  <MyListingCard
-                    key={l.id}
-                    listing={l}
-                    balanceUzs={meData?.balanceUzs ?? 0}
-                    isHighlighted={highlightListingId !== null && l.id === highlightListingId}
-                    canEdit={EDITABLE_STATUSES.has(l.status)}
-                    canCancel={CANCELLABLE_STATUSES.has(l.status)}
-                    busy={listingActionBusyId === l.id}
-                    confirmSubmitting={confirmSubmitting}
-                    paymentLoading={paymentLoading}
-                    onConfirmSubmit={() => setConfirmListing(l)}
-                    onMarkSold={() => void handleMarkListingSold(l)}
-                    onPayFromBalance={() => void handlePayListingFromBalance(l)}
-                    onPayOrder={() => {
-                      setTab('payment');
-                      void ensureListingPaymentOrder(l.id);
-                    }}
-                    onEdit={() => openEditListing(l)}
-                    onCancel={() => void handleCancelListing(l)}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 4: BALANCE, ORDERS & LEDGER — Stitch v3 */}
-        {tab === 'balance' && meData?.authenticated && (
-          <div className="space-y-4 wa-page-enter">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="space-y-4">
-                {/* Stitch v3 Emerald Gradient Balance Hero Card */}
-                <section
-                  className="wa-card p-5 flex flex-col gap-3 text-white border-transparent shadow-lg"
-                  style={{ background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)' }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold opacity-90">Joriy balansingiz</span>
-                    <span className="rounded-full bg-white/20 px-2.5 py-0.5 font-mono text-[11px] font-semibold">
-                      Faol
-                    </span>
                   </div>
-                  <p className="font-mono text-[30px] font-extrabold tracking-tight leading-none tabular-nums">
-                    {formatUzs(meData.balanceUzs)}
-                  </p>
-                </section>
-
-                {/* Top-Up Card */}
-                <div className="wa-card p-4 space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-[15px] font-bold">Balansni to‘ldirish</h3>
-                    <WebAppHelpButton
-                      title="Balansni to‘ldirish"
-                      description="Summani tanlang yoki qo‘lda kiriting va to‘lov sahifasiga o‘ting. Barcha kirim-chiqimlar serverda xavfsiz saqlanadi."
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {TOPUP_PRESETS.map((preset) => {
-                      const active = topupAmount.replace(/\D/g, '') === String(preset);
-                      return (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setTopupAmount(String(preset))}
-                          className={`wa-btn px-3 font-mono text-[13px] font-semibold tabular-nums border ${
-                            active
-                              ? 'wa-brand-soft border-2 border-emerald-500'
-                              : 'wa-subtle-surface text-slate-800 dark:text-slate-100 hover:border-emerald-500/50'
-                          }`}
-                        >
-                          {formatUzs(preset)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <form onSubmit={handleCreateTopup} className="space-y-3 pt-1">
-                    <label htmlFor="wa-topup-input" className="sr-only">
-                      To‘ldirish summasi (so‘m)
-                    </label>
-                    <input
-                      id="wa-topup-input"
-                      required
-                      value={topupAmount}
-                      onChange={(e) => setTopupAmount(e.target.value)}
-                      placeholder="Summa (so‘m)"
-                      className="wa-input w-full h-11 px-3.5 text-[15px] font-mono tabular-nums"
-                    />
-                    <button
-                      type="submit"
-                      className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-2 px-4 text-sm font-bold shadow-sm hover:opacity-95"
-                    >
-                      <CreditCard className="h-[18px] w-[18px]" aria-hidden="true" />
-                      To‘lovga o‘tish
-                    </button>
-                  </form>
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: MY LISTINGS — Exact Stitch v3 Mening (NO uploader inside card) */}
+          {tab === 'mine' && meData?.authenticated && (
+            <div className="flex flex-col gap-4 wa-page-enter">
+              {/* Status Filter Chips */}
+              <div
+                role="tablist"
+                aria-label="Mening e’lonlarim holatlari"
+                className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+              >
+                {(
+                  [
+                    ['ALL', 'Hammasi'],
+                    ['PENDING', 'Tekshiruvda'],
+                    ['ACTIVE', 'Faol'],
+                    ['WAITING_PAY', 'To‘lov kutilmoqda'],
+                    ['CLOSED', 'Yakunlangan'],
+                  ] as const
+                ).map(([k, label]) => {
+                  const active = mineFilter === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setMineFilter(k)}
+                      className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-semibold whitespace-nowrap transition-all ${
+                        active ? 'wa-chip-active shadow-sm' : 'wa-chip'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="lg:col-span-2 space-y-4">
-                {/* Payment Orders */}
-                <div className="wa-card p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-[15px] font-bold">To‘lov buyurtmalari</h3>
-                    <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                      {meData.orders.length} ta
-                    </span>
+              {filteredMyListings.length === 0 ? (
+                <section className="wa-card p-8 flex flex-col items-center text-center gap-3 wa-page-enter">
+                  <div className="wa-brand-soft w-14 h-14 rounded-2xl flex items-center justify-center">
+                    <FolderOpen className="h-7 w-7" aria-hidden="true" />
                   </div>
-                  {meData.orders.length === 0 ? (
-                    <p className="text-xs text-slate-500 dark:text-slate-400 py-5 text-center">
-                      Hozircha to‘lov buyurtmalari yo‘q.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {meData.orders.map((ord) => {
-                        const isOpen = OPEN_PAYMENT_STATUSES.has(ord.status);
-                        return (
-                          <div
-                            key={ord.id}
-                            className="wa-subtle-surface rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="space-y-0.5 min-w-0">
-                              <p className="font-mono text-[12px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                {ord.orderCode}
-                              </p>
-                              <p className={`text-[11px] font-semibold ${statusTextColor(ord.status)}`}>
-                                {PAYMENT_STATUS_LABEL[ord.status] || ord.status}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-[13px] font-bold tabular-nums text-slate-900 dark:text-slate-100 mr-1">
-                                {formatUzs(ord.uniqueAmountUzs)}
-                              </span>
+                  <h2 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
+                    E’lonlar topilmadi
+                  </h2>
+                  <p className="text-[13px] max-w-[260px] text-[var(--wa-text-muted)]">
+                    Hozircha ushbu bo‘limda e’lonlar mavjud emas. Yangi e’lon joylab savdoni boshlang.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTab('add')}
+                    className="wa-btn wa-brand-pill px-5 inline-flex items-center gap-1.5 text-[13px] font-semibold mt-1"
+                  >
+                    <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
+                    <span>E’lon berish</span>
+                  </button>
+                </section>
+              ) : (
+                <div className="wa-stagger flex flex-col gap-4">
+                  {filteredMyListings.map((l) => (
+                    <MyListingCard
+                      key={l.id}
+                      listing={l}
+                      balanceUzs={meData?.balanceUzs ?? 0}
+                      isHighlighted={highlightListingId !== null && l.id === highlightListingId}
+                      canEdit={EDITABLE_STATUSES.has(l.status)}
+                      canCancel={CANCELLABLE_STATUSES.has(l.status)}
+                      busy={listingActionBusyId === l.id}
+                      confirmSubmitting={confirmSubmitting}
+                      paymentLoading={paymentLoading}
+                      onConfirmSubmit={() => setConfirmListing(l)}
+                      onMarkSold={() => void handleMarkListingSold(l)}
+                      onPayFromBalance={() => void handlePayListingFromBalance(l)}
+                      onPayOrder={() => {
+                        setTab('payment');
+                        void ensureListingPaymentOrder(l.id);
+                      }}
+                      onEdit={() => openEditListing(l)}
+                      onCancel={() => void handleCancelListing(l)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: BALANCE, ORDERS & LEDGER — Exact Stitch v3 */}
+          {tab === 'balance' && meData?.authenticated && (
+            <div className="flex flex-col gap-4 wa-page-enter">
+              {/* Balance Hero Card */}
+              <section
+                className="wa-card p-5 flex flex-col gap-4 text-white border-transparent shadow-lg"
+                style={{ background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-semibold opacity-90">Joriy balansingiz</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/18">
+                    Faol
+                  </span>
+                </div>
+                <div className="font-mono font-extrabold text-[30px] tracking-tight leading-none tabular-nums">
+                  {formatUzs(meData.balanceUzs)}
+                </div>
+              </section>
+
+              {/* Top-Up Card */}
+              <section className="wa-card p-4 flex flex-col gap-3.5">
+                <h2 className="font-display font-bold text-[15px] text-[var(--wa-text-primary)]">
+                  Balansni to‘ldirish
+                </h2>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {TOPUP_PRESETS.map((preset) => {
+                    const active = topupAmount.replace(/\D/g, '') === String(preset);
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setTopupAmount(String(preset))}
+                        className={`wa-btn py-2.5 px-3 text-[13px] font-mono font-semibold tabular-nums ${
+                          active
+                            ? 'wa-brand-soft border-2 border-emerald-500'
+                            : 'wa-subtle-surface border border-[var(--wa-border)] text-[var(--wa-text-primary)]'
+                        }`}
+                      >
+                        {formatUzs(preset)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <form onSubmit={handleCreateTopup} className="flex flex-col gap-3">
+                  <label htmlFor="wa-topup-input" className="sr-only">
+                    To‘ldirish summasi (so‘m)
+                  </label>
+                  <input
+                    id="wa-topup-input"
+                    required
+                    value={topupAmount}
+                    onChange={(e) => setTopupAmount(e.target.value)}
+                    placeholder="Summa (so‘m)"
+                    className="wa-input w-full rounded-xl px-3.5 py-2.5 text-[15px] font-mono tabular-nums"
+                  />
+                  <button
+                    type="submit"
+                    className="wa-btn wa-brand-pill w-full font-display font-bold text-[14px] flex items-center justify-center gap-2 shadow-sm hover:opacity-95"
+                  >
+                    <CreditCard className="h-[18px] w-[18px]" aria-hidden="true" />
+                    <span>To‘lovga o‘tish</span>
+                  </button>
+                </form>
+              </section>
+
+              {/* Payment Orders */}
+              <section className="wa-card p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display font-bold text-[15px] text-[var(--wa-text-primary)]">
+                    To‘lov buyurtmalari
+                  </h2>
+                  <span className="font-mono text-[11px] text-[var(--wa-text-muted)] tabular-nums">
+                    {meData.orders.length} ta
+                  </span>
+                </div>
+                {meData.orders.length === 0 ? (
+                  <p className="text-[12px] text-[var(--wa-text-muted)] py-4 text-center">
+                    Hozircha to‘lov buyurtmalari yo‘q.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {meData.orders.map((ord) => {
+                      const isOpen = OPEN_PAYMENT_STATUSES.has(ord.status);
+                      return (
+                        <div
+                          key={ord.id}
+                          className="wa-subtle-surface rounded-xl p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <span className="font-mono text-[12px] font-semibold text-[var(--wa-text-primary)] truncate">
+                              {ord.orderCode}
+                            </span>
+                            <span className={`font-mono text-[11px] font-medium ${statusTextColor(ord.status)}`}>
+                              {PAYMENT_STATUS_LABEL[ord.status] || ord.status}
+                            </span>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span className="font-mono text-[13px] font-bold tabular-nums text-[var(--wa-text-primary)]">
+                              {formatUzs(ord.uniqueAmountUzs)}
+                            </span>
+                            <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => openPaymentView(ord, null, null)}
-                                className={`min-h-[36px] rounded-xl px-3 font-semibold transition-colors ${
-                                  isOpen
-                                    ? 'wa-indigo-pill'
-                                    : 'wa-btn-secondary'
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                                  isOpen ? 'wa-indigo-pill' : 'wa-card border border-[var(--wa-border)] text-[var(--wa-text-primary)]'
                                 }`}
                               >
                                 {isOpen ? 'To‘lash' : 'Ko‘rish'}
@@ -2618,301 +2654,287 @@ export default function WebAppMarketplace() {
                                   type="button"
                                   disabled={paymentBusy}
                                   onClick={() => void handleCancelPayment(ord.id)}
-                                  className="wa-btn-danger min-h-[36px] rounded-xl px-2.5 font-semibold"
+                                  className="wa-btn-danger px-2 py-1 rounded-lg text-[11px] font-semibold"
                                 >
                                   Bekor
                                 </button>
                               )}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Ledger History */}
-                <div className="wa-card p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-[15px] font-bold">Hamyon tarixi (Ledger)</h3>
-                    <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">Serverdan</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                  {meData.ledger.length === 0 ? (
-                    <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
-                      Hozircha tranzaksiyalar mavjud emas.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {meData.ledger.map((tx) => (
-                        <div
-                          key={tx.id}
-                          className="wa-subtle-surface rounded-xl border p-3 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="text-[12px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {tx.reason}
-                            </p>
-                            <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                              {formatDateTime(tx.createdAt)}
-                            </p>
-                          </div>
-                          <span
-                            className={`font-mono text-[13px] font-bold tabular-nums whitespace-nowrap shrink-0 ${
-                              tx.amountUzs >= 0
-                                ? 'text-emerald-700 dark:text-emerald-300'
-                                : 'text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            {tx.amountUzs >= 0 ? '+' : ''}
-                            {formatUzs(tx.amountUzs)}
+                )}
+              </section>
+
+              {/* Ledger History */}
+              <section className="wa-card p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display font-bold text-[15px] text-[var(--wa-text-primary)]">
+                    Hamyon tarixi (Ledger)
+                  </h2>
+                  <span className="font-mono text-[11px] text-[var(--wa-text-muted)]">Serverdan</span>
+                </div>
+                {meData.ledger.length === 0 ? (
+                  <p className="text-[12px] text-[var(--wa-text-muted)] py-4 text-center">
+                    Hozircha tranzaksiyalar mavjud emas.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {meData.ledger.map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="wa-subtle-surface rounded-xl p-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-[12px] font-semibold text-[var(--wa-text-primary)] truncate">
+                            {tx.reason}
+                          </span>
+                          <span className="font-mono text-[11px] text-[var(--wa-text-muted)] tabular-nums">
+                            {formatDateTime(tx.createdAt)}
                           </span>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
+                        <span
+                          className={`font-mono text-[14px] font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                            tx.amountUzs >= 0
+                              ? 'text-[var(--wa-accent-soft-text)]'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {tx.amountUzs >= 0 ? '+' : ''}
+                          {formatUzs(tx.amountUzs)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* TAB 5: GUARANTOR ADMINS — Stitch v3 */}
-        {tab === 'admins' && (
-          <div className="max-w-3xl mx-auto space-y-4 wa-page-enter">
-            <div className="flex items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <h2 className="font-display text-xl font-bold flex items-center gap-2">
-                  <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  Rasmiy garantlar
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Xavfsiz bitim uchun faqat rasmiy garant adminlar orqali savdo qiling.
-                </p>
-              </div>
-            </div>
-            {!bootstrap?.guarantors?.length ? (
-              <div className="wa-card p-6 sm:p-10">
-                <EmptyState
-                  title="Garant adminlar hali qo‘shilmagan"
-                  description="Client Admin Telegram sozlamalarida garant adminlarni kiritishi mumkin."
-                />
-              </div>
-            ) : (
-              <div className="wa-stagger grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {bootstrap.guarantors.map((g, idx) => {
-                  const initials = g.name
-                    .split(/\s+/)
-                    .filter(Boolean)
-                    .slice(0, 2)
-                    .map((p) => p[0]?.toUpperCase() || '')
-                    .join('') || 'GA';
+          {/* TAB 5: GUARANTOR ADMINS — Exact Stitch v3 */}
+          {tab === 'admins' && (
+            <div className="flex flex-col gap-4 wa-page-enter wa-stagger">
+              {!bootstrap?.guarantors?.length ? (
+                <div className="wa-card p-6">
+                  <EmptyState
+                    title="Garant adminlar hali qo‘shilmagan"
+                    description="Client Admin Telegram sozlamalarida garant adminlarni kiritishi mumkin."
+                  />
+                </div>
+              ) : (
+                bootstrap.guarantors.map((g, idx) => {
+                  const initials =
+                    g.name
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((p) => p[0]?.toUpperCase() || '')
+                      .join('') || 'GA';
                   return (
                     <article key={g.id} className="wa-card p-4 flex flex-col gap-3.5">
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div
-                          className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl font-display text-lg font-extrabold ${
-                            idx % 2 === 0 ? 'wa-brand-soft' : 'wa-indigo-soft'
+                          className={`w-14 h-14 rounded-2xl flex items-center justify-center font-display font-extrabold text-[18px] shrink-0 ${
+                            idx === 0 ? 'wa-brand-soft border-2 border-emerald-500/60' : 'wa-indigo-soft'
                           }`}
                         >
                           {initials}
                         </div>
-                        <div className="min-w-0 flex flex-col gap-0.5">
+                        <div className="flex flex-col gap-0.5 min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-50 truncate">
+                            <h2 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)] truncate">
                               {g.name}
-                            </h3>
-                            <BadgeCheck
-                              className="h-[18px] w-[18px] shrink-0 text-emerald-500"
-                              aria-hidden="true"
-                            />
+                            </h2>
+                            <BadgeCheck className="h-[17px] w-[17px] shrink-0 text-[var(--wa-accent)]" aria-hidden="true" />
                           </div>
-                          <p
-                            className={`font-mono text-xs truncate ${
-                              idx % 2 === 0
-                                ? 'text-emerald-700 dark:text-emerald-300'
-                                : 'text-indigo-700 dark:text-indigo-300'
+                          <span
+                            className={`font-mono text-[12px] truncate ${
+                              idx === 0 ? 'text-[var(--wa-accent-soft-text)]' : 'text-[var(--wa-indigo-soft-text)]'
                             }`}
                           >
                             {g.telegramUsername}
-                          </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Rasmiy garant
-                          </p>
+                          </span>
+                          <span className="text-[12px] text-[var(--wa-text-muted)]">
+                            {idx === 0 ? 'Bosh garant' : 'Rasmiy garant'}
+                          </span>
                         </div>
                       </div>
                       <a
                         href={g.profileUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-2 text-sm font-bold shadow-sm hover:opacity-95"
+                        className={`wa-btn w-full font-display font-bold text-[14px] flex items-center justify-center gap-2 ${
+                          idx === 0
+                            ? 'wa-brand-pill'
+                            : 'wa-subtle-surface border border-[var(--wa-border)] text-[var(--wa-text-primary)]'
+                        }`}
                       >
-                        <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <Send className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                         <span>Bog‘lanish</span>
                       </a>
                     </article>
                   );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+                })
+              )}
+            </div>
+          )}
 
-        {/* TAB 6: PRICING TIERS & CALCULATOR — Stitch v3 */}
-        {tab === 'prices' && (
-          <div className="max-w-3xl mx-auto space-y-4 wa-page-enter">
-            <section className="wa-card p-4 sm:p-5 space-y-3">
-              <div className="space-y-0.5">
-                <h2 className="font-display text-base sm:text-lg font-bold">E’lon joylash tariflari</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Dinamik server tariflari bazadan olinadi.
+          {/* TAB 6: PRICING TIERS & CALCULATOR — Exact Stitch v3 */}
+          {tab === 'prices' && (
+            <div className="flex flex-col gap-4 wa-page-enter wa-stagger">
+              <section className="wa-card p-4 flex flex-col gap-3">
+                <h1 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
+                  E’lon joylash tariflari
+                </h1>
+                {!bootstrap?.tiers?.length ? (
+                  <p className="py-4 text-[12px] text-[var(--wa-text-muted)]">
+                    Tariflar jadvali hali belgilanmagan.
+                  </p>
+                ) : (
+                  <div className="rounded-xl border border-[var(--wa-border)] overflow-hidden">
+                    <div className="wa-subtle-surface px-3.5 py-2.5 grid grid-cols-3 text-[11px] font-semibold border-b border-[var(--wa-border)] text-[var(--wa-text-muted)]">
+                      <span className="col-span-2">Akkaunt narxi</span>
+                      <span className="text-right">To‘lov</span>
+                    </div>
+                    <div className="divide-y divide-[var(--wa-border)]">
+                      {bootstrap.tiers.map((tier) => (
+                        <div
+                          key={tier.id}
+                          className="px-3.5 py-3 grid grid-cols-3 items-center text-[13px] font-mono tabular-nums"
+                        >
+                          <span className="col-span-2 text-[var(--wa-text-primary)]">
+                            {formatUzs(tier.minPriceUzs)} – {formatUzs(tier.maxPriceUzs)}
+                          </span>
+                          <span className="text-right font-bold text-[var(--wa-accent-soft-text)]">
+                            {formatUzs(tier.feeUzs)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <section className="wa-card p-4 flex flex-col gap-3.5">
+                <h2 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
+                  Tezkor kalkulyator
+                </h2>
+                <input
+                  value={calcInputPrice}
+                  onChange={(e) => setCalcInputPrice(e.target.value)}
+                  placeholder="Akkaunt narxi (so‘m)"
+                  className="wa-input w-full rounded-xl px-3.5 py-2.5 text-[15px] font-mono tabular-nums"
+                />
+                <div className="wa-brand-soft rounded-xl p-4 flex items-center justify-between gap-3">
+                  <div className="flex flex-col">
+                    <span className="text-[12px] font-semibold">Hisoblangan to‘lov</span>
+                    <span className="text-[11px] opacity-80">Bir martalik komissiya</span>
+                  </div>
+                  <span className="font-mono font-extrabold text-[20px] tabular-nums">
+                    {calcResultFee !== null ? formatUzs(calcResultFee) : '—'}
+                  </span>
+                </div>
+                <p className="text-[12px] leading-relaxed text-[var(--wa-text-muted)]">
+                  To‘lov e’lon moderatsiyaga yuborilganda balansingizdan yechiladi. Rad etilsa, mablag‘ avtomatik qaytariladi.
                 </p>
-              </div>
-              {!bootstrap?.tiers?.length ? (
-                <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
-                  Tariflar jadvali hali belgilanmagan.
-                </p>
-              ) : (
-                <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--wa-border)' }}>
-                  <div
-                    className="wa-subtle-surface px-3.5 py-2.5 grid grid-cols-3 text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b"
-                    style={{ borderColor: 'var(--wa-border)' }}
+                <button
+                  type="button"
+                  onClick={() => setTab('add')}
+                  className="wa-btn wa-brand-pill w-full font-display font-bold text-[14px] flex items-center justify-center gap-2"
+                >
+                  <PlusCircle className="h-[18px] w-[18px]" aria-hidden="true" />
+                  <span>E’lon berish</span>
+                </button>
+              </section>
+
+              {bootstrap?.settings?.ownerContactUrl && (
+                <div className="wa-card p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-bold text-[var(--wa-text-primary)] truncate">
+                      Bot egasi bilan aloqa
+                    </p>
+                    <p className="text-[12px] text-[var(--wa-text-muted)] truncate">
+                      {bootstrap.settings.ownerName || 'Administrator'}
+                    </p>
+                  </div>
+                  <a
+                    href={bootstrap.settings.ownerContactUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="wa-btn wa-subtle-surface border border-[var(--wa-border)] px-4 inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--wa-text-primary)] shrink-0"
                   >
-                    <span className="col-span-2">Akkaunt narxi</span>
-                    <span className="text-right">To‘lov</span>
-                  </div>
-                  <div className="divide-y divide-slate-100 dark:divide-white/8">
-                    {bootstrap.tiers.map((tier) => (
-                      <div
-                        key={tier.id}
-                        className="px-3.5 py-3 grid grid-cols-3 items-center text-[13px] font-mono tabular-nums"
-                      >
-                        <span className="col-span-2 text-slate-800 dark:text-slate-200">
-                          {formatUzs(tier.minPriceUzs)} — {formatUzs(tier.maxPriceUzs)}
-                        </span>
-                        <span className="text-right font-bold text-emerald-700 dark:text-emerald-300">
-                          {formatUzs(tier.feeUzs)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                    Bog‘lanish <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
                 </div>
               )}
-            </section>
+            </div>
+          )}
 
-            <section className="wa-card p-4 sm:p-5 space-y-3.5">
-              <h3 className="font-display text-base font-bold flex items-center gap-2">
-                <Calculator className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                Tezkor kalkulyator
-              </h3>
-              <input
-                value={calcInputPrice}
-                onChange={(e) => setCalcInputPrice(e.target.value)}
-                placeholder="Akkaunt narxi (so‘m)"
-                className="wa-input w-full h-11 px-3.5 text-[15px] font-mono tabular-nums"
-              />
-              <div className="wa-brand-soft rounded-xl p-4 flex items-center justify-between gap-3">
-                <div className="flex flex-col">
-                  <span className="text-xs font-semibold">Hisoblangan to‘lov</span>
-                  <span className="text-[11px] opacity-80">Bir martalik komissiya</span>
-                </div>
-                <span className="font-mono text-xl font-extrabold tabular-nums">
-                  {calcResultFee !== null ? formatUzs(calcResultFee) : '—'}
-                </span>
-              </div>
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                To‘lov e’lon moderatsiyaga yuborilishidan oldin tasdiqlanadi. Rad etilgan holatlarda mablag‘ qoidalarga muvofiq qaytariladi.
-              </p>
-              <button
-                type="button"
-                onClick={() => setTab('add')}
-                className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-2 text-sm font-bold shadow-sm hover:opacity-95"
-              >
-                <PlusCircle className="h-[18px] w-[18px]" aria-hidden="true" />
-                E’lon berish
-              </button>
-            </section>
+          {/* DEDICATED STITCH v3 PAYMENT VIEW */}
+          {tab === 'payment' && authStatus === 'authenticated' && (
+            <PaymentExperience
+              tenantName={bootstrap?.tenant?.name || bootstrap?.settings?.marketplaceTitle || ''}
+              standaloneMode={standalonePaymentMode}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              order={activeOrder}
+              listing={paymentListing}
+              serverNowIso={paymentServerNow}
+              loading={paymentLoading || (!activeOrder && !paymentError)}
+              errorMessage={paymentError}
+              onOrderUpdated={(nextOrder, nextListing, nextServerNow) => {
+                setActiveOrder(nextOrder);
+                if (nextListing !== undefined) setPaymentListing(nextListing);
+                if (nextServerNow) setPaymentServerNow(nextServerNow);
+              }}
+              onCheckStatus={handleCheckPaymentDetailed}
+              onPollStatus={handlePollPaymentStatus}
+              onCancelOrder={handleCancelPaymentDetailed}
+              onRetryPayment={
+                activeOrder?.paymentType === 'LISTING_PAYMENT' &&
+                (activeOrder.listingId || highlightListingId)
+                  ? async () => {
+                      const targetListingId = activeOrder.listingId || highlightListingId;
+                      if (targetListingId) await ensureListingPaymentOrder(targetListingId);
+                    }
+                  : null
+              }
+              onReload={
+                queryOrderId || highlightListingId
+                  ? () => {
+                      paymentLoadedKeyRef.current = '';
+                      if (queryOrderId) void loadPaymentOrderById(queryOrderId, highlightListingId);
+                      else if (highlightListingId) void ensureListingPaymentOrder(highlightListingId);
+                    }
+                  : null
+              }
+              onConfirmSubmitListing={handleConfirmSubmitListing}
+              confirmSubmitting={confirmSubmitting}
+              onDoneNavigate={() => {
+                if (standalonePaymentMode) return;
+                setTab(activeOrder?.paymentType === 'BALANCE_TOPUP' ? 'balance' : 'mine');
+              }}
+              onNotify={(msg, type) => push(msg, type || 'info')}
+            />
+          )}
+        </main>
 
-            {bootstrap?.settings?.ownerContactUrl && (
-              <div className="wa-card p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold">Bot egasi bilan aloqa</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {bootstrap.settings.ownerName || 'Administrator'}
-                  </p>
-                </div>
-                <a
-                  href={bootstrap.settings.ownerContactUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="wa-btn wa-btn-secondary inline-flex items-center gap-1.5 px-4 text-xs font-semibold"
-                >
-                  Bog‘lanish <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* DEDICATED PREMIUM PAYMENT VIEW (direct entry via ?tab=payment or order triggers) */}
-        {tab === 'payment' && authStatus === 'authenticated' && (
-          <PaymentExperience
-            tenantName={bootstrap?.tenant?.name || bootstrap?.settings?.marketplaceTitle || ''}
-            standaloneMode={standalonePaymentMode}
-            order={activeOrder}
-            listing={paymentListing}
-            serverNowIso={paymentServerNow}
-            loading={paymentLoading || (!activeOrder && !paymentError)}
-            errorMessage={paymentError}
-            onOrderUpdated={(nextOrder, nextListing, nextServerNow) => {
-              setActiveOrder(nextOrder);
-              if (nextListing !== undefined) setPaymentListing(nextListing);
-              if (nextServerNow) setPaymentServerNow(nextServerNow);
-            }}
-            onCheckStatus={handleCheckPaymentDetailed}
-            onPollStatus={handlePollPaymentStatus}
-            onCancelOrder={handleCancelPaymentDetailed}
-            onRetryPayment={
-              activeOrder?.paymentType === 'LISTING_PAYMENT' &&
-              (activeOrder.listingId || highlightListingId)
-                ? async () => {
-                    const targetListingId = activeOrder.listingId || highlightListingId;
-                    if (targetListingId) await ensureListingPaymentOrder(targetListingId);
-                  }
-                : null
-            }
-            onReload={
-              queryOrderId || highlightListingId
-                ? () => {
-                    paymentLoadedKeyRef.current = '';
-                    if (queryOrderId) void loadPaymentOrderById(queryOrderId, highlightListingId);
-                    else if (highlightListingId) void ensureListingPaymentOrder(highlightListingId);
-                  }
-                : null
-            }
-            onConfirmSubmitListing={handleConfirmSubmitListing}
-            confirmSubmitting={confirmSubmitting}
-            onDoneNavigate={() => {
-              if (standalonePaymentMode) return;
-              setTab(activeOrder?.paymentType === 'BALANCE_TOPUP' ? 'balance' : 'mine');
-            }}
-            onNotify={(msg, type) => push(msg, type || 'info')}
+        {/* Exact Stitch v3 4-Tab Bottom Navigation — visible on ALL widths, hidden only on add & payment */}
+        {showBottomNav && (
+          <MarketplaceBottomNavigation
+            activeTab={tab}
+            onSelect={(k) => setTab(k)}
+            items={[
+              { key: 'home', label: 'Bozor', Icon: Store },
+              { key: 'mine', label: 'Mening', Icon: FolderOpen, badgeCount: readyToSubmitCount },
+              { key: 'balance', label: 'Balans', Icon: Wallet },
+              { key: 'admins', label: 'Garant', Icon: ShieldCheck },
+            ]}
           />
         )}
-      </main>
-
-      {/* Stitch v3 Clean 4-Tab Mobile Bottom Navigation — strictly hidden in Standalone Payment Mode */}
-      {!standalonePaymentMode && (
-        <MarketplaceBottomNavigation
-          activeTab={tab}
-          onSelect={(k) => setTab(k)}
-          items={[
-            { key: 'home', label: 'Bozor', Icon: Store },
-            { key: 'mine', label: 'Mening', Icon: FolderOpen, badgeCount: readyToSubmitCount },
-            { key: 'balance', label: 'Balans', Icon: Wallet },
-            { key: 'admins', label: 'Garant', Icon: ShieldCheck },
-          ]}
-        />
-      )}
+      </div>
 
       {/* Listing Detail Modal */}
       <Modal

@@ -20,7 +20,7 @@ interface ListingTypeSelectorProps {
 
 export function ListingTypeSelector({ value, onChange }: ListingTypeSelectorProps) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="radiogroup" aria-label="E’lon turi">
+    <div className="flex flex-col gap-2.5" role="radiogroup" aria-label="E’lon turi">
       <button
         type="button"
         role="radio"

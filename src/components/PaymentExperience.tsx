@@ -5,12 +5,15 @@ import {
   CheckCircle2,
   Copy,
   Loader2,
+  Moon,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Sun,
   XCircle,
 } from 'lucide-react';
 import { formatDateTime, formatUzs } from '../lib/format.ts';
+import { WebAppHelpButton } from './webapp/WebAppHelpButton.tsx';
 
 export interface PaymentOrderView {
   id: number;
@@ -257,6 +260,8 @@ interface PaymentExperienceProps {
   confirmSubmitting?: boolean;
   onDoneNavigate: () => void;
   onNotify: (message: string, type?: 'success' | 'error' | 'info') => void;
+  theme?: 'light' | 'dark';
+  onToggleTheme?: () => void;
 }
 
 export function PaymentExperience({
@@ -277,6 +282,8 @@ export function PaymentExperience({
   confirmSubmitting = false,
   onDoneNavigate,
   onNotify,
+  theme,
+  onToggleTheme,
 }: PaymentExperienceProps) {
   const [checking, setChecking] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -558,49 +565,68 @@ export function PaymentExperience({
   const headerBrand = resolvedTenantName || 'To‘lov';
 
   const renderHeader = () => (
-    <div className="flex items-center justify-between gap-3">
+    <header className="sticky top-0 z-30 wa-glass -mx-4 px-4 py-3 border-b border-[var(--wa-border)] flex items-center justify-between gap-2">
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="wa-indigo-soft flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
-          <ShieldCheck className="h-5 w-5" />
-        </div>
-        <div className="min-w-0">
-          <span className="block font-display text-[15px] font-bold text-slate-900 dark:text-slate-100 truncate">
-            {headerBrand}
+        {!standaloneMode ? (
+          <button
+            type="button"
+            onClick={onDoneNavigate}
+            aria-label="Orqaga"
+            className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)] flex items-center justify-center shrink-0 hover:border-indigo-500/40 transition-colors"
+          >
+            <ArrowLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+        ) : (
+          <div className="wa-indigo-soft flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+          </div>
+        )}
+        <div className="flex flex-col min-w-0">
+          <span className="font-display font-bold text-[15px] leading-tight text-[var(--wa-text-primary)] truncate">
+            Karta orqali to‘lov
           </span>
-          {order?.orderCode && (
-            <span className="block font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
-              {order.orderCode}
-            </span>
-          )}
+          <span className="font-mono text-[11px] text-[var(--wa-text-muted)] tabular-nums truncate">
+            {order?.orderCode || headerBrand}
+          </span>
         </div>
       </div>
-      {/* Visual language indicator (no i18n backend yet — UZ is active) */}
-      <div
-        aria-label="Til: UZ"
-        className="wa-card shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold tracking-wide select-none"
-      >
-        <span className="text-indigo-700 dark:text-indigo-300">UZ</span>
-        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">|</span>
-        <span className="text-slate-400 dark:text-slate-500">RU</span>
-        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">|</span>
-        <span className="text-slate-400 dark:text-slate-500">EN</span>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <WebAppHelpButton
+          title="Karta orqali to‘lov"
+          description="Karta raqami va aniq summani nusxalab, bank ilovangizdan o‘tkazing. To‘lov avtomatik tekshiriladi."
+        />
+        {onToggleTheme && (
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label="Mavzuni almashtirish"
+            className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-muted)] flex items-center justify-center hover:border-emerald-500/40 transition-colors"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-[18px] w-[18px]" aria-hidden="true" />
+            ) : (
+              <Moon className="h-[18px] w-[18px]" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
-    </div>
+    </header>
   );
 
   // 1. LOADING STATE
   if (uiState === 'loading') {
     return (
-      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100" aria-busy="true">
+      <div className="max-w-md mx-auto px-4 pb-8 flex flex-col gap-4 text-[var(--wa-text-primary)]" aria-busy="true">
         {renderHeader()}
-        <div className="space-y-4 animate-pulse">
-          <div className="space-y-2 py-2">
-            <div className="h-3.5 w-36 rounded bg-slate-200 dark:bg-slate-800" />
-            <div className="h-9 w-48 rounded-lg bg-slate-200 dark:bg-slate-800" />
+        <div className="flex flex-col gap-4 pt-1">
+          <div className="wa-card p-4 space-y-2.5">
+            <div className="h-3.5 w-36 rounded-lg wa-skeleton" />
+            <div className="h-8 w-48 rounded-lg wa-skeleton" />
           </div>
-          <div className="h-44 rounded-2xl bg-slate-200 dark:bg-slate-800" />
-          <div className="h-24 rounded-2xl bg-slate-200 dark:bg-slate-800" />
-          <div className="h-20 rounded-xl bg-slate-200 dark:bg-slate-800" />
+          <div className="h-44 rounded-2xl wa-skeleton" />
+          <div className="h-24 rounded-2xl wa-skeleton" />
+          <div className="h-24 rounded-2xl wa-skeleton" />
         </div>
       </div>
     );
@@ -609,29 +635,29 @@ export function PaymentExperience({
   // 2. ERROR / NOT FOUND STATE
   if (uiState === 'error' || !order) {
     return (
-      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+      <div className="max-w-md mx-auto px-4 pb-8 flex flex-col gap-4 text-[var(--wa-text-primary)]">
         {renderHeader()}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-[#1e293b] shadow-sm p-6 text-center space-y-4">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
+        <div className="wa-card p-6 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
             <XCircle className="h-6 w-6" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="font-display text-lg font-bold text-[var(--wa-text-primary)]">
               To‘lov sahifasi ochilmadi
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            <p className="text-[13px] text-[var(--wa-text-secondary)] leading-relaxed">
               {neutralizePaymentText(
                 errorMessage,
                 'To‘lovni yaratib bo‘lmadi. Iltimos, birozdan so‘ng qayta urinib ko‘ring.',
               )}
             </p>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+          <div className="flex flex-col gap-2.5 pt-1">
             {onReload && (
               <button
                 type="button"
                 onClick={onReload}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 dark:bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 dark:hover:bg-blue-500 active:scale-[0.99] transition"
+                className="wa-btn wa-indigo-pill w-full inline-flex items-center justify-center gap-2 px-5 text-[14px] font-bold shadow-sm hover:opacity-95"
               >
                 <RefreshCw className="h-4 w-4" /> Qayta urinish
               </button>
@@ -640,7 +666,7 @@ export function PaymentExperience({
               <button
                 type="button"
                 onClick={closePaymentWindow}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                className="wa-btn w-full border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)] inline-flex items-center justify-center gap-2 px-5 text-[13px] font-semibold"
               >
                 Oynani yopish
               </button>
@@ -648,7 +674,7 @@ export function PaymentExperience({
               <button
                 type="button"
                 onClick={onDoneNavigate}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                className="wa-btn w-full border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)] inline-flex items-center justify-center gap-2 px-5 text-[13px] font-semibold"
               >
                 <ArrowLeft className="h-4 w-4" /> Orqaga
               </button>
@@ -664,6 +690,7 @@ export function PaymentExperience({
   const hasRealCard = cardDigitsOnly.length >= 8;
   const formattedCard = hasRealCard ? formatCardGroups(rawCard) : '';
   const cardNetwork = hasRealCard ? detectCardNetwork(cardDigitsOnly) : 'BANK KARTASI';
+  const cardBinPrefix = hasRealCard ? cardDigitsOnly.slice(0, 4) : '';
   const hasCardHolder = Boolean((order.cardHolder || '').trim());
   const adjustment = Number(order.paymentAdjustmentUzs || 0);
   const baseAmount =
@@ -692,72 +719,72 @@ export function PaymentExperience({
             : 'To‘lovingiz muvaffaqiyatli qabul qilindi.';
 
     return (
-      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+      <div className="max-w-md mx-auto px-4 pb-8 flex flex-col gap-4 text-[var(--wa-text-primary)]">
         {renderHeader()}
 
-        <div className="rounded-2xl p-6 bg-white dark:bg-[#1e293b] border border-emerald-200 dark:border-emerald-800/60 shadow-sm text-center space-y-4">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
+        <div className="wa-card p-6 border-emerald-500/35 text-center space-y-4">
+          <div className="wa-brand-soft mx-auto flex h-16 w-16 items-center justify-center rounded-2xl">
             <CheckCircle2 className="h-9 w-9" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <h2 className="font-display text-xl font-bold tracking-tight text-[var(--wa-text-primary)]">
               To‘lov tasdiqlandi!
             </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            <p className="text-[13px] text-[var(--wa-text-secondary)] leading-relaxed">
               {successDesc}
             </p>
           </div>
         </div>
 
         {isReadyToSubmit && listing && (
-          <div className="rounded-2xl p-4 bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60 space-y-2 text-sm">
+          <div className="wa-card p-4 border-indigo-500/30 space-y-2 text-sm">
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-sky-700 dark:text-sky-300">
+              <span className="font-semibold text-[var(--wa-indigo-soft-text)]">
                 E’lon ma’lumotlari
               </span>
-              <span className="font-mono text-sky-700 dark:text-sky-300">
+              <span className="font-mono text-[var(--wa-indigo-soft-text)]">
                 #{listing.listingCode}
               </span>
             </div>
-            <p className="font-semibold text-slate-900 dark:text-white line-clamp-2">
+            <p className="font-semibold text-[var(--wa-text-primary)] line-clamp-2">
               {listing.title}
             </p>
-            <p className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+            <p className="font-mono font-bold tabular-nums text-[var(--wa-accent-soft-text)]">
               {listing.exchangeOnly ? 'Faqat obmen' : formatPlainSpacedUzs(listing.priceUzs)}
             </p>
           </div>
         )}
 
-        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200 dark:border-slate-700/60 space-y-3 text-sm">
+        <div className="wa-card p-4 space-y-3 text-sm">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500 dark:text-slate-400">Buyurtma №</span>
-            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 select-all">
+            <span className="text-[var(--wa-text-muted)]">Buyurtma №</span>
+            <span className="font-mono font-semibold text-[var(--wa-text-primary)] select-all">
               {order.orderCode}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500 dark:text-slate-400">To‘langan summa</span>
-            <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+            <span className="text-[var(--wa-text-muted)]">To‘langan summa</span>
+            <span className="font-mono font-bold tabular-nums text-[var(--wa-accent-soft-text)]">
               {formatPlainSpacedUzs(order.uniqueAmountUzs)}
             </span>
           </div>
           {order.paidAt && (
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-700/50 text-xs">
-              <span className="text-slate-500 dark:text-slate-400">Tasdiqlangan vaqt</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--wa-border)] text-xs">
+              <span className="text-[var(--wa-text-muted)]">Tasdiqlangan vaqt</span>
+              <span className="font-mono text-[var(--wa-text-secondary)] tabular-nums">
                 {formatDateTime(order.paidAt)}
               </span>
             </div>
           )}
         </div>
 
-        <div className="space-y-2.5">
+        <div className="flex flex-col gap-2.5">
           {isReadyToSubmit && listing && onConfirmSubmitListing && (
             <button
               type="button"
               disabled={confirmSubmitting}
               onClick={() => void onConfirmSubmitListing(listing.id)}
-              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-3 text-sm font-semibold text-white active:scale-[0.99] transition shadow-sm disabled:opacity-60"
+              className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-2 px-5 text-[14px] font-bold shadow-sm hover:opacity-95 disabled:opacity-60"
             >
               {confirmSubmitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -770,10 +797,10 @@ export function PaymentExperience({
           <button
             type="button"
             onClick={closePaymentWindow}
-            className={`w-full min-h-[48px] rounded-xl px-5 py-3 text-sm font-semibold active:scale-[0.99] transition shadow-sm ${
+            className={`wa-btn w-full px-5 text-[14px] font-bold shadow-sm ${
               isReadyToSubmit && onConfirmSubmitListing
-                ? 'border border-slate-200 dark:border-slate-700 bg-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/60'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                ? 'border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)]'
+                : 'wa-brand-pill hover:opacity-95'
             }`}
           >
             Oynani yopish
@@ -782,7 +809,7 @@ export function PaymentExperience({
             <button
               type="button"
               onClick={onDoneNavigate}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition"
+              className="wa-btn w-full inline-flex items-center justify-center gap-1.5 border border-[var(--wa-border)] bg-[var(--wa-card)] px-4 text-[13px] font-semibold text-[var(--wa-text-primary)]"
             >
               <ArrowLeft className="h-4 w-4" />
               {order.paymentType === 'BALANCE_TOPUP' ? 'Balansga qaytish' : 'Mening e’lonlarimga o‘tish'}
@@ -790,11 +817,9 @@ export function PaymentExperience({
           )}
         </div>
 
-        <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">
-          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Bu sahifa hech qachon karta ma’lumotlaringiz yoki SMS kodni so‘ramaydi.
-          </p>
-        </div>
+        <p className="text-[11px] text-center px-4 text-[var(--wa-text-muted)] leading-relaxed">
+          Hech qachon karta PIN-kodi yoki SMS tasdiqlash kodini hech kimga bermang.
+        </p>
       </div>
     );
   }
@@ -802,31 +827,31 @@ export function PaymentExperience({
   // 4. CANCELLED TERMINAL SCREEN (strictly backend-confirmed!)
   if (isCancelled) {
     return (
-      <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+      <div className="max-w-md mx-auto px-4 pb-8 flex flex-col gap-4 text-[var(--wa-text-primary)]">
         {renderHeader()}
 
-        <div className="rounded-2xl p-6 bg-white dark:bg-[#1e293b] border border-slate-200 dark:border-slate-700/60 shadow-sm text-center space-y-4">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400">
+        <div className="wa-card p-6 text-center space-y-4">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/12 text-rose-600 dark:text-rose-400">
             <XCircle className="h-9 w-9" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <h2 className="font-display text-xl font-bold tracking-tight text-[var(--wa-text-primary)]">
               To‘lov bekor qilindi
             </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            <p className="text-[13px] text-[var(--wa-text-secondary)] leading-relaxed">
               Buyurtma №{' '}
-              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+              <span className="font-mono font-semibold text-[var(--wa-text-primary)]">
                 {order.orderCode}
               </span>
             </p>
           </div>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="flex flex-col gap-2.5">
           <button
             type="button"
             onClick={closePaymentWindow}
-            className="w-full min-h-[48px] rounded-xl bg-blue-700 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 px-5 py-3 text-sm font-semibold text-white active:scale-[0.99] transition shadow-sm"
+            className="wa-btn wa-indigo-pill w-full px-5 text-[14px] font-bold shadow-sm hover:opacity-95"
           >
             Oynani yopish
           </button>
@@ -835,7 +860,7 @@ export function PaymentExperience({
               type="button"
               disabled={retrying}
               onClick={() => void handleRetry()}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1e293b] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60 transition"
+              className="wa-btn w-full inline-flex items-center justify-center gap-2 border border-[var(--wa-border)] bg-[var(--wa-card)] px-4 text-[13px] font-semibold text-[var(--wa-text-primary)] disabled:opacity-60"
             >
               {retrying ? (
                 <>
@@ -852,47 +877,37 @@ export function PaymentExperience({
             <button
               type="button"
               onClick={onDoneNavigate}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition"
+              className="wa-btn w-full inline-flex items-center justify-center gap-1.5 border border-[var(--wa-border)] bg-[var(--wa-card)] px-4 text-[13px] font-semibold text-[var(--wa-text-primary)]"
             >
               <ArrowLeft className="h-4 w-4" />
-              {order.paymentType === 'BALANCE_TOPUP' ? 'Balans' : 'Orqaga'}
+              {order.paymentType === 'BALANCE_TOPUP' ? 'Balansga qaytish' : 'Orqaga'}
             </button>
           )}
         </div>
 
-        <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">
-          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Bu sahifa hech qachon karta ma’lumotlaringiz yoki SMS kodni so‘ramaydi.
-          </p>
-        </div>
+        <p className="text-[11px] text-center px-4 text-[var(--wa-text-muted)] leading-relaxed">
+          Hech qachon karta PIN-kodi yoki SMS tasdiqlash kodini hech kimga bermang.
+        </p>
       </div>
     );
   }
 
   return (
-    <div className="max-w-md mx-auto px-4 py-5 space-y-4 wa-page-enter text-slate-900 dark:text-slate-100">
-      {/* 1. COMPACT HEADER */}
+    <div className="max-w-md mx-auto px-4 pb-8 flex flex-col gap-4 wa-page-enter text-[var(--wa-text-primary)]">
+      {/* 1. CONTEXTUAL STICKY GLASS HEADER (STITCH v3) */}
       {renderHeader()}
 
-      {/* 2. ORDER & PAYABLE AMOUNT CARD (STITCH v3) */}
-      <div className="wa-card p-4 space-y-2.5">
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span className="truncate">
-            {resolvedTenantName ? `${resolvedTenantName} uchun aniq summa` : 'O‘tkaziladigan aniq summa'}
-          </span>
-          <button
-            type="button"
-            onClick={() => void runCopy('order', order.orderCode, 'Buyurtma raqami nusxalandi')}
-            className="font-mono font-semibold text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-300 transition shrink-0"
-          >
-            № {order.orderCode}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <p className="font-mono text-[26px] font-extrabold tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
-            {formatPlainSpacedUzs(order.uniqueAmountUzs)}
-          </p>
+      {/* 2. EXACT AMOUNT CARD (STITCH v3) */}
+      <section className="wa-card p-4 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-[12px] text-[var(--wa-text-muted)] truncate">
+              O‘tkaziladigan aniq summa
+            </span>
+            <p className="font-mono text-[26px] font-extrabold tabular-nums tracking-tight text-[var(--wa-text-primary)] leading-tight">
+              {formatPlainSpacedUzs(order.uniqueAmountUzs)}
+            </p>
+          </div>
           <button
             type="button"
             onClick={() =>
@@ -902,16 +917,16 @@ export function PaymentExperience({
                 `Summa nusxalandi: ${amountIntegerString}`,
               )
             }
-            className="wa-btn wa-subtle-surface shrink-0 inline-flex items-center gap-1.5 border px-3.5 text-[13px] font-semibold text-slate-800 dark:text-slate-100 hover:border-indigo-500/50 whitespace-nowrap"
+            className="wa-btn wa-subtle-surface shrink-0 inline-flex items-center gap-1.5 border px-3.5 text-[13px] font-semibold text-[var(--wa-text-primary)] hover:border-indigo-500/50 whitespace-nowrap"
           >
             {copiedField === 'amount' ? (
               <>
                 <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                Nusxalandi
+                Olindi!
               </>
             ) : (
               <>
-                <Copy className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                <Copy className="h-4 w-4 text-[var(--wa-text-muted)]" />
                 Nusxa
               </>
             )}
@@ -919,109 +934,113 @@ export function PaymentExperience({
         </div>
 
         {adjustment > 0 && (
-          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            Asosiy summa: {formatUzs(baseAmount)} · Qo‘shimcha: +{adjustment} so‘m
+          <p className="text-[11px] text-[var(--wa-text-muted)] tabular-nums font-mono">
+            Asosiy: {formatUzs(baseAmount)} · Qo‘shimcha: +{adjustment} so‘m
           </p>
         )}
 
-        <p className="text-xs font-medium text-amber-700 dark:text-amber-300 leading-relaxed">
+        <p className="text-[12px] font-medium text-amber-700 dark:text-amber-300 leading-relaxed">
           Aynan shu summani o‘tkazing — aks holda to‘lov o‘zi tasdiqlanmaydi.
         </p>
-      </div>
+      </section>
 
       {/* 3. PREMIUM 3D-TILT INDIGO BANK CARD (STITCH v3) */}
-      <div
-        className="wa-card-3d rounded-2xl p-5 text-white shadow-xl relative overflow-hidden"
+      <section
+        className="wa-card-3d rounded-2xl p-5 text-white shadow-xl relative overflow-hidden flex flex-col gap-6"
         style={{ background: 'linear-gradient(135deg, #1E3A8A 0%, #4F46E5 55%, #0F172A 100%)' }}
       >
         <CardGeometricPattern />
-        <div className="relative z-10 space-y-6">
-          {/* Top row: tenant name & BIN-detected card network */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="inline-flex items-center gap-2 font-display text-[15px] font-bold tracking-wide truncate">
-              <ShieldCheck className="h-5 w-5 shrink-0 text-indigo-100" />
-              {headerBrand}
-            </span>
-            <span className="shrink-0 font-display text-xs font-bold tracking-wider text-blue-100">
-              {cardNetwork}
-            </span>
-          </div>
+        <div className="relative z-10 flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2 font-display text-[15px] font-bold tracking-wide truncate">
+            <ShieldCheck className="h-5 w-5 shrink-0 text-indigo-100" />
+            {headerBrand}
+          </span>
+          <span className="shrink-0 rounded-full bg-white/18 px-2.5 py-1 font-mono text-[11px] font-bold tracking-wide text-white">
+            {cardBinPrefix ? `${cardNetwork} · ${cardBinPrefix}` : cardNetwork}
+          </span>
+        </div>
 
-          {/* Center: 4-digit grouped REAL card number */}
-          <div className="min-h-[32px] flex items-center">
-            {hasRealCard ? (
-              <p className="text-[17px] min-[360px]:text-xl sm:text-2xl font-bold font-mono tracking-wider tabular-nums text-white select-all leading-tight break-words">
+        <div className="relative z-10 flex flex-col gap-1">
+          <span className="text-[11px] opacity-75">Karta raqami</span>
+          {hasRealCard ? (
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-mono text-[18px] min-[380px]:text-[20px] font-bold tracking-wider tabular-nums text-white select-all leading-tight break-words">
                 {formattedCard}
               </p>
-            ) : (
-              <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
-                To‘lov kartasi tayyorlanmoqda. Iltimos, birozdan so‘ng qayta tekshiring.
-              </p>
-            )}
-          </div>
-
-          {/* Bottom row: uppercase card holder & copy button */}
-          <div className="flex items-end justify-between gap-3 pt-1">
-            <div className="min-w-0">
-              <p className="text-xs uppercase tracking-wider opacity-90 truncate">
-                {hasCardHolder ? order.cardHolder.trim().toUpperCase() : 'MA’LUMOT MAVJUD EMAS'}
-              </p>
-            </div>
-            {hasRealCard && (
               <button
                 type="button"
                 onClick={() =>
                   void runCopy('card', cardDigitsOnly, 'Karta raqami nusxalandi')
                 }
-                className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 bg-white/20 hover:bg-white/30 backdrop-blur-sm rounded-lg px-3.5 py-1.5 text-sm font-medium text-white active:scale-[0.98] transition whitespace-nowrap"
+                className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm px-2.5 py-1.5 text-[12px] font-semibold text-white transition whitespace-nowrap"
               >
                 {copiedField === 'card' ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-emerald-200" />
-                    Nusxalandi ✓
+                    Olindi!
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    Nusxalash
+                    Nusxa
                   </>
                 )}
               </button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <p className="text-xs sm:text-sm text-indigo-100/90 leading-relaxed">
+              To‘lov kartasi tayyorlanmoqda. Iltimos, birozdan so‘ng qayta tekshiring.
+            </p>
+          )}
         </div>
-      </div>
 
-      {/* 4. REMAINING TIME & STATUS CARD (STITCH v3) */}
+        <div className="relative z-10 flex items-end justify-between gap-3 text-[12px]">
+          <div className="flex flex-col min-w-0">
+            <span className="text-[10px] opacity-70">Karta egasi</span>
+            <span className="font-mono font-semibold uppercase tracking-wide truncate">
+              {hasCardHolder ? order.cardHolder.trim().toUpperCase() : 'MA’LUMOT MAVJUD EMAS'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void runCopy('order', order.orderCode, 'Buyurtma raqami nusxalandi')}
+            className="font-mono text-[11px] opacity-85 hover:opacity-100 shrink-0"
+          >
+            {order.orderCode}
+          </button>
+        </div>
+      </section>
+
+      {/* 4. TIMER PROGRESS BAR CARD (STITCH v3) */}
       {isOpen && (
-        <div className="wa-card p-4 space-y-2.5">
+        <section className="wa-card p-4 flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-slate-600 dark:text-slate-300">
+            <span className="text-[13px] font-medium text-[var(--wa-text-muted)]">
               Qolgan vaqt
             </span>
-            <span className="font-mono text-base font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
+            <span className="font-mono text-[16px] font-bold tabular-nums text-[var(--wa-indigo-soft-text)]">
               {formatCountdown(remainingSec)}
             </span>
           </div>
 
           <div className="wa-subtle-surface h-2 w-full overflow-hidden rounded-full">
             <div
-              className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-700"
-              style={{ width: `${progressPct}%` }}
+              className="h-full rounded-full transition-all duration-700"
+              style={{ width: `${progressPct}%`, backgroundColor: 'var(--wa-indigo)' }}
             />
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />
+          <div className="flex items-center gap-2 text-[12px] text-[var(--wa-text-muted)]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--wa-indigo)] shrink-0" />
             <span>{mapWaitingText(order.status)}</span>
           </div>
-        </div>
+        </section>
       )}
 
       {/* SPECIAL STATUS CALLOUTS */}
       {isReconciling && (
-        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-sky-300/70 dark:border-sky-500/40 flex items-start gap-3 text-xs sm:text-sm text-sky-900 dark:text-sky-100 leading-relaxed">
-          <ShieldAlert className="h-5 w-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+        <div className="wa-card p-4 border-indigo-500/35 flex items-start gap-3 text-[13px] text-[var(--wa-indigo-soft-text)] leading-relaxed">
+          <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5" />
           <p>
             <strong>To‘lov qo‘shimcha tekshiruvga yuborildi.</strong> Iltimos, qayta to‘lov qilmang — natija tekshirilmoqda.
           </p>
@@ -1029,8 +1048,8 @@ export function PaymentExperience({
       )}
 
       {(isExpired || isFailed) && (
-        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-rose-300/70 dark:border-rose-500/40 flex items-start gap-3 text-xs sm:text-sm text-rose-800 dark:text-rose-200 leading-relaxed">
-          <XCircle className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+        <div className="wa-card p-4 border-rose-500/35 flex items-start gap-3 text-[13px] text-rose-700 dark:text-rose-300 leading-relaxed">
+          <XCircle className="h-5 w-5 shrink-0 mt-0.5" />
           <p>
             {isExpired
               ? 'To‘lov muddati tugagan. Yangi to‘lov buyurtmasi yarating.'
@@ -1042,33 +1061,33 @@ export function PaymentExperience({
       {/* Dynamic check/cancel feedback */}
       {statusFeedback && (
         <div
-          className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+          className={`rounded-xl border px-3.5 py-2.5 text-[12px] leading-relaxed ${
             statusFeedback.tone === 'error'
-              ? 'border-rose-300/80 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+              ? 'wa-status-danger'
               : statusFeedback.tone === 'warning'
-                ? 'border-amber-300/80 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                ? 'wa-status-pending'
                 : statusFeedback.tone === 'success'
-                  ? 'border-emerald-300/80 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
-                  : 'border-slate-200/80 dark:border-slate-700/60 bg-white dark:bg-[#1e293b] text-slate-700 dark:text-slate-300'
+                  ? 'wa-status-active'
+                  : 'wa-card text-[var(--wa-text-secondary)]'
           }`}
         >
           {statusFeedback.text}
         </div>
       )}
 
-      {/* 5. THREE-STEP INSTRUCTIONS (STITCH v3 CARD) */}
+      {/* 5. THREE-STEP GUIDE (STITCH v3) */}
       {isOpen && (
-        <section className="wa-card p-4 space-y-3">
-          <h2 className="font-display text-[15px] font-bold text-slate-900 dark:text-white">
+        <section className="wa-card p-4 flex flex-col gap-3">
+          <h2 className="font-display text-[15px] font-bold text-[var(--wa-text-primary)]">
             To‘lov tartibi
           </h2>
-          <ol className="space-y-2.5">
+          <ol className="flex flex-col gap-2.5 text-[13px] text-[var(--wa-text-muted)]">
             {[
-              'Karta raqami va summani nusxalang.',
-              'Bank ilovangizda shu kartaga aynan shu summani o‘tkazing.',
-              'Sahifani yopmang — to‘lov o‘zi tasdiqlanadi.',
+              'Karta raqami va aniq summani nusxalang.',
+              'Bank ilovangizda aynan shu summani o‘tkazing.',
+              '«To‘lovni tekshirish» tugmasini bosing.',
             ].map((stepText, idx) => (
-              <li key={idx} className="flex items-center gap-2.5 text-[13px] text-slate-600 dark:text-slate-300 leading-snug">
+              <li key={idx} className="flex items-center gap-2.5 leading-snug">
                 <span className="wa-indigo-soft flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold tabular-nums">
                   {idx + 1}
                 </span>
@@ -1080,13 +1099,13 @@ export function PaymentExperience({
       )}
 
       {/* 6. ACTION BUTTONS (STITCH v3) */}
-      <div className="space-y-2.5 pt-1">
+      <div className="flex flex-col gap-2.5">
         {(isOpen || isReconciling) && (
           <button
             type="button"
             disabled={checking || cancelling}
             onClick={() => void handleCheck(false)}
-            className="wa-btn wa-indigo-pill w-full inline-flex items-center justify-center gap-2 px-4 text-sm font-bold shadow-sm hover:opacity-95 disabled:opacity-60"
+            className="wa-btn wa-indigo-pill w-full inline-flex items-center justify-center gap-2 px-4 text-[14px] font-bold shadow-sm hover:opacity-95 disabled:opacity-60"
           >
             {checking ? (
               <>
@@ -1105,7 +1124,7 @@ export function PaymentExperience({
             type="button"
             disabled={retrying}
             onClick={() => void handleRetry()}
-            className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60 active:scale-[0.99] transition"
+            className="wa-btn wa-indigo-pill w-full inline-flex items-center justify-center gap-2 px-4 text-[14px] font-bold shadow-sm hover:opacity-95 disabled:opacity-60"
           >
             {retrying ? (
               <>
@@ -1119,51 +1138,49 @@ export function PaymentExperience({
           </button>
         )}
 
-        <div className="flex items-center gap-2.5">
-          {canCancel && (
-            <button
-              type="button"
-              disabled={cancelling || checking}
-              onClick={() => void handleCancel()}
-              className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1e293b] px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-300 dark:hover:border-rose-800 disabled:opacity-60 transition"
-            >
-              {cancelling ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Bekor qilinmoqda...
-                </>
-              ) : (
-                'To‘lovni bekor qilish'
-              )}
-            </button>
-          )}
-          {standaloneMode && !canCancel && (
-            <button
-              type="button"
-              onClick={closePaymentWindow}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1e293b] px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-            >
-              Oynani yopish
-            </button>
-          )}
-          {!standaloneMode && (
-            <button
-              type="button"
-              onClick={onDoneNavigate}
-              className={`${canCancel ? 'shrink-0' : 'w-full'} min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition whitespace-nowrap`}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              {order.paymentType === 'BALANCE_TOPUP' ? 'Balans' : 'Orqaga'}
-            </button>
-          )}
-        </div>
+        {!standaloneMode && (
+          <button
+            type="button"
+            onClick={onDoneNavigate}
+            className="wa-btn w-full border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)] inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>{order.paymentType === 'BALANCE_TOPUP' ? 'Balansga qaytish' : 'Orqaga'}</span>
+          </button>
+        )}
+
+        {canCancel && (
+          <button
+            type="button"
+            disabled={cancelling || checking}
+            onClick={() => void handleCancel()}
+            className="wa-btn wa-btn-danger w-full inline-flex items-center justify-center gap-1.5 px-4 text-[13px] font-semibold disabled:opacity-60"
+          >
+            {cancelling ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Bekor qilinmoqda...
+              </>
+            ) : (
+              'To‘lovni bekor qilish'
+            )}
+          </button>
+        )}
+
+        {standaloneMode && !canCancel && (
+          <button
+            type="button"
+            onClick={closePaymentWindow}
+            className="wa-btn w-full border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-primary)] inline-flex items-center justify-center gap-1.5 px-4 text-[13px] font-semibold"
+          >
+            Oynani yopish
+          </button>
+        )}
       </div>
 
       {/* 7. SECURITY NOTE */}
-      <div className="border-t border-slate-200/80 dark:border-slate-700/60 pt-4 text-center">
-        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-          Bu sahifa hech qachon karta ma’lumotlaringiz yoki SMS kodni so‘ramaydi.
-        </p>
-      </div>
+      <p className="text-[11px] text-center px-4 text-[var(--wa-text-muted)] leading-relaxed">
+        Hech qachon karta PIN-kodi yoki SMS tasdiqlash kodini hech kimga bermang.
+      </p>
     </div>
   );
 }
