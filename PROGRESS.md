@@ -233,4 +233,10 @@
 3. **Telegram Bot (`src/lib/telegram-bot-engine.ts`)**: `sendListingPreview`, `payListingFromBalance`, `payListingWithHamyon`, `sendPaidListingConfirmPreview`, `buildReadyToSubmitReplyMarkup` va `sendPricingMessage` (`🎁 BEPUL`) to‘liq bepul oqim bilan yangilandi; `buildListingPreviewReplyMarkup` / `buildBuyPreviewReplyMarkup` da `feeUzs <= 0` guard qo‘shildi.
 4. **WebApp & Admin (`ListingEditorComponents.tsx`, `MyListingCard.tsx`, `PaymentExperience.tsx`, `WebAppMarketplace.tsx`, `ClientAdminLayout.tsx`, `SuperAdminLayout.tsx`)**: Hero kartada `Bepul joylash`, `PaymentSummaryCard` da bayramona `.wa-free-card`, `MyListingCard` va `MainButton`/submit da `Bepul joylashtirish`, `Narxlar`/kalkulyatorda `WaFreeBadge`, `WAITING_PAY` filtridan bepul e’lonlarni chiqarish, `confirmListing` va `PaymentExperience` da bepul himoya oynasi, Client/Super Admin jadvallarida emerald `Bepul` pilli joriy etildi.
 
+## v2.33.1 — Tasdiqlash modali qayta dizayni va `WaFreeBadge` kesilishini tuzatish (2027-01-01)
+1. **`WaFreeBadge` kesilish xatosi tuzatildi (`src/components/webapp/wa-primitives.tsx`)**: `shrink-0 flex-none min-w-fit` qo‘shildi — tor flex qatorlarida `BEPUL` hech qachon `BE` ga qisqarmaydi.
+2. **Mobil `Modal` qobig‘i (`src/components/ui.tsx`)**: `rounded-[20px]`, zich `backdrop-blur-sm` fon, bir qatorli `truncate` sarlavha va mobilga mos `px-4 py-4` padding qo‘llandi.
+3. **`confirmListing` modali (`src/pages/WebAppMarketplace.tsx`)**: Sarlavha `E’lonni tasdiqlash` ga soddalashtirildi; alohida `WaStatusPill` + `#EF-...` kod va sibling `?` satri, 2 qatorli `.wa-free-card` (`Bepul e’lon` + kesilmagan `WaFreeBadge`), `Asosiy` belgili rasmlar, `--wa-*` tokenli xulosa (`Tur`, `Narx`, `Xizmat haqi`, `OVR`, `WaChip` belgilar) va bir qatorli `WaButton` tugmalar (`Bepul joylashtirish` / `Tasdiqlab yuborish`, `Tahrirlash`, `Bekor qilish`) joriy etildi.
+4. **`MyListingCard.tsx`**: Tasdiqlash tugmasi `Bepul tasdiqlash` / `Tasdiqlab yuborish` deb qisqartirilib 360px ekranda bir qatorga sig‘dirildi.
+
 

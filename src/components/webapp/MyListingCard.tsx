@@ -204,7 +204,9 @@ export function MyListingCard({
                   ) : (
                     <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                   )}
-                  {isFree ? 'Bepul tasdiqlash (Moderatsiyaga yuborish)' : 'Tasdiqlash (Moderatsiyaga yuborish)'}
+                  <span className="whitespace-nowrap">
+                    {isFree ? 'Bepul tasdiqlash' : 'Tasdiqlab yuborish'}
+                  </span>
                 </button>
               </div>
             )}

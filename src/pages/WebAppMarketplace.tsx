@@ -59,7 +59,7 @@ import {
   MarketplaceListingCard,
   MarketplaceSearch,
 } from '../components/webapp/MarketplaceCards.tsx';
-import { WaButton, WaFreeBadge } from '../components/webapp/wa-primitives.tsx';
+import { WaButton, WaChip, WaFreeBadge, WaStatusPill } from '../components/webapp/wa-primitives.tsx';
 import {
   ListingTypeSelector,
   LiveListingPreviewCard,
@@ -3376,23 +3376,64 @@ export default function WebAppMarketplace() {
       {/* Confirm Submit Listing Preview Modal (READY_TO_SUBMIT) */}
       <Modal
         open={Boolean(confirmListing)}
-        title={`Tasdiqlash · #${confirmListing?.listingCode || ''}`}
+        title="E’lonni tasdiqlash"
+        maxWidth="max-w-md"
         onClose={() => setConfirmListing(null)}
       >
         {confirmListing && (
-          <div className="space-y-4">
-            {isFreeFee(confirmListing.feeUzs) ? (
-              <div className="wa-free-card rounded-xl px-3.5 py-3 flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-emerald-950 dark:text-emerald-100 leading-relaxed">
-                  Hech qanday to‘lov talab qilinmaydi! Ma’lumotlarni tekshirib, darhol moderatsiyaga yuboring.
+          <div className="space-y-3.5">
+            {/* Code + Type header strip */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <WaStatusPill tone={confirmListing.type === 'BUY' ? 'buy' : 'sell'}>
+                  {confirmListing.type === 'BUY' ? 'Sotib olish' : 'Sotish'}
+                </WaStatusPill>
+                <span className="font-mono text-[12px] font-semibold tracking-tight text-[var(--wa-text-muted)] truncate">
+                  #{confirmListing.listingCode}
                 </span>
-                <WaFreeBadge label="Bepul" />
+              </div>
+              <WebAppHelpButton
+                title={
+                  isFreeFee(confirmListing.feeUzs)
+                    ? WEBAPP_HELP_COPY.freeListing.title
+                    : 'Tasdiqlash bosqichi'
+                }
+                description={
+                  isFreeFee(confirmListing.feeUzs)
+                    ? WEBAPP_HELP_COPY.freeListing.description
+                    : 'To‘lov tasdiqlangan. Ma’lumotlarni tekshirib moderatsiyaga yuboring.'
+                }
+              />
+            </div>
+
+            {/* Free / Paid Banner — crisp unclipped WaFreeBadge */}
+            {isFreeFee(confirmListing.feeUzs) ? (
+              <div className="wa-free-card rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="wa-free-badge flex h-8 w-8 shrink-0 items-center justify-center rounded-xl">
+                      <Gift className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="font-display text-[13.5px] font-bold text-emerald-950 dark:text-emerald-100 truncate">
+                      Bepul e’lon
+                    </span>
+                  </div>
+                  <WaFreeBadge label="Bepul" />
+                </div>
+                <p className="text-[12px] leading-relaxed text-emerald-900/90 dark:text-emerald-100/85">
+                  To‘lov talab qilinmaydi — ma’lumotlarni tekshirib, darhol moderatsiyaga yuboring.
+                </p>
               </div>
             ) : (
-              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
-                ✅ To‘lov tasdiqlandi! E’loningizni moderatsiyaga yuborish uchun quyidagi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.
+              <div className="wa-brand-soft rounded-2xl border border-emerald-500/25 p-3.5 flex items-start gap-2.5 text-[12px] leading-relaxed">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  To‘lov tasdiqlandi! Ma’lumotlarni tekshirib, e’loningizni moderatsiyaga yuboring.
+                </span>
               </div>
             )}
+
+            {/* Cover + Gallery Thumbnails (SELL only) */}
             {confirmListing.type !== 'BUY' && confirmListing.images?.length > 0 && (
               <div className="grid grid-cols-3 gap-2">
                 {confirmListing.images.slice(0, 6).map((imgUrl, idx) => (
@@ -3401,100 +3442,144 @@ export default function WebAppMarketplace() {
                     type="button"
                     onClick={() => setConfirmLightboxIdx(idx)}
                     aria-label={`${idx + 1}-rasmni katta ko‘rish`}
-                    className="group aspect-square overflow-hidden rounded-xl bg-slate-100 dark:bg-[#111C30] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    className="group relative aspect-square overflow-hidden rounded-xl border border-[var(--wa-border)] bg-[var(--wa-surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                   >
                     <ImageWithFallback
                       src={imgUrl}
                       alt={confirmListing.title}
                       className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
+                    {idx === 0 && (
+                      <span className="absolute bottom-1.5 left-1.5 rounded-md bg-slate-950/75 px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-white backdrop-blur-sm">
+                        Asosiy
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
             )}
-            <div className="rounded-2xl border border-slate-200 dark:border-[#1E293B] bg-slate-50/80 dark:bg-[#111C30] p-3.5 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">Tur</span>
-                <span className="font-semibold">
+
+            {/* Clean Token-Aligned Summary Card */}
+            <div className="wa-subtle-surface rounded-2xl border border-[var(--wa-border)] p-3.5 space-y-2.5 text-[12.5px]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[var(--wa-text-muted)]">Tur</span>
+                <span className="font-semibold text-[var(--wa-text-primary)]">
                   {confirmListing.type === 'BUY' ? 'Akkaunt sotib olish' : 'Akkaunt sotish'}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[var(--wa-text-muted)]">
                   {confirmListing.type === 'BUY' ? 'Budjet' : 'Narx'}
                 </span>
-                <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                <span className="font-mono text-[13.5px] font-bold tabular-nums text-[var(--wa-accent-soft-text)]">
                   {confirmListing.exchangeOnly ? 'Faqat obmen' : formatUzs(confirmListing.priceUzs)}
                 </span>
               </div>
-              {confirmListing.teamStrength && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500">Tarkib kuchi (OVR)</span>
-                  <span className="font-mono font-semibold tabular-nums">{confirmListing.teamStrength}</span>
-                </div>
-              )}
-              <div className="flex flex-wrap gap-2 pt-1">
-                {confirmListing.googleLinked && (
-                  <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
-                    Google
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[var(--wa-text-muted)]">Xizmat haqi</span>
+                {isFreeFee(confirmListing.feeUzs) ? (
+                  <span className="font-mono text-[12.5px] font-bold text-[var(--wa-accent-soft-text)]">
+                    Bepul (0 so‘m)
+                  </span>
+                ) : (
+                  <span className="font-mono font-semibold tabular-nums text-[var(--wa-text-primary)]">
+                    {formatUzs(confirmListing.feeUzs)}
                   </span>
                 )}
-                {confirmListing.gameCenterLinked && (
-                  <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
-                    Game Center
+              </div>
+              {confirmListing.teamStrength && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[var(--wa-text-muted)]">Tarkib kuchi (OVR)</span>
+                  <span className="font-mono font-bold tabular-nums text-[var(--wa-text-primary)]">
+                    {confirmListing.teamStrength}
                   </span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {confirmListing.googleLinked && (
+                  <WaChip tone="emerald">
+                    <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    Google
+                  </WaChip>
+                )}
+                {confirmListing.gameCenterLinked && (
+                  <WaChip tone="emerald">
+                    <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    Game Center
+                  </WaChip>
                 )}
                 {(() => {
                   const confirmExchangeLabel = getExchangeBadgeLabel(confirmListing, confirmListing.type);
                   if (!confirmExchangeLabel) return null;
                   return (
-                    <span className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px]">
+                    <WaChip tone="indigo">
+                      <Repeat className="h-3 w-3 shrink-0" aria-hidden="true" />
                       {confirmExchangeLabel}
-                    </span>
+                    </WaChip>
                   );
                 })()}
               </div>
+
               {confirmListing.description && (
-                <p className="pt-2 border-t border-slate-200/70 dark:border-slate-800 whitespace-pre-wrap text-slate-700 dark:text-slate-300">
+                <p className="pt-2.5 border-t border-[var(--wa-border)] text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--wa-text-secondary)]">
                   {confirmListing.description}
                 </p>
               )}
             </div>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
+
+            {/* Clean Single-Line Action Buttons */}
+            <div className="space-y-2 pt-0.5">
+              <WaButton
+                fullWidth
+                variant="primary"
                 disabled={confirmSubmitting}
                 onClick={() => void handleConfirmSubmitListing(confirmListing.id)}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+                className={`min-h-[48px] text-[14px] font-bold whitespace-nowrap ${
+                  isFreeFee(confirmListing.feeUzs) ? 'wa-free-badge border-transparent' : ''
+                }`}
               >
-                {confirmSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                Tasdiqlash (Moderatsiyaga yuborish)
-              </button>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
+                {confirmSubmitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                ) : isFreeFee(confirmListing.feeUzs) ? (
+                  <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {isFreeFee(confirmListing.feeUzs) ? 'Bepul joylashtirish' : 'Tasdiqlab yuborish'}
+                </span>
+              </WaButton>
+
+              <p className="text-center text-[11px] text-[var(--wa-text-muted)]">
+                Tasdiqlagach e’loningiz moderatsiyaga yuboriladi.
+              </p>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                <WaButton
+                  variant="outline"
                   disabled={confirmSubmitting}
                   onClick={() => {
                     const target = confirmListing;
                     setConfirmListing(null);
                     openEditListing(target);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <Pencil className="h-3.5 w-3.5" /> Tahrirlash
-                </button>
-                <button
-                  type="button"
+                  <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Tahrirlash</span>
+                </WaButton>
+                <WaButton
+                  variant="danger"
                   disabled={confirmSubmitting}
                   onClick={() => {
                     const target = confirmListing;
                     setConfirmListing(null);
                     void handleCancelListing(target);
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Bekor qilish
-                </button>
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Bekor qilish</span>
+                </WaButton>
               </div>
             </div>
           </div>

@@ -169,7 +169,7 @@ export function WaFreeBadge({ label = 'Bepul', size = 'sm', className = '' }: Wa
   const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
   return (
     <span
-      className={`wa-free-badge inline-flex items-center rounded-full font-display font-extrabold uppercase tracking-wider leading-none whitespace-nowrap ${sizeClass} ${className}`}
+      className={`wa-free-badge inline-flex shrink-0 flex-none min-w-fit items-center rounded-full font-display font-extrabold uppercase tracking-wider leading-none whitespace-nowrap ${sizeClass} ${className}`}
     >
       <Sparkles className={`${iconClass} shrink-0`} aria-hidden="true" />
       <span>{label}</span>

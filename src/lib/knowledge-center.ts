@@ -6,8 +6,8 @@ import { integrationSettings, systemSettings } from '../db/schema.ts';
 import { HELP_REGISTRY } from './help-registry.ts';
 import { scrubSecretsFromText } from './ai-assistant.ts';
 
-export const KNOWLEDGE_VERSION = 'v2.33.0';
-export const KNOWLEDGE_LAST_UPDATED = '2026-12-31';
+export const KNOWLEDGE_VERSION = 'v2.33.1';
+export const KNOWLEDGE_LAST_UPDATED = '2027-01-01';
 
 export type KnowledgeCategory = 'ARXITEKTURA' | 'TEXNIK' | 'TARIX' | 'NAZORAT';
 export type KnowledgeVerificationStatus = 'VERIFIED' | 'PARTIAL' | 'UNVERIFIED';
@@ -1156,7 +1156,8 @@ ${settingsListMd}`,
 34. **Google Stitch v3 Sports-Fintech WebApp UI/UX integratsiyasi (v2.30.0)**: Stitch \`Mobile UI UX Design\` loyihasining 14 ta Light/Dark \`v3\` ekrani va \`DESIGN.md\` tokenlari API/DB/auth/upload/obmen mantiqlariga tegmasdan \`src/index.css\`, \`MarketplaceCards.tsx\`, \`MyListingCard.tsx\`, \`ListingEditorComponents.tsx\`, \`PaymentExperience.tsx\` va \`WebAppMarketplace.tsx\` ga to‘liq integratsiya qilindi (4 tabli glass bottom nav, header kalkulyator tugmasi, \`MarketplaceCardSkeleton\`, Indigo \`BUY\` kartasi, 3-bosqichli \`Yangi e’lon\` stepperi, 3D Royal Indigo to‘lov kartasi, Emerald gradient \`Balans\` hero, initials avatarli \`Garant\` kartalari).
 35. **Google Stitch v3 1:1 WebApp \`max-w-md\` Shell va ekranlar moslashtiruvi (v2.31.0)**: Desktop va mobilda 1:1 ko‘rinish uchun \`max-w-7xl\` ko‘p ustunli layout olib tashlanib yagona \`max-w-md mx-auto\` shell, \`.wa-hero-v3\` gradient hero, \`.wa-search-input\`, kontekstual per-screen sticky glass headerlar, vertikal \`ListingTypeSelector\`, barcha kengliklarda ko‘rinadigan 4-tab bottom nav (\`wa-brand-soft\` aktiv kapsula) va legacy \`UZ | RU | EN\` / \`bg-blue-700\` dan tozalangan \`PaymentExperience.tsx\` joriy etildi; vaqtinchalik \`.stitch_tmp/\` o‘chirildi.
 36. **3-tugmali Mobil E’lon Kartasi, \`Wa*\` primitive’lar va zich frosted UI (v2.32.0)**: \`src/components/webapp/wa-primitives.tsx\` (\`WaCard\`, \`WaButton\`, \`WaChip\`, \`WaStatusPill\`), \`0.95\` zich frosted header/nav, sof Emerald hero karta, \`40ms\` stagger, \`scale(0.97)\`, tugma \`sheen\` effekti, \`status-pulse\` hamda har bir \`Bozor\` kartasi va detal modalida doimiy 3 ta tugma (\`Sotuvchiga yozish\`, \`Garantga yozish\`, \`E’lon berish\`) + sibling \`?\` yordam tugmalari joriy etildi.
-37. **Bepul tarif (0 so‘m) to‘lovsiz oqimi va yaltiroq \`Bepul\` dizayni (v2.33.0)**: \`isFreeFee\`/\`formatFeeUzs\` (\`src/lib/format.ts\`), \`WaFreeBadge\` va \`.wa-free-card\`/\`.wa-free-badge\` (\`src/index.css\`), backend (\`webapp.ts\`) va bot (\`telegram-bot-engine.ts\`) da \`feeUzs <= 0\` bo‘lganda to‘lov buyurtmasi yaratmasdan va balansdan yechmasdan \`READY_TO_SUBMIT\` ga o‘tkazish, WebApp va Admin panellarida hamma joyda \`Bepul\` ko‘rsatish joriy etildi.`,
+37. **Bepul tarif (0 so‘m) to‘lovsiz oqimi va yaltiroq \`Bepul\` dizayni (v2.33.0)**: \`isFreeFee\`/\`formatFeeUzs\` (\`src/lib/format.ts\`), \`WaFreeBadge\` va \`.wa-free-card\`/\`.wa-free-badge\` (\`src/index.css\`), backend (\`webapp.ts\`) va bot (\`telegram-bot-engine.ts\`) da \`feeUzs <= 0\` bo‘lganda to‘lov buyurtmasi yaratmasdan va balansdan yechmasdan \`READY_TO_SUBMIT\` ga o‘tkazish, WebApp va Admin panellarida hamma joyda \`Bepul\` ko‘rsatish joriy etildi.
+38. **Tasdiqlash modali qayta dizayni va \`WaFreeBadge\` kesilish tuzatishi (v2.33.1)**: Android WebView skrinshotida \`WaFreeBadge\` \`BE\` ga qisilib qolgan xatolik (\`shrink-0 flex-none min-w-fit\`) tuzatildi; \`Modal\` (\`src/components/ui.tsx\`) mobil uchun \`rounded-[20px]\` va ixcham padding bilan yangilandi; \`confirmListing\` modali (\`WebAppMarketplace.tsx\`) toza bir qatorli sarlavha, \`WaStatusPill\` + kod satri, to‘liq \`WaFreeBadge\` banneri, \`Asosiy\` belgili rasmlar, \`--wa-*\` tokenli xulosa kartasi (\`WaChip\`) va bitta qatorli \`WaButton\` tugmalarga (\`Bepul joylashtirish\` / \`Tasdiqlab yuborish\`, \`Tahrirlash\`, \`Bekor qilish\`) o‘tkazildi; \`MyListingCard\` tasdiqlash tugmasi qisqa bir qatorli qilindi.`,
     },
     {
       id: 'qarorlar-tarixi',
