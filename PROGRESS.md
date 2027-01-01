@@ -271,3 +271,6 @@
 
 ## v2.35.4 — Markaziy `+` (`E’lon`) tugmasi foni qolgan tablar bilan birxillashtirildi (2027-01-01)
 1. **`src/components/webapp/MarketplaceCards.tsx`**: `+` (`E’lon`) tugmasidan alohida `wa-brand-pill` foni olib tashlandi; u endi `Bozor`, `Mening`, `Balans` va `Garant` bilan aynan bir xil fon, matn va faol/nofaol holat stillarida chiqadi.
+
+## v2.35.5 — Markaziy `+` belgisi biroz kattalashtirildi (2027-01-01)
+1. **`src/components/webapp/MarketplaceCards.tsx`**: Pastki navigatsiya markazidagi `+` ikonkasi `20px` dan `24px` ga (`strokeWidth={2.4}`) kattalashtirildi; fon rangi va joylashuvi qolgan tablar bilan bir xil saqlandi.

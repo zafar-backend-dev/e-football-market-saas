@@ -584,7 +584,10 @@ export function MarketplaceBottomNavigation({
               }`}
             >
               <span className={`relative inline-flex items-center justify-center ${active ? 'wa-nav-active-pop' : ''}`}>
-                <Icon className="h-[20px] w-[20px]" strokeWidth={active || isCenterAdd ? 2.2 : 1.8} />
+                <Icon
+                  className={isCenterAdd ? 'h-[24px] w-[24px]' : 'h-[20px] w-[20px]'}
+                  strokeWidth={isCenterAdd ? 2.4 : active ? 2.2 : 1.8}
+                />
                 {typeof badgeCount === 'number' && badgeCount > 0 && (
                   <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full wa-brand-pill text-[9px] font-mono font-bold leading-none flex items-center justify-center tabular-nums shadow-sm">
                     {badgeCount > 9 ? '9+' : badgeCount}
