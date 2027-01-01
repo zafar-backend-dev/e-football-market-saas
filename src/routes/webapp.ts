@@ -1207,6 +1207,48 @@ router.post('/webapp/:slug/listings', async (req, res) => {
         }
       };
 
+      // FREE TIER (0 so‘m): never create a payment order, touch balance, or log a ledger entry
+      if (serverFeeUzs <= 0) {
+        const now = new Date();
+        const [listing] = await tx
+          .insert(listings)
+          .values({
+            tenantId: tenant.id,
+            userId: user.id,
+            listingCode,
+            type: d.type,
+            title: d.title,
+            priceUzs,
+            exchangeAllowed: d.exchangeAllowed,
+            exchangeOnly: d.exchangeOnly,
+            googleLinked: d.googleLinked,
+            gameCenterLinked: d.gameCenterLinked,
+            teamStrength: d.teamStrength ?? null,
+            description: d.description,
+            feeUzs: 0,
+            status: 'READY_TO_SUBMIT',
+          })
+          .returning();
+
+        await persistImagesForListing(listing!.id);
+
+        await tx.insert(listingStatusHistory).values({
+          tenantId: tenant.id,
+          listingId: listing!.id,
+          fromStatus: 'DRAFT',
+          toStatus: 'READY_TO_SUBMIT',
+          note: `Bepul tarif (0 so‘m) — to‘lov talab qilinmadi (${now.toISOString()}). Foydalanuvchi tasdig‘i kutilmoqda.`,
+        });
+
+        return {
+          listing,
+          paymentOrder: null,
+          newBalanceUzs: null,
+          readyToSubmit: true,
+          isFree: true,
+        };
+      }
+
       if (d.paymentMethod === 'BALANCE') {
         await tx
           .insert(balances)
@@ -1333,7 +1375,7 @@ router.post('/webapp/:slug/listings', async (req, res) => {
         }
       : null;
 
-    if (d.paymentMethod === 'HAMYON' && hydratedListing) {
+    if (serverFeeUzs > 0 && d.paymentMethod === 'HAMYON' && hydratedListing) {
       const hamyonOut = await PaymentOrchestrator.createOrder({
         tenantId: tenant.id,
         userId: user.id,
@@ -1595,6 +1637,33 @@ router.post('/webapp/:slug/listings/:listingId/pay-balance', async (req, res) =>
       }
 
       const feeUzs = await calculateTenantListingFee(tenant.id, listing.exchangeOnly ? 0 : listing.priceUzs);
+      // FREE TIER (0 so‘m): never deduct balance, write ledger, or create payment order
+      if (feeUzs <= 0) {
+        const now = new Date();
+        const [updatedFree] = await tx
+          .update(listings)
+          .set({ feeUzs: 0, status: 'READY_TO_SUBMIT', updatedAt: now })
+          .where(eq(listings.id, listing.id))
+          .returning();
+
+        await tx.insert(listingStatusHistory).values({
+          tenantId: tenant.id,
+          listingId: listing.id,
+          fromStatus: listing.status,
+          toStatus: 'READY_TO_SUBMIT',
+          note: 'Bepul tarif (0 so‘m) — to‘lov talab qilinmadi. Foydalanuvchi tasdig‘i kutilmoqda.',
+        });
+
+        return {
+          ok: true as const,
+          isFree: true,
+          listing: updatedFree!,
+          order: null,
+          feeUzs: 0,
+          newBalanceUzs: null,
+        };
+      }
+
       await tx
         .insert(balances)
         .values({ tenantId: tenant.id, userId: ctx.user.id, amountUzs: 0 })
@@ -1690,6 +1759,7 @@ router.post('/webapp/:slug/listings/:listingId/pay-balance', async (req, res) =>
     const paidImages = await getListingImagesMeta(tenant.id, result.listing.id, true);
     res.json({
       ok: true,
+      isFree: 'isFree' in result && Boolean(result.isFree),
       listing: {
         ...result.listing,
         images: paidImages.map((im) => im.url),
@@ -2132,6 +2202,45 @@ router.post('/webapp/:slug/payments/ensure-listing-order', async (req, res) => {
       tenant.id,
       listing.exchangeOnly ? 0 : listing.priceUzs,
     );
+
+    // FREE TIER (0 so‘m): NEVER create a payment order — promote straight to READY_TO_SUBMIT
+    if (serverFeeUzs <= 0) {
+      const now = new Date();
+      await db
+        .update(listings)
+        .set({
+          status: 'READY_TO_SUBMIT',
+          feeUzs: 0,
+          updatedAt: now,
+        })
+        .where(and(eq(listings.id, listing.id), eq(listings.tenantId, tenant.id)));
+      await db.insert(listingStatusHistory).values({
+        tenantId: tenant.id,
+        listingId: listing.id,
+        fromStatus: listing.status,
+        toStatus: 'READY_TO_SUBMIT',
+        note: 'Bepul tarif (0 so‘m) — to‘lov oynasi ochilmadi. Foydalanuvchi tasdig‘i kutilmoqda.',
+      });
+      broadcastToTenant(tenant.id, 'listing:updated', {
+        listingId: listing.id,
+        status: 'READY_TO_SUBMIT',
+      });
+      listingSummary.status = 'READY_TO_SUBMIT';
+      listingSummary.feeUzs = 0;
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          isFree: true,
+          reused: false,
+          order: null,
+          listing: listingSummary,
+          message: 'E’lon joylash bepul! To‘lov talab qilinmaydi.',
+          serverNow: now.toISOString(),
+        },
+      };
+    }
+
     if (listing.status === 'DRAFT' || listing.feeUzs !== serverFeeUzs) {
       await db
         .update(listings)

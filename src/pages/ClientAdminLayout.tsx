@@ -690,7 +690,13 @@ function ListingsView({
                       : `${l.googleLinked ? 'Google ✓' : 'Google —'} · ${l.gameCenterLinked ? 'GC ✓' : 'GC —'}`}
                   </td>
                   <td className="px-4 py-3.5 text-right font-mono tabular-nums text-xs whitespace-nowrap">
-                    {formatUzs(l.feeUzs)}
+                    {l.feeUzs <= 0 ? (
+                      <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                        Bepul
+                      </span>
+                    ) : (
+                      formatUzs(l.feeUzs)
+                    )}
                   </td>
                   <td className="px-4 py-3.5 text-xs font-medium whitespace-nowrap">
                     <span className={statusTextColor(l.status)}>
@@ -797,7 +803,16 @@ function ListingsView({
                       : formatUzs(selected.priceUzs)}
                 </span>
               </div>
-              <div><span className="text-slate-500">E’lon to‘lovi:</span> <span className="font-mono">{formatUzs(selected.feeUzs)}</span></div>
+              <div>
+                <span className="text-slate-500">E’lon to‘lovi:</span>{' '}
+                {selected.feeUzs <= 0 ? (
+                  <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    Bepul
+                  </span>
+                ) : (
+                  <span className="font-mono">{formatUzs(selected.feeUzs)}</span>
+                )}
+              </div>
               <div><span className="text-slate-500">Murojaat:</span> <span className="font-mono">{selected.ownerUsername ? `@${selected.ownerUsername}` : selected.ownerName}</span></div>
               <div><span className="text-slate-500">{selected.type === 'BUY' ? 'Min OVR:' : 'Jamoa kuchi:'}</span> <span className="font-mono">{selected.teamStrength || '—'}</span></div>
               <div>
@@ -1235,7 +1250,13 @@ function PricingTiersView({
                   {formatUzs(t.minPriceUzs)} – {formatUzs(t.maxPriceUzs)}
                 </td>
                 <td className="px-4 py-3.5 text-right font-mono font-semibold tabular-nums">
-                  {formatUzs(t.feeUzs)}
+                  {t.feeUzs <= 0 ? (
+                    <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      Bepul
+                    </span>
+                  ) : (
+                    formatUzs(t.feeUzs)
+                  )}
                 </td>
                 <td className="px-4 py-3.5 text-xs text-emerald-700 dark:text-emerald-400">
                   {t.isActive ? 'Faol' : 'O‘chirilgan'}

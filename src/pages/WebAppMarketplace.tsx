@@ -13,6 +13,7 @@ import {
   Eye,
   FolderOpen,
   Gamepad2,
+  Gift,
   Loader2,
   Moon,
   Pencil,
@@ -25,6 +26,7 @@ import {
   Shield,
   ShieldCheck,
   ShoppingCart,
+  Sparkles,
   Store,
   Sun,
   Trash2,
@@ -57,7 +59,7 @@ import {
   MarketplaceListingCard,
   MarketplaceSearch,
 } from '../components/webapp/MarketplaceCards.tsx';
-import { WaButton } from '../components/webapp/wa-primitives.tsx';
+import { WaButton, WaFreeBadge } from '../components/webapp/wa-primitives.tsx';
 import {
   ListingTypeSelector,
   LiveListingPreviewCard,
@@ -80,6 +82,7 @@ import {
 import {
   formatDateTime,
   formatUzs,
+  isFreeFee,
   PAYMENT_STATUS_LABEL,
   statusTextColor,
 } from '../lib/format.ts';
@@ -586,14 +589,16 @@ export default function WebAppMarketplace() {
       mb.hide();
       return;
     }
+    const isFreeSubmission = calculatedFee !== null && isFreeFee(calculatedFee);
     const isBalanceEnough =
       calculatedFee !== null && (meData?.balanceUzs ?? 0) >= calculatedFee;
-    const label =
-      calculatedFee !== null
+    const label = isFreeSubmission
+      ? 'Bepul joylashtirish'
+      : calculatedFee !== null
         ? isBalanceEnough
           ? `Balansdan to‘lash (${formatUzs(calculatedFee)})`
           : `To‘lov qilish (${formatUzs(calculatedFee)})`
-        : 'To‘lov qilish';
+        : 'Davom etish';
     mb.setText(label);
     mb.show();
     if (submitting) {
@@ -891,9 +896,16 @@ export default function WebAppMarketplace() {
       );
     }
     if (mineFilter === 'ACTIVE') return rows.filter((l) => l.status === 'ACTIVE');
-    if (mineFilter === 'WAITING_PAY') return rows.filter((l) => l.status === 'PENDING_PAYMENT');
+    if (mineFilter === 'WAITING_PAY') {
+      return rows.filter((l) => l.status === 'PENDING_PAYMENT' && !isFreeFee(l.feeUzs));
+    }
     return rows.filter((l) => ['SOLD', 'EXCHANGED', 'REJECTED', 'DELETED'].includes(l.status));
   }, [meData?.listings, mineFilter]);
+
+  const allTiersFree = useMemo(() => {
+    const tiers = bootstrap?.tiers || [];
+    return tiers.length > 0 && tiers.every((t) => isFreeFee(t.feeUzs));
+  }, [bootstrap?.tiers]);
 
   const parsedFormPrice = useMemo(() => {
     const digits = form.price.replace(/\D/g, '');
@@ -928,12 +940,29 @@ export default function WebAppMarketplace() {
         });
         const d = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
+          isFree?: boolean;
           order?: WebAppOrder;
           listing?: PaymentListingSummary | null;
           error?: string;
           message?: string;
           serverNow?: string;
         };
+        if (d.isFree) {
+          setActiveOrder(null);
+          setPaymentError(null);
+          setPaymentLoading(false);
+          setTab('mine');
+          if (d.listing) {
+            setConfirmListing((prev) =>
+              prev && prev.id === d.listing!.id
+                ? { ...prev, ...d.listing!, feeUzs: 0, status: 'READY_TO_SUBMIT' }
+                : prev,
+            );
+          }
+          push('E’lon joylash bepul! To‘lov talab qilinmaydi — endi tasdiqlab yuboring.', 'success');
+          void loadStore();
+          return;
+        }
         if (d.order) {
           openPaymentView(d.order, d.listing ?? null, d.serverNow ?? null);
           void loadStore();
@@ -954,7 +983,7 @@ export default function WebAppMarketplace() {
         setPaymentLoading(false);
       }
     },
-    [activeSlug, buildAuthHeaders, loadStore, openPaymentView],
+    [activeSlug, buildAuthHeaders, loadStore, openPaymentView, push],
   );
 
   const submitListingCore = useCallback(async () => {
@@ -1125,6 +1154,7 @@ export default function WebAppMarketplace() {
       const d = (await res.json().catch(() => ({}))) as {
         error?: string;
         duplicate?: boolean;
+        isFree?: boolean;
         readyToSubmit?: boolean;
         listing?: MarketplaceListing | null;
         paymentOrder?: WebAppOrder | null;
@@ -1157,7 +1187,12 @@ export default function WebAppMarketplace() {
           images: Array.isArray(d.listing.images) ? d.listing.images : [],
         });
         setTab('mine');
-        push('To‘lov balansdan yechildi. Endi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.', 'success');
+        push(
+          d.isFree
+            ? 'E’loningiz bepul qabul qilindi! Endi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.'
+            : 'To‘lov balansdan yechildi. Endi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.',
+          'success',
+        );
       } else if (d.paymentOrder) {
         openPaymentView(d.paymentOrder, null, null);
         push(
@@ -1326,11 +1361,12 @@ export default function WebAppMarketplace() {
       });
       const d = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        isFree?: boolean;
         error?: string;
         listing?: MarketplaceListing;
       };
       if (!res.ok) {
-        push(d.error || 'Balansdan to‘lab bo‘lmadi.', 'error');
+        push(d.error || 'E’lonni tasdiqlashga o‘tkazib bo‘lmadi.', 'error');
         return;
       }
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
@@ -1341,7 +1377,12 @@ export default function WebAppMarketplace() {
           images: Array.isArray(item.images) ? item.images : [],
         });
       }
-      push('To‘lov balansdan yechildi! Moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosing.', 'success');
+      push(
+        d.isFree
+          ? 'E’loningiz bepul! Moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosing.'
+          : 'To‘lov balansdan yechildi! Moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosing.',
+        'success',
+      );
       void loadStore();
     } finally {
       setListingActionBusyId(null);
@@ -1928,9 +1969,12 @@ export default function WebAppMarketplace() {
               {/* Crisp Emerald Sports-Fintech Bot Hero Card (no blurry stadium photo) */}
               <section className="wa-hero-v3 relative overflow-hidden p-4 flex items-center justify-between gap-3">
                 <div className="flex flex-col gap-1 z-10 min-w-0">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-100">
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Rasmiy garant nazorati</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-100">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Rasmiy garant nazorati</span>
+                    </div>
+                    {allTiersFree && <WaFreeBadge label="Bepul joylash" />}
                   </div>
                   <h1 className="font-display font-extrabold text-[18px] leading-snug text-white">
                     {bootstrap?.settings?.marketplaceTitle || 'Xavfsiz akkaunt savdosi va obmen'}
@@ -2463,21 +2507,29 @@ export default function WebAppMarketplace() {
                       type="button"
                       disabled={submitting}
                       onClick={() => formRef.current?.requestSubmit()}
-                      className="wa-btn wa-brand-pill w-full font-display font-bold text-[14px] flex items-center justify-center gap-2 shadow-sm hover:opacity-95 disabled:opacity-60"
+                      className={`wa-btn wa-btn-sheen w-full font-display font-bold text-[14px] flex items-center justify-center gap-2 shadow-sm hover:opacity-95 disabled:opacity-60 ${
+                        calculatedFee !== null && isFreeFee(calculatedFee)
+                          ? 'wa-free-badge'
+                          : 'wa-brand-pill'
+                      }`}
                     >
                       {submitting ? (
                         <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                      ) : calculatedFee !== null && isFreeFee(calculatedFee) ? (
+                        <Sparkles className="h-[18px] w-[18px]" />
                       ) : (
                         <CheckCircle2 className="h-[18px] w-[18px]" />
                       )}
                       <span>
                         {submitting
                           ? 'Yuborilmoqda...'
-                          : calculatedFee !== null
-                            ? (meData?.balanceUzs ?? 0) >= calculatedFee
-                              ? `Balansdan to‘lash (${formatUzs(calculatedFee)})`
-                              : `To‘lov qilish (${formatUzs(calculatedFee)})`
-                            : 'Moderatsiyaga yuborish'}
+                          : calculatedFee !== null && isFreeFee(calculatedFee)
+                            ? 'Bepul joylashtirish'
+                            : calculatedFee !== null
+                              ? (meData?.balanceUzs ?? 0) >= calculatedFee
+                                ? `Balansdan to‘lash (${formatUzs(calculatedFee)})`
+                                : `To‘lov qilish (${formatUzs(calculatedFee)})`
+                              : 'Moderatsiyaga yuborish'}
                       </span>
                     </button>
                   </div>
@@ -2818,10 +2870,35 @@ export default function WebAppMarketplace() {
           {/* TAB 6: PRICING TIERS & CALCULATOR — Exact Stitch v3 */}
           {tab === 'prices' && (
             <div className="flex flex-col gap-4 wa-page-enter wa-stagger">
+              {allTiersFree && (
+                <section className="wa-free-card rounded-[20px] p-4 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="wa-free-badge flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
+                      <Gift className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="font-display text-[15px] font-extrabold text-emerald-950 dark:text-emerald-100 leading-snug">
+                        Hozir barcha e’lonlar bepul!
+                      </h2>
+                      <p className="text-[12px] text-emerald-900/80 dark:text-emerald-100/80">
+                        To‘lov oynasi ochilmaydi — e’loningiz darhol yuboriladi.
+                      </p>
+                    </div>
+                  </div>
+                  <WebAppHelpButton
+                    title={WEBAPP_HELP_COPY.freeListing.title}
+                    description={WEBAPP_HELP_COPY.freeListing.description}
+                  />
+                </section>
+              )}
+
               <section className="wa-card p-4 flex flex-col gap-3">
-                <h1 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
-                  E’lon joylash tariflari
-                </h1>
+                <div className="flex items-center justify-between gap-2">
+                  <h1 className="font-display font-bold text-[16px] text-[var(--wa-text-primary)]">
+                    E’lon joylash tariflari
+                  </h1>
+                  {allTiersFree && <WaFreeBadge label="Bepul" />}
+                </div>
                 {!bootstrap?.tiers?.length ? (
                   <p className="py-4 text-[12px] text-[var(--wa-text-muted)]">
                     Tariflar jadvali hali belgilanmagan.
@@ -2836,13 +2913,19 @@ export default function WebAppMarketplace() {
                       {bootstrap.tiers.map((tier) => (
                         <div
                           key={tier.id}
-                          className="px-3.5 py-3 grid grid-cols-3 items-center text-[13px] font-mono tabular-nums"
+                          className="px-3.5 py-3 grid grid-cols-3 items-center text-[13px] font-mono tabular-nums gap-2"
                         >
                           <span className="col-span-2 text-[var(--wa-text-primary)]">
                             {formatUzs(tier.minPriceUzs)} – {formatUzs(tier.maxPriceUzs)}
                           </span>
-                          <span className="text-right font-bold text-[var(--wa-accent-soft-text)]">
-                            {formatUzs(tier.feeUzs)}
+                          <span className="flex justify-end">
+                            {isFreeFee(tier.feeUzs) ? (
+                              <WaFreeBadge label="Bepul" />
+                            ) : (
+                              <span className="text-right font-bold text-[var(--wa-accent-soft-text)]">
+                                {formatUzs(tier.feeUzs)}
+                              </span>
+                            )}
                           </span>
                         </div>
                       ))}
@@ -2861,25 +2944,47 @@ export default function WebAppMarketplace() {
                   placeholder="Akkaunt narxi (so‘m)"
                   className="wa-input w-full rounded-xl px-3.5 py-2.5 text-[15px] font-mono tabular-nums"
                 />
-                <div className="wa-brand-soft rounded-xl p-4 flex items-center justify-between gap-3">
-                  <div className="flex flex-col">
-                    <span className="text-[12px] font-semibold">Hisoblangan to‘lov</span>
-                    <span className="text-[11px] opacity-80">Bir martalik komissiya</span>
+                {calcResultFee !== null && isFreeFee(calcResultFee) ? (
+                  <div className="wa-free-card rounded-xl p-4 flex items-center justify-between gap-3">
+                    <div className="flex flex-col">
+                      <span className="text-[12px] font-semibold text-emerald-950 dark:text-emerald-100">
+                        Hisoblangan to‘lov
+                      </span>
+                      <span className="text-[11px] text-emerald-800/80 dark:text-emerald-200/80">
+                        To‘lov oynasi ochilmaydi
+                      </span>
+                    </div>
+                    <WaFreeBadge label="Bepul" size="md" />
                   </div>
-                  <span className="font-mono font-extrabold text-[20px] tabular-nums">
-                    {calcResultFee !== null ? formatUzs(calcResultFee) : '—'}
-                  </span>
-                </div>
+                ) : (
+                  <div className="wa-brand-soft rounded-xl p-4 flex items-center justify-between gap-3">
+                    <div className="flex flex-col">
+                      <span className="text-[12px] font-semibold">Hisoblangan to‘lov</span>
+                      <span className="text-[11px] opacity-80">Bir martalik komissiya</span>
+                    </div>
+                    <span className="font-mono font-extrabold text-[20px] tabular-nums">
+                      {calcResultFee !== null ? formatUzs(calcResultFee) : '—'}
+                    </span>
+                  </div>
+                )}
                 <p className="text-[12px] leading-relaxed text-[var(--wa-text-muted)]">
-                  To‘lov e’lon moderatsiyaga yuborilganda balansingizdan yechiladi. Rad etilsa, mablag‘ avtomatik qaytariladi.
+                  {allTiersFree
+                    ? 'Hozir e’lon joylash mutlaqo bepul. Ma’lumotlarni kiritib darhol moderatsiyaga yuborasiz.'
+                    : 'To‘lov e’lon moderatsiyaga yuborilganda balansingizdan yechiladi. Rad etilsa, mablag‘ avtomatik qaytariladi.'}
                 </p>
                 <button
                   type="button"
                   onClick={() => setTab('add')}
-                  className="wa-btn wa-brand-pill w-full font-display font-bold text-[14px] flex items-center justify-center gap-2"
+                  className={`wa-btn wa-btn-sheen w-full font-display font-bold text-[14px] flex items-center justify-center gap-2 ${
+                    allTiersFree ? 'wa-free-badge' : 'wa-brand-pill'
+                  }`}
                 >
-                  <PlusCircle className="h-[18px] w-[18px]" aria-hidden="true" />
-                  <span>E’lon berish</span>
+                  {allTiersFree ? (
+                    <Sparkles className="h-[18px] w-[18px]" aria-hidden="true" />
+                  ) : (
+                    <PlusCircle className="h-[18px] w-[18px]" aria-hidden="true" />
+                  )}
+                  <span>{allTiersFree ? 'Bepul e’lon berish' : 'E’lon berish'}</span>
                 </button>
               </section>
 
@@ -3276,9 +3381,18 @@ export default function WebAppMarketplace() {
       >
         {confirmListing && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
-              ✅ To‘lov tasdiqlandi! E’loningizni moderatsiyaga yuborish uchun quyidagi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.
-            </div>
+            {isFreeFee(confirmListing.feeUzs) ? (
+              <div className="wa-free-card rounded-xl px-3.5 py-3 flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-emerald-950 dark:text-emerald-100 leading-relaxed">
+                  Hech qanday to‘lov talab qilinmaydi! Ma’lumotlarni tekshirib, darhol moderatsiyaga yuboring.
+                </span>
+                <WaFreeBadge label="Bepul" />
+              </div>
+            ) : (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
+                ✅ To‘lov tasdiqlandi! E’loningizni moderatsiyaga yuborish uchun quyidagi ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.
+              </div>
+            )}
             {confirmListing.type !== 'BUY' && confirmListing.images?.length > 0 && (
               <div className="grid grid-cols-3 gap-2">
                 {confirmListing.images.slice(0, 6).map((imgUrl, idx) => (

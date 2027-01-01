@@ -2,16 +2,20 @@ import {
   Camera,
   Check,
   Gamepad2,
+  Gift,
   Image as ImageIcon,
   Repeat,
   ShoppingBag,
+  Sparkles,
   Wallet,
   X,
 } from 'lucide-react';
 import { ImageWithFallback } from '../ui.tsx';
 import { getExchangeBadgeLabel } from '../../lib/exchange.ts';
-import { formatUzs } from '../../lib/format.ts';
-import { getListingTypeToken } from './webapp-tokens.ts';
+import { formatUzs, isFreeFee } from '../../lib/format.ts';
+import { WaFreeBadge } from './wa-primitives.tsx';
+import { WebAppHelpButton } from './WebAppHelpButton.tsx';
+import { getListingTypeToken, WEBAPP_HELP_COPY } from './webapp-tokens.ts';
 
 interface ListingTypeSelectorProps {
   value: 'SELL' | 'BUY';
@@ -120,9 +124,62 @@ export function PaymentSummaryCard({
   onOpenPrices,
 }: PaymentSummaryCardProps) {
   const hasFee = !feeLoading && !feeError && calculatedFee !== null;
+  const isFree = hasFee && isFreeFee(calculatedFee);
   const isSufficient = hasFee && balanceUzs >= calculatedFee;
   const afterBalance = isSufficient ? balanceUzs - calculatedFee : null;
   const missingAmount = hasFee && !isSufficient ? Math.max(0, calculatedFee - balanceUzs) : 0;
+
+  if (isFree) {
+    return (
+      <section className="wa-free-card rounded-[20px] p-4 sm:p-5 space-y-3 wa-animate-in">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="wa-free-badge flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+              <Gift className="h-4.5 w-4.5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-display text-[14px] font-bold text-emerald-950 dark:text-emerald-100 leading-tight">
+                E’lon joylash narxi
+              </p>
+              <p className="text-[11px] font-medium text-emerald-800/80 dark:text-emerald-200/80">
+                To‘lov talab qilinmaydi
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <WaFreeBadge label="Bepul" size="md" />
+            <WebAppHelpButton
+              title={WEBAPP_HELP_COPY.freeListing.title}
+              description={WEBAPP_HELP_COPY.freeListing.description}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-white/75 dark:bg-[#0B1220]/65 px-3.5 py-2.5">
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-emerald-900 dark:text-emerald-200">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span>To‘lov oynasi ochilmaydi</span>
+          </span>
+          <span className="font-mono text-[13px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+            0 so‘m
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[11.5px] text-emerald-900/85 dark:text-emerald-100/85">
+          <span>Balansingizdan mablag‘ yechilmaydi — e’loningiz darhol tasdiqlashga o‘tadi.</span>
+          {onOpenPrices && (
+            <button
+              type="button"
+              onClick={onOpenPrices}
+              className="shrink-0 font-semibold text-emerald-700 underline hover:no-underline dark:text-emerald-300"
+            >
+              Tariflar
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="wa-card p-4 sm:p-5 space-y-3.5">

@@ -5,12 +5,14 @@ import {
   Pencil,
   Repeat,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Wallet,
 } from 'lucide-react';
 import { ImageWithFallback } from '../ui.tsx';
 import { getExchangeBadgeLabel } from '../../lib/exchange.ts';
-import { formatShortDate, formatUzs } from '../../lib/format.ts';
+import { formatShortDate, formatUzs, isFreeFee } from '../../lib/format.ts';
+import { WaFreeBadge } from './wa-primitives.tsx';
 import { getListingStatusToken, getListingTypeToken, WEBAPP_HELP_COPY } from './webapp-tokens.ts';
 import { WebAppHelpButton } from './WebAppHelpButton.tsx';
 
@@ -72,6 +74,7 @@ export function MyListingCard({
   const statusMeta = getListingStatusToken(l.status, l.type);
   const typeMeta = getListingTypeToken(l.type);
   const isBuy = typeMeta.isBuy;
+  const isFree = isFreeFee(l.feeUzs);
   const exchangeBadge = getExchangeBadgeLabel(l, l.type);
   const hasPrimaryAction =
     l.status === 'READY_TO_SUBMIT' ||
@@ -180,19 +183,50 @@ export function MyListingCard({
         {hasActions && (
           <div className="mt-auto pt-2 border-t border-[var(--wa-border)] space-y-2">
             {l.status === 'READY_TO_SUBMIT' && (
-              <button
-                type="button"
-                disabled={busy || confirmSubmitting}
-                onClick={onConfirmSubmit}
-                className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-1.5 px-3.5 text-[12px] font-semibold shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Tasdiqlash (Moderatsiyaga yuborish)
-              </button>
+              <div className="space-y-1.5">
+                {isFree && (
+                  <div className="flex items-center justify-between gap-2">
+                    <WaFreeBadge label="Bepul" />
+                    <WebAppHelpButton
+                      title={WEBAPP_HELP_COPY.freeListing.title}
+                      description={WEBAPP_HELP_COPY.freeListing.description}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={busy || confirmSubmitting}
+                  onClick={onConfirmSubmit}
+                  className="wa-btn wa-btn-sheen wa-brand-pill w-full inline-flex items-center justify-center gap-1.5 px-3.5 text-[12px] font-semibold shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60"
+                >
+                  {isFree ? (
+                    <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  {isFree ? 'Bepul tasdiqlash (Moderatsiyaga yuborish)' : 'Tasdiqlash (Moderatsiyaga yuborish)'}
+                </button>
+              </div>
             )}
 
             {(l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') &&
-              (typeof l.feeUzs === 'number' && balanceUzs >= l.feeUzs ? (
+              (isFree ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onPayFromBalance}
+                    className="wa-btn wa-btn-sheen wa-free-badge flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 text-[12px] font-bold hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60"
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Bepul joylashtirish
+                  </button>
+                  <WebAppHelpButton
+                    title={WEBAPP_HELP_COPY.freeListing.title}
+                    description={WEBAPP_HELP_COPY.freeListing.description}
+                  />
+                </div>
+              ) : typeof l.feeUzs === 'number' && balanceUzs >= l.feeUzs ? (
                 <button
                   type="button"
                   disabled={busy}

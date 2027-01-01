@@ -1,3 +1,4 @@
+import { Sparkles } from 'lucide-react';
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from 'react';
 
 export interface WaCardProps {
@@ -147,6 +148,31 @@ export function WaStatusPill({
       } ${pulse ? 'wa-status-pulse' : ''} ${className}`}
     >
       {children}
+    </span>
+  );
+}
+
+export interface WaFreeBadgeProps {
+  label?: string;
+  size?: 'sm' | 'md';
+  className?: string;
+}
+
+/**
+ * WaFreeBadge — E’lon joylash narxi 0 so‘m (bepul) bo‘lganda yaltiroq «Bepul» yorlig‘i.
+ */
+export function WaFreeBadge({ label = 'Bepul', size = 'sm', className = '' }: WaFreeBadgeProps) {
+  const sizeClass =
+    size === 'md'
+      ? 'px-3 py-1.5 text-[12px] gap-1.5'
+      : 'px-2.5 py-1 text-[10.5px] gap-1';
+  const iconClass = size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3';
+  return (
+    <span
+      className={`wa-free-badge inline-flex items-center rounded-full font-display font-extrabold uppercase tracking-wider leading-none whitespace-nowrap ${sizeClass} ${className}`}
+    >
+      <Sparkles className={`${iconClass} shrink-0`} aria-hidden="true" />
+      <span>{label}</span>
     </span>
   );
 }

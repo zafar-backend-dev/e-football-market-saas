@@ -1735,7 +1735,16 @@ function SuperListingsView({
                       : formatUzs(selected.priceUzs)}
                 </span>
               </div>
-              <div><span className="text-slate-500">Komissiya:</span> <span className="font-mono">{formatUzs(selected.feeUzs)}</span></div>
+              <div>
+                <span className="text-slate-500">Komissiya:</span>{' '}
+                {selected.feeUzs <= 0 ? (
+                  <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    Bepul
+                  </span>
+                ) : (
+                  <span className="font-mono">{formatUzs(selected.feeUzs)}</span>
+                )}
+              </div>
               <div><span className="text-slate-500">{selected.type === 'BUY' ? 'Min OVR:' : 'Jamoa kuchi:'}</span> <span className="font-mono">{selected.teamStrength || '—'}</span></div>
               <div><span className="text-slate-500">Sana:</span> <span className="font-mono">{formatShortDate(selected.createdAt)}</span></div>
               <div>

@@ -3,6 +3,15 @@ export function formatUzs(amount: number | null | undefined): string {
   return `${Math.round(num).toLocaleString('uz-UZ').replace(/,/g, ' ')} so‘m`;
 }
 
+export function isFreeFee(feeUzs: number | null | undefined): boolean {
+  return typeof feeUzs === 'number' && Number.isFinite(feeUzs) && feeUzs <= 0;
+}
+
+export function formatFeeUzs(feeUzs: number | null | undefined): string {
+  if (isFreeFee(feeUzs)) return 'Bepul';
+  return formatUzs(feeUzs);
+}
+
 export function formatShortDate(value: string | Date | null | undefined): string {
   if (!value) return '—';
   const d = typeof value === 'string' ? new Date(value) : value;

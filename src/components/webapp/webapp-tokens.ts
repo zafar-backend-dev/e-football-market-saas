@@ -161,4 +161,9 @@ export const WEBAPP_HELP_COPY = {
     description:
       '«Sotuvchiga yozish» — e’lon egasi bilan bevosita bog‘lanish. «Garantga yozish» — rasmiy garant orqali xavfsiz savdo. «E’lon berish» — yangi e’lon yaratish oynasini ochadi.',
   },
+  freeListing: {
+    title: 'Bepul e’lon joylash',
+    description:
+      'Ushbu narx oralig‘i uchun xizmat haqi 0 so‘m. To‘lov oynasi ochilmaydi va balansdan pul yechilmaydi — e’loningiz darhol tasdiqlash bosqichiga o‘tadi.',
+  },
 } as const;

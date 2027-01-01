@@ -765,6 +765,9 @@ export function buildListingPreviewReplyMarkup(
     { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
   ];
   const rows: Array<Array<Record<string, unknown>>> = [];
+  if (typeof opts?.feeUzs === 'number' && opts.feeUzs <= 0 && opts.listingCode) {
+    return buildReadyToSubmitReplyMarkup(opts.listingCode, { isFree: true });
+  }
   if (opts?.canPayFromBalance && opts.listingCode) {
     rows.push([
       {
@@ -794,6 +797,9 @@ export function buildBuyPreviewReplyMarkup(
   if (opts?.isReadyToSubmit && opts.listingCode) {
     return buildReadyToSubmitReplyMarkup(opts.listingCode);
   }
+  if (typeof opts?.feeUzs === 'number' && opts.feeUzs <= 0 && opts.listingCode) {
+    return buildReadyToSubmitReplyMarkup(opts.listingCode, { isFree: true });
+  }
   const actionRow = [
     { text: '✏️ Tahrirlash', callback_data: 'buy:edit' },
     { text: '❌ Bekor qilish', callback_data: 'fsm:cancel' },
@@ -819,12 +825,17 @@ export function buildBuyPreviewReplyMarkup(
   return { inline_keyboard: rows };
 }
 
-export function buildReadyToSubmitReplyMarkup(listingCode: string): Record<string, unknown> {
+export function buildReadyToSubmitReplyMarkup(
+  listingCode: string,
+  opts?: { isFree?: boolean },
+): Record<string, unknown> {
   return {
     inline_keyboard: [
       [
         {
-          text: '✅ Tasdiqlash (Moderatsiyaga yuborish)',
+          text: opts?.isFree
+            ? '🚀 Bepul joylashtirish (Tasdiqlash)'
+            : '✅ Tasdiqlash (Moderatsiyaga yuborish)',
           callback_data: `confirm_submit_listing:${listingCode}`,
         },
       ],
@@ -844,6 +855,9 @@ export const BUY_READY_PAYMENT_PROMPT =
 
 export const PAID_LISTING_CONFIRM_PROMPT =
   "✅ To‘lov tasdiqlandi! E’loningizni moderatsiyaga yuborish uchun ma’lumotlarni tekshirib, «Tasdiqlash» tugmasini bosing.";
+
+export const FREE_LISTING_CONFIRM_PROMPT =
+  "🎁 E’lon joylash narxi: BEPUL! Hech qanday to‘lov talab qilinmaydi — darhol tasdiqlab moderatsiyaga yuboring.";
 
 export async function notifyTenantAdminPendingModeration(params: {
   tenantId: number;
@@ -910,8 +924,9 @@ export async function sendPaidListingConfirmPreview(params: {
   paidAmountUzs?: number | null;
   remainingBalanceUzs?: number | null;
   fromBalance?: boolean;
+  isFree?: boolean;
 }): Promise<boolean> {
-  const { tenantId, userId, listingId, orderCode, paidAmountUzs, remainingBalanceUzs, fromBalance } = params;
+  const { tenantId, userId, listingId, orderCode, paidAmountUzs, remainingBalanceUzs, fromBalance, isFree } = params;
   try {
     const [bot] = await db
       .select()
@@ -987,20 +1002,24 @@ export async function sendPaidListingConfirmPreview(params: {
     }
 
     const lines: string[] = [
-      `<b>${PAID_LISTING_CONFIRM_PROMPT}</b>`,
+      `<b>${isFree ? FREE_LISTING_CONFIRM_PROMPT : PAID_LISTING_CONFIRM_PROMPT}</b>`,
       '',
       `🆔 <b>E’lon:</b> <code>#${escapeHtml(listing.listingCode)}</code>`,
     ];
-    if (orderCode) lines.push(`🧾 <b>Buyurtma:</b> <code>${escapeHtml(orderCode)}</code>`);
-    if (typeof paidAmountUzs === 'number' && paidAmountUzs >= 0) {
-      lines.push(
-        fromBalance
-          ? `💳 <b>Balansdan yechilgan summa:</b> <b>${escapeHtml(formatUzs(paidAmountUzs))}</b>`
-          : `💵 <b>To‘langan summa:</b> <b>${escapeHtml(formatUzs(paidAmountUzs))}</b>`,
-      );
-    }
-    if (typeof remainingBalanceUzs === 'number') {
-      lines.push(`💰 <b>Qolgan balans:</b> <b>${escapeHtml(formatUzs(remainingBalanceUzs))}</b>`);
+    if (isFree) {
+      lines.push(`✨ <b>Xizmat haqi:</b> <b>🎁 BEPUL</b>`);
+    } else {
+      if (orderCode) lines.push(`🧾 <b>Buyurtma:</b> <code>${escapeHtml(orderCode)}</code>`);
+      if (typeof paidAmountUzs === 'number' && paidAmountUzs >= 0) {
+        lines.push(
+          fromBalance
+            ? `💳 <b>Balansdan yechilgan summa:</b> <b>${escapeHtml(formatUzs(paidAmountUzs))}</b>`
+            : `💵 <b>To‘langan summa:</b> <b>${escapeHtml(formatUzs(paidAmountUzs))}</b>`,
+        );
+      }
+      if (typeof remainingBalanceUzs === 'number') {
+        lines.push(`💰 <b>Qolgan balans:</b> <b>${escapeHtml(formatUzs(remainingBalanceUzs))}</b>`);
+      }
     }
     lines.push('', '<i>Quyidagi tugmalardan birini tanlang:</i>');
 
@@ -1008,7 +1027,7 @@ export async function sendPaidListingConfirmPreview(params: {
       token,
       user.telegramId,
       lines.join('\n'),
-      buildReadyToSubmitReplyMarkup(listing.listingCode),
+      buildReadyToSubmitReplyMarkup(listing.listingCode, { isFree }),
     );
     return true;
   } catch (err) {
@@ -1136,8 +1155,40 @@ async function sendListingPreview(
       chatId,
       `<b>✏️ O‘zgarishlar saqlandi!</b>\n\n` +
         `🆔 <b>E’lon:</b> <code>#${escapeHtml(listing.listingCode)}</code>\n` +
-        `E’loningiz to‘lovi allaqachon tasdiqlangan. Moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosing.`,
-      buildReadyToSubmitReplyMarkup(listing.listingCode),
+        (feeUzs <= 0
+          ? `E’lon joylash narxi: <b>🎁 BEPUL</b>. Moderatsiyaga yuborish uchun «Bepul joylashtirish» tugmasini bosing.`
+          : `E’loningiz to‘lovi allaqachon tasdiqlangan. Moderatsiyaga yuborish uchun «Tasdiqlash» tugmasini bosing.`),
+      buildReadyToSubmitReplyMarkup(listing.listingCode, { isFree: feeUzs <= 0 }),
+    );
+    return;
+  }
+
+  // FREE TIER (0 so‘m): promote straight to READY_TO_SUBMIT and NEVER show payment button
+  if (feeUzs <= 0) {
+    await db
+      .update(listings)
+      .set({ status: 'READY_TO_SUBMIT', feeUzs: 0, updatedAt: new Date() })
+      .where(and(eq(listings.id, listing.id), eq(listings.tenantId, tenantId)));
+    await db.insert(listingStatusHistory).values({
+      tenantId,
+      listingId: listing.id,
+      fromStatus: listing.status,
+      toStatus: 'READY_TO_SUBMIT',
+      note: 'Bepul tarif (0 so‘m) — to‘lov oynasi ochilmadi.',
+    });
+    broadcastToTenant(tenantId, 'listing:updated', {
+      listingId: listing.id,
+      status: 'READY_TO_SUBMIT',
+    });
+    await telegramSendMessage(
+      token,
+      chatId,
+      `${readyHeader}\n\n` +
+        `✨ <b>Ajoyib xushxabar!</b>\n` +
+        `E’lon joylash narxi: <b>🎁 BEPUL</b>\n` +
+        `Hech qanday to‘lov talab qilinmaydi — balansdan pul yechilmaydi!\n\n` +
+        `<i>Ma’lumotlarni tekshirib, darhol moderatsiyaga yuboring:</i>`,
+      buildReadyToSubmitReplyMarkup(listing.listingCode, { isFree: true }),
     );
     return;
   }
@@ -1901,20 +1952,27 @@ async function sendPricingMessage(token: string, chatId: string, tenantId: numbe
     .where(and(eq(pricingTiers.tenantId, tenantId), eq(pricingTiers.isActive, true)))
     .orderBy(asc(pricingTiers.minPriceUzs));
 
+  const allFree = tiers.length > 0 && tiers.every((t) => t.feeUzs <= 0);
   const body =
     tiers.length > 0
       ? tiers
           .map(
             (t) =>
-              `• ${t.minPriceUzs.toLocaleString('uz-UZ')} – ${t.maxPriceUzs.toLocaleString('uz-UZ')} UZS → <b>${t.feeUzs.toLocaleString('uz-UZ')} UZS</b>`,
+              `• ${t.minPriceUzs.toLocaleString('uz-UZ')} – ${t.maxPriceUzs.toLocaleString('uz-UZ')} UZS → <b>${
+                t.feeUzs <= 0 ? '🎁 BEPUL' : `${t.feeUzs.toLocaleString('uz-UZ')} UZS`
+              }</b>`,
           )
           .join('\n')
       : 'Tariflar hali belgilanmagan.';
 
+  const header = allFree
+    ? `<b>💰 E’lon narxlari:</b>\n🎉 <i>Hozir barcha e’lonlarni joylash BEPUL! To‘lov talab qilinmaydi.</i>\n\n${body}`
+    : `<b>💰 E’lon narxlari:</b>\n\n${body}`;
+
   await telegramSendMessage(
     token,
     chatId,
-    `<b>💰 E’lon narxlari:</b>\n\n${body}`,
+    header,
     await getMainReplyKeyboardForTenant(tenantId),
   );
 }
@@ -2357,6 +2415,24 @@ async function payListingWithBalance(params: {
       }
 
       const feeUzs = await calcTenantFee(tenantId, listing.exchangeOnly ? 0 : listing.priceUzs);
+      // FREE TIER (0 so‘m): never touch balance, ledger, or paymentOrders
+      if (feeUzs <= 0) {
+        const now = new Date();
+        const [updatedFree] = await tx
+          .update(listings)
+          .set({ feeUzs: 0, status: 'READY_TO_SUBMIT', updatedAt: now })
+          .where(eq(listings.id, listing.id))
+          .returning();
+        await tx.insert(listingStatusHistory).values({
+          tenantId,
+          listingId: listing.id,
+          fromStatus: listing.status,
+          toStatus: 'READY_TO_SUBMIT',
+          note: 'Bepul tarif (0 so‘m) — to‘lov talab qilinmadi.',
+        });
+        return { listing: updatedFree!, order: null, feeUzs: 0, nextBal: null, isFree: true };
+      }
+
       await tx
         .insert(balances)
         .values({ tenantId, userId: user.id, amountUzs: 0 })
@@ -2443,20 +2519,26 @@ async function payListingWithBalance(params: {
       tenantId,
       userId: user.id,
       listingId: result.listing.id,
-      orderCode: result.order.orderCode,
+      orderCode: result.order?.orderCode ?? null,
       paidAmountUzs: result.feeUzs,
       remainingBalanceUzs: result.nextBal,
-      fromBalance: true,
+      fromBalance: !('isFree' in result && result.isFree),
+      isFree: 'isFree' in result && Boolean(result.isFree),
     });
     if (!previewSent) {
+      const freeFlow = 'isFree' in result && Boolean(result.isFree);
       await telegramSendMessage(
         token,
         chatId,
-        `${PAID_LISTING_CONFIRM_PROMPT}\n\n` +
-          `🆔 <b>E’lon:</b> <code>#${escapeHtml(result.listing.listingCode)}</code>\n` +
-          `🧾 <b>Buyurtma:</b> <code>${escapeHtml(result.order.orderCode)}</code>\n` +
-          `💰 <b>Qolgan balans:</b> <b>${escapeHtml(formatUzs(result.nextBal))}</b>`,
-        buildReadyToSubmitReplyMarkup(result.listing.listingCode),
+        freeFlow
+          ? `${FREE_LISTING_CONFIRM_PROMPT}\n\n` +
+              `🆔 <b>E’lon:</b> <code>#${escapeHtml(result.listing.listingCode)}</code>\n` +
+              `✨ <b>Xizmat haqi:</b> <b>🎁 BEPUL</b>`
+          : `${PAID_LISTING_CONFIRM_PROMPT}\n\n` +
+              `🆔 <b>E’lon:</b> <code>#${escapeHtml(result.listing.listingCode)}</code>\n` +
+              `🧾 <b>Buyurtma:</b> <code>${escapeHtml(result.order?.orderCode || '')}</code>\n` +
+              `💰 <b>Qolgan balans:</b> <b>${escapeHtml(formatUzs(result.nextBal ?? 0))}</b>`,
+        buildReadyToSubmitReplyMarkup(result.listing.listingCode, { isFree: freeFlow }),
       );
     }
   } catch (err) {
@@ -2539,6 +2621,43 @@ async function payListingWithHamyon(params: {
   }
 
   const feeUzs = await calcTenantFee(tenantId, listing.exchangeOnly ? 0 : listing.priceUzs);
+  // FREE TIER (0 so‘m): NEVER create a Hamyon/payment order
+  if (feeUzs <= 0) {
+    await db
+      .update(listings)
+      .set({ status: 'READY_TO_SUBMIT', feeUzs: 0, updatedAt: new Date() })
+      .where(eq(listings.id, listing.id));
+    await db.insert(listingStatusHistory).values({
+      tenantId,
+      listingId: listing.id,
+      fromStatus: listing.status,
+      toStatus: 'READY_TO_SUBMIT',
+      note: 'Bepul tarif (0 so‘m) — to‘lov oynasi ochilmadi.',
+    });
+    await setUserFsm(tenantId, user.id, null, null);
+    broadcastToTenant(tenantId, 'listing:updated', {
+      listingId: listing.id,
+      status: 'READY_TO_SUBMIT',
+    });
+    const previewSent = await sendPaidListingConfirmPreview({
+      tenantId,
+      userId: user.id,
+      listingId: listing.id,
+      isFree: true,
+    });
+    if (!previewSent) {
+      await telegramSendMessage(
+        token,
+        chatId,
+        `${FREE_LISTING_CONFIRM_PROMPT}\n\n` +
+          `🆔 <b>E’lon:</b> <code>#${escapeHtml(listing.listingCode)}</code>\n` +
+          `✨ <b>Xizmat haqi:</b> <b>🎁 BEPUL</b>`,
+        buildReadyToSubmitReplyMarkup(listing.listingCode, { isFree: true }),
+      );
+    }
+    return;
+  }
+
   await db
     .update(listings)
     .set({ status: 'PENDING_PAYMENT', feeUzs, updatedAt: new Date() })

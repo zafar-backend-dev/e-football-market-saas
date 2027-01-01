@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Gift,
   Loader2,
   Moon,
   RefreshCw,
@@ -12,7 +13,8 @@ import {
   Sun,
   XCircle,
 } from 'lucide-react';
-import { formatDateTime, formatUzs } from '../lib/format.ts';
+import { formatDateTime, formatUzs, isFreeFee } from '../lib/format.ts';
+import { WaFreeBadge } from './webapp/wa-primitives.tsx';
 import { WebAppHelpButton } from './webapp/WebAppHelpButton.tsx';
 
 export interface PaymentOrderView {
@@ -700,6 +702,41 @@ export function PaymentExperience({
   const amountIntegerString = String(Math.round(order.uniqueAmountUzs));
 
   const progressPct = Math.max(0, Math.min(100, (remainingSec / totalWindowSec) * 100));
+
+  // Defensive guard: NEVER show card transfer UI for a free (0 so‘m) listing
+  if (
+    order.paymentType === 'LISTING_PAYMENT' &&
+    (isFreeFee(baseAmount) || (listing && isFreeFee(listing.feeUzs)))
+  ) {
+    return (
+      <div className="max-w-md mx-auto px-4 pb-8 flex flex-col gap-4 text-[var(--wa-text-primary)]">
+        {renderHeader()}
+        <div className="wa-free-card rounded-[20px] p-6 text-center space-y-4">
+          <div className="wa-free-badge mx-auto flex h-16 w-16 items-center justify-center rounded-2xl">
+            <Gift className="h-8 w-8" aria-hidden="true" />
+          </div>
+          <div className="flex justify-center">
+            <WaFreeBadge label="Bepul" size="md" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-xl font-bold tracking-tight text-emerald-950 dark:text-emerald-100">
+              Bu e’lon bepul!
+            </h2>
+            <p className="text-[13px] text-emerald-900/85 dark:text-emerald-100/85 leading-relaxed">
+              Hech qanday to‘lov talab qilinmaydi. «Mening» bo‘limiga qaytib e’loningizni darhol tasdiqlashingiz mumkin.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onDoneNavigate}
+            className="wa-btn wa-btn-sheen wa-brand-pill w-full min-h-[46px] rounded-[12px] text-[13px] font-bold"
+          >
+            E’lonlarimga qaytish
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // 3. PAID SUCCESS SCREEN (strictly backend-verified!)
   if (isPaid) {
