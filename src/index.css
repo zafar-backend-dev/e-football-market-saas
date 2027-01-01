@@ -887,6 +887,21 @@
   100% { transform: rotate(360deg); }
 }
 
+@keyframes wa-soft-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes wa-icon-nudge {
+  0%, 100% { transform: translateX(0px); }
+  50% { transform: translateX(2.5px); }
+}
+
+@keyframes wa-shimmer-sweep {
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  45%, 100% { transform: translateX(240%) skewX(-18deg); }
+}
+
 .wa-status-pulse {
   animation: wa-status-pulse 1.8s ease-in-out infinite;
 }
@@ -897,6 +912,29 @@
 
 .wa-spin-once {
   animation: wa-spin-once 550ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.wa-anim-float {
+  animation: wa-soft-float 3.2s ease-in-out infinite;
+}
+
+.wa-anim-nudge {
+  animation: wa-icon-nudge 2.4s ease-in-out infinite;
+}
+
+.wa-anim-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.wa-anim-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+  animation: wa-shimmer-sweep 3.6s ease-in-out infinite;
+  pointer-events: none;
 }
 
 .wa-stagger > * {
@@ -1003,6 +1041,9 @@
   .wa-status-pulse,
   .wa-dot-pulse,
   .wa-spin-once,
+  .wa-anim-float,
+  .wa-anim-nudge,
+  .wa-anim-shimmer::after,
   .wa-stagger > *,
   .wa-skeleton,
   .wa-nav-active-pop {

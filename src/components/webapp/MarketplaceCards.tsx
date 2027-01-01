@@ -313,7 +313,7 @@ export function MarketplaceListingCard({
           {exchangeBadge && (
             <div className="pt-0.5">
               <WaChip tone="emerald" className="px-3 py-1.5 text-[12px]">
-                <Repeat className="h-[13px] w-[13px]" aria-hidden="true" />
+                <Repeat className="h-[13px] w-[13px] wa-anim-nudge" aria-hidden="true" />
                 Ayirboshlash mumkin
               </WaChip>
             </div>
@@ -328,7 +328,7 @@ export function MarketplaceListingCard({
               target="_blank"
               rel="noreferrer"
               onClick={(e) => handleLinkClick(e, sellerUrl)}
-              className="w-full min-w-0 whitespace-nowrap"
+              className="w-full min-w-0 whitespace-nowrap wa-anim-shimmer"
             >
               <MessageCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
               <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
@@ -337,7 +337,7 @@ export function MarketplaceListingCard({
             <WaButton
               variant="primary"
               onClick={() => onClick(item)}
-              className="w-full min-w-0 whitespace-nowrap"
+              className="w-full min-w-0 whitespace-nowrap wa-anim-shimmer"
             >
               <MessageCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
               <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
@@ -361,24 +361,25 @@ export function MarketplaceListingCard({
                 target="_blank"
                 rel="noreferrer"
                 onClick={(e) => handleLinkClick(e, garantUrl)}
-                className="flex-1 min-w-0 whitespace-nowrap"
+                className="flex-1 min-w-0 px-2.5 text-[13px] whitespace-nowrap"
               >
-                <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
+                <ShieldCheck className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+                <span className="truncate">Garant bilan bog‘lanish</span>
               </WaButton>
             ) : (
               <WaButton
                 variant="outline"
                 onClick={onContactGarantFallback}
-                className="flex-1 min-w-0 whitespace-nowrap"
+                className="flex-1 min-w-0 px-2.5 text-[13px] whitespace-nowrap"
               >
-                <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
+                <ShieldCheck className="h-[17px] w-[17px] shrink-0" aria-hidden="true" />
+                <span className="truncate">Garant bilan bog‘lanish</span>
               </WaButton>
             )}
             <WebAppHelpButton
               title={WEBAPP_HELP_COPY.buyCardActions.title}
               description={WEBAPP_HELP_COPY.buyCardActions.description}
+              className="h-11 w-11 bg-[var(--wa-card)]"
             />
           </div>
         </footer>
@@ -457,7 +458,7 @@ export function MarketplaceListingCard({
           </WaChip>
           {exchangeBadge && (
             <WaChip tone="emerald" className="px-3 py-1.5 text-[12px]">
-              <Repeat className="h-[13px] w-[13px]" aria-hidden="true" />
+              <Repeat className="h-[13px] w-[13px] wa-anim-nudge" aria-hidden="true" />
               {exchangeBadge}
             </WaChip>
           )}
@@ -478,7 +479,7 @@ export function MarketplaceListingCard({
               target="_blank"
               rel="noreferrer"
               onClick={(e) => handleLinkClick(e, sellerUrl)}
-              className="w-full min-w-0 px-2.5 text-[12.5px]"
+              className="w-full min-w-0 px-2.5 text-[12.5px] wa-anim-shimmer"
             >
               <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="truncate">Sotuvchiga yozish</span>
@@ -487,7 +488,7 @@ export function MarketplaceListingCard({
             <WaButton
               variant="primary"
               onClick={() => onClick(item)}
-              className="w-full min-w-0 px-2.5 text-[12.5px]"
+              className="w-full min-w-0 px-2.5 text-[12.5px] wa-anim-shimmer"
             >
               <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="truncate">Sotuvchiga yozish</span>
@@ -530,6 +531,7 @@ export function MarketplaceListingCard({
           <WebAppHelpButton
             title={WEBAPP_HELP_COPY.cardActions.title}
             description={WEBAPP_HELP_COPY.cardActions.description}
+            className="h-11 w-11 bg-[var(--wa-card)]"
           />
         </div>
       </footer>

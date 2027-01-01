@@ -1789,7 +1789,7 @@ export default function WebAppMarketplace() {
                 onClick={() => setTab('home')}
                 className="flex items-center gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 rounded-xl"
               >
-                <span className="wa-brand-pill w-9 h-9 rounded-xl flex items-center justify-center shadow-sm shrink-0">
+                <span className="wa-brand-pill wa-anim-float w-10 h-10 rounded-[12px] flex items-center justify-center shadow-sm shrink-0">
                   <Gamepad2 className="h-[20px] w-[20px]" aria-hidden="true" />
                 </span>
                 <span className="flex flex-col min-w-0">
@@ -1899,7 +1899,7 @@ export default function WebAppMarketplace() {
                 <button
                   type="button"
                   onClick={() => setTab('balance')}
-                  className="wa-brand-soft inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[12px] font-semibold tabular-nums whitespace-nowrap transition-transform active:scale-95"
+                  className="wa-brand-soft inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold tabular-nums whitespace-nowrap transition-transform active:scale-95"
                   title="Balans"
                 >
                   <Wallet className="h-[14px] w-[14px] shrink-0" aria-hidden="true" />
@@ -1947,7 +1947,7 @@ export default function WebAppMarketplace() {
                 type="button"
                 onClick={toggleTheme}
                 aria-label="Mavzuni almashtirish"
-                className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-muted)] flex items-center justify-center transition-colors hover:border-emerald-500/40 hover:text-[var(--wa-text-primary)]"
+                className="w-9 h-9 rounded-[12px] border border-[var(--wa-border)] bg-[var(--wa-surface-subtle)] text-[var(--wa-text-secondary)] flex items-center justify-center transition-all hover:bg-[var(--wa-surface)] active:scale-95"
               >
                 {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
               </button>

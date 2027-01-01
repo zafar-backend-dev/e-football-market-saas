@@ -51,7 +51,7 @@ type WaButtonAsLink = WaButtonBaseProps &
 export type WaButtonProps = WaButtonAsButton | WaButtonAsLink;
 
 /**
- * WaButton — Kamida 44px (46px) balandlik, yagona 12px radius va bosilganda
+ * WaButton — Kamida 44px (46px) balandlik, yagona 16px radius va bosilganda
  * yorug‘lik (sheen) effekti bilan. <button> yoki xavfsiz <a> sifatida ishlaydi.
  */
 export function WaButton(props: WaButtonProps) {
@@ -94,9 +94,9 @@ interface WaChipProps {
 
 const WA_CHIP_TONE_CLASS: Record<WaChipTone, string> = {
   default: 'wa-subtle-surface border text-[var(--wa-text-primary)]',
-  emerald: 'wa-brand-soft border border-emerald-500/20',
-  indigo: 'wa-indigo-soft border border-indigo-500/20',
-  muted: 'wa-subtle-surface border text-[var(--wa-text-muted)]',
+  emerald: 'wa-brand-soft border border-transparent',
+  indigo: 'wa-indigo-soft border border-transparent',
+  muted: 'wa-subtle-surface border text-[var(--wa-text-secondary)]',
 };
 
 /**
