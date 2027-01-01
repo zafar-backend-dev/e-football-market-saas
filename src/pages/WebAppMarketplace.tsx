@@ -351,6 +351,7 @@ export default function WebAppMarketplace() {
   const [listingsHasMore, setListingsHasMore] = useState(false);
   const [listingsLoading, setListingsLoading] = useState(false);
   const [listingsError, setListingsError] = useState<string | null>(null);
+  const [refreshSpinTick, setRefreshSpinTick] = useState(0);
   const listingsAbortRef = useRef<AbortController | null>(null);
   const listingsSeqRef = useRef(0);
   const [filterType, setFilterType] = useState<'ALL' | 'SELL' | 'BUY'>('ALL');
@@ -1765,7 +1766,7 @@ export default function WebAppMarketplace() {
 
   return (
     <div
-      className="min-h-screen overflow-x-clip bg-[var(--wa-bg)] text-[var(--wa-text-primary)] transition-colors duration-200"
+      className="wa-shell min-h-screen overflow-x-clip bg-[var(--wa-bg)] text-[var(--wa-text-primary)] transition-colors duration-200"
     >
       <div
         className={`min-h-screen max-w-md mx-auto flex flex-col sm:border-x sm:border-[var(--wa-border)] bg-[var(--wa-bg)] ${
@@ -1776,10 +1777,10 @@ export default function WebAppMarketplace() {
               : 'pb-[calc(5.75rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))]'
         }`}
       >
-        {/* Stitch v3 Contextual Sticky Glass Header (each screen gets its own exact header; PaymentExperience renders its own) */}
+        {/* Stitch Zafar Bot — Bozor Sticky App Header */}
         {!standalonePaymentMode && tab !== 'payment' && (
           <header
-            className="sticky top-0 z-30 wa-glass border-b border-[var(--wa-border)] px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))] flex items-center justify-between gap-2"
+            className="sticky top-0 z-30 bg-[var(--wa-elevated)] border-b border-[var(--wa-border)] px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))] flex items-center justify-between gap-2"
           >
             {/* LEFT SLOT */}
             {tab === 'home' && (
@@ -1898,7 +1899,7 @@ export default function WebAppMarketplace() {
                 <button
                   type="button"
                   onClick={() => setTab('balance')}
-                  className="wa-brand-soft inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-[var(--wa-border)] text-[12px] font-mono font-semibold tabular-nums whitespace-nowrap transition-transform active:scale-95"
+                  className="wa-brand-soft inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[12px] font-semibold tabular-nums whitespace-nowrap transition-transform active:scale-95"
                   title="Balans"
                 >
                   <Wallet className="h-[14px] w-[14px] shrink-0" aria-hidden="true" />
@@ -1911,7 +1912,7 @@ export default function WebAppMarketplace() {
                   type="button"
                   onClick={() => setTab('prices')}
                   aria-label="Narxlar va kalkulyator"
-                  className="w-9 h-9 rounded-xl border border-[var(--wa-border)] bg-[var(--wa-card)] text-[var(--wa-text-muted)] flex items-center justify-center transition-colors hover:border-emerald-500/40 hover:text-[var(--wa-text-primary)]"
+                  className="w-9 h-9 rounded-[12px] border border-[var(--wa-border)] bg-[var(--wa-surface-subtle)] text-[var(--wa-text-secondary)] flex items-center justify-center transition-all hover:bg-[var(--wa-surface)] active:scale-95"
                 >
                   <Calculator className="h-[18px] w-[18px]" aria-hidden="true" />
                 </button>
@@ -1992,34 +1993,43 @@ export default function WebAppMarketplace() {
             </div>
           )}
 
-          {/* TAB 1: HOME / CATALOG — Exact Stitch v3 Bozor */}
+          {/* TAB 1: HOME / CATALOG — Zafar Bot Bozor (Stitch) */}
           {tab === 'home' && (
             <div className="flex flex-col gap-4 wa-page-enter">
-              {/* Crisp Emerald Sports-Fintech Bot Hero Card (no blurry stadium photo) */}
-              <section className="wa-hero-v3 relative overflow-hidden p-4 flex flex-col gap-3">
-                <div className="flex flex-col gap-1 z-10 min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-100">
-                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate">Rasmiy garant nazorati</span>
-                    </div>
-                    {allTiersFree && <WaFreeBadge label="Bepul joylash" />}
-                  </div>
-                  <h1 className="font-display font-extrabold text-[18px] leading-snug text-white">
-                    {bootstrap?.settings?.marketplaceTitle || 'Xavfsiz akkaunt savdosi va obmen'}
+              {/* Section Bar: pulsing dot + Faol e’lonlar (N) + pill Yangilash */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full bg-[var(--wa-accent)] wa-dot-pulse shrink-0"
+                    aria-hidden="true"
+                  />
+                  <h1 className="font-display text-[16px] font-semibold text-[var(--wa-text-primary)] truncate">
+                    Faol e’lonlar{' '}
+                    <span className="font-mono tabular-nums text-[var(--wa-text-secondary)]">
+                      ({listingsLoading && listings.length === 0 ? '…' : listingsTotal})
+                    </span>
                   </h1>
+                  {allTiersFree && <WaFreeBadge label="Bepul" />}
                 </div>
-                <div className="flex items-center gap-2 z-10">
-                  <button
-                    type="button"
-                    onClick={() => setTab('add')}
-                    className="wa-btn wa-btn-sheen w-full bg-white text-emerald-900 hover:bg-emerald-50 px-4 py-2.5 inline-flex items-center justify-center gap-1.5 font-semibold text-[14px] shadow-sm whitespace-nowrap"
-                  >
-                    <Plus className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                    <span>Yangi e’lon berish</span>
-                  </button>
-                </div>
-              </section>
+                <button
+                  type="button"
+                  disabled={listingsLoading}
+                  onClick={() => {
+                    setRefreshSpinTick((t) => t + 1);
+                    void loadListings({ page: 1, append: false });
+                  }}
+                  className="wa-brand-soft inline-flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1.5 rounded-full transition-transform hover:opacity-90 active:scale-95 disabled:opacity-60 shrink-0"
+                >
+                  <RefreshCw
+                    key={refreshSpinTick}
+                    className={`h-[14px] w-[14px] ${
+                      listingsLoading ? 'animate-spin' : refreshSpinTick > 0 ? 'wa-spin-once' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>Yangilash</span>
+                </button>
+              </div>
 
               {/* Search + Help */}
               <div className="flex items-center gap-2">
@@ -2041,25 +2051,6 @@ export default function WebAppMarketplace() {
                 onSelectFilterType={setFilterType}
                 onToggleExchange={() => setOnlyExchange((p) => !p)}
               />
-
-              {/* Feed Header + Refresh */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold text-[var(--wa-text-secondary)]">
-                  Faol e’lonlar{' '}
-                  <span className="font-mono tabular-nums text-[var(--wa-text-muted)]">
-                    ({listingsLoading && listings.length === 0 ? '…' : listingsTotal})
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  disabled={listingsLoading}
-                  onClick={() => void loadListings({ page: 1, append: false })}
-                  className="wa-brand-soft inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1 rounded-lg transition-opacity hover:opacity-90 disabled:opacity-60"
-                >
-                  <RefreshCw className={`h-[14px] w-[14px] ${listingsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                  <span>Yangilash</span>
-                </button>
-              </div>
 
               {listingsError && (
                 <div className="wa-card border-rose-500/35 px-4 py-3 flex items-center justify-between gap-2 text-[12px] text-rose-700 dark:text-rose-300">
@@ -2125,13 +2116,20 @@ export default function WebAppMarketplace() {
                       const { sellerUrl, garantUrl } = getListingContactUrls(item);
                       return (
                         <MarketplaceListingCard
-                          key={item.id}
+                          key={`${item.id}-${refreshSpinTick}`}
                           item={item}
                           sellerUrl={sellerUrl}
                           garantUrl={garantUrl}
                           onOpenExternal={openTelegramExternalUrl}
                           onContactGarantFallback={() => setTab('admins')}
                           onCreateListing={() => setTab('add')}
+                          onCopyCode={(code) => {
+                            if (navigator.clipboard?.writeText) {
+                              void navigator.clipboard.writeText(code).catch(() => {});
+                            }
+                            window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.('light');
+                            push(`ID nusxalandi: ${code}`, 'success');
+                          }}
                           onClick={(clicked) => {
                             const full = listings.find((l) => l.id === clicked.id) || item;
                             setSelectedListing(full);
@@ -3211,6 +3209,17 @@ export default function WebAppMarketplace() {
                         <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
                       </WaButton>
                     )}
+                    <WaButton
+                      variant="softFull"
+                      onClick={() => {
+                        setSelectedListing(null);
+                        setTab('add');
+                      }}
+                      className="w-full whitespace-nowrap"
+                    >
+                      <PlusCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                      <span className="whitespace-nowrap">E’lon berish</span>
+                    </WaButton>
                     <div className="flex items-center gap-2">
                       {garantUrl ? (
                         <WaButton

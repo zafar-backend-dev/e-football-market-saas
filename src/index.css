@@ -29,39 +29,39 @@
     --ca-radius-card: 16px;
     --ca-radius-control: 10px;
 
-    /* WebApp Marketplace tokens — Stitch v3 (Light) */
-    --wa-bg: #f7f8fa;
+    /* WebApp Marketplace tokens — Zafar Bot Design System (Stitch, Light) */
+    --wa-bg: #f6fbf5;
     --wa-bg-elevated: #ffffff;
-    --wa-surface: #f1f5f9;
-    --wa-surface-subtle: #f1f5f9;
+    --wa-surface: #ebefea;
+    --wa-surface-subtle: #f0f5f0;
     --wa-card: #ffffff;
-    --wa-card-hover: #f9fafb;
-    --wa-card-gradient: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+    --wa-card-hover: #f6fbf5;
+    --wa-card-gradient: linear-gradient(180deg, #ffffff 0%, #ffffff 100%);
     --wa-elevated: #ffffff;
-    --wa-border: rgba(15, 23, 42, 0.08);
-    --wa-border-strong: rgba(15, 23, 42, 0.14);
-    --wa-border-subtle: rgba(15, 23, 42, 0.06);
-    --wa-text-primary: #0f172a;
-    --wa-text-secondary: #475569;
-    --wa-text-muted: #64748b;
-    --wa-accent: #10b981;
-    --wa-accent-strong: #059669;
+    --wa-border: #bdc9c1;
+    --wa-border-strong: #6e7a73;
+    --wa-border-subtle: rgba(110, 122, 115, 0.25);
+    --wa-text-primary: #181d1a;
+    --wa-text-secondary: #3e4943;
+    --wa-text-muted: #6e7a73;
+    --wa-accent: #005d42;
+    --wa-accent-strong: #047857;
     --wa-accent-fg: #ffffff;
-    --wa-accent-soft: rgba(16, 185, 129, 0.12);
-    --wa-accent-soft-text: #047857;
-    --wa-indigo: #4f46e5;
-    --wa-indigo-hover: #4338ca;
+    --wa-accent-soft: #e6f7f0;
+    --wa-accent-soft-text: #00513a;
+    --wa-indigo: #4b41e1;
+    --wa-indigo-hover: #3626ce;
     --wa-indigo-fg: #ffffff;
-    --wa-indigo-soft: rgba(79, 70, 229, 0.1);
-    --wa-indigo-soft-text: #3730a3;
-    --wa-blue: #4f46e5;
-    --wa-danger: #dc2626;
+    --wa-indigo-soft: #eef0ff;
+    --wa-indigo-soft-text: #3323cc;
+    --wa-blue: #4b41e1;
+    --wa-danger: #ba1a1a;
     --wa-warning: #d97706;
-    --wa-glass: rgba(255, 255, 255, 0.95);
-    --wa-shadow-card: 0 4px 16px -6px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
-    --wa-shadow-elevated: 0 12px 32px -4px rgba(15, 23, 42, 0.12);
-    --wa-radius-card: 20px;
-    --wa-radius-control: 12px;
+    --wa-glass: rgba(255, 255, 255, 0.96);
+    --wa-shadow-card: 0 8px 24px -6px rgba(0, 93, 66, 0.08);
+    --wa-shadow-elevated: 0 12px 28px -6px rgba(0, 93, 66, 0.14);
+    --wa-radius-card: 24px;
+    --wa-radius-control: 16px;
 
     /* Dual-theme Hero Banner (Light — Stitch v3 Sports-Fintech) */
     --wa-banner-image: url('/assets/webapp/banner-light.webp');
@@ -97,70 +97,70 @@
     --wa-status-danger-text: #b91c1c;
     --wa-status-danger-border: rgba(239, 68, 68, 0.3);
 
-    /* Type tokens (Light — Emerald SELL / Royal Indigo BUY) */
-    --wa-type-sell: #10b981;
-    --wa-type-sell-bg: #10b981;
+    /* Type tokens (Light — Deep Emerald SELL / Vibrant Indigo BUY) */
+    --wa-type-sell: #005d42;
+    --wa-type-sell-bg: #005d42;
     --wa-type-sell-text: #ffffff;
-    --wa-type-sell-border: rgba(16, 185, 129, 0.28);
-    --wa-type-buy: #4f46e5;
-    --wa-type-buy-bg: #4f46e5;
+    --wa-type-sell-border: #005d42;
+    --wa-type-buy: #4b41e1;
+    --wa-type-buy-bg: #4b41e1;
     --wa-type-buy-text: #ffffff;
-    --wa-type-buy-border: rgba(79, 70, 229, 0.28);
+    --wa-type-buy-border: #4b41e1;
 
-    /* Filter chip tokens (Light — Stitch v3 rounded-full chips) */
+    /* Filter chip tokens (Light) */
     --wa-chip-bg: #ffffff;
-    --wa-chip-text: #475569;
-    --wa-chip-border: rgba(15, 23, 42, 0.08);
-    --wa-chip-active-bg: #10b981;
+    --wa-chip-text: #3e4943;
+    --wa-chip-border: #bdc9c1;
+    --wa-chip-active-bg: #005d42;
     --wa-chip-active-text: #ffffff;
-    --wa-chip-active-border: #10b981;
-    --wa-chip-buy-active-bg: #4f46e5;
+    --wa-chip-active-border: #005d42;
+    --wa-chip-buy-active-bg: #4b41e1;
     --wa-chip-buy-active-text: #ffffff;
-    --wa-chip-buy-active-border: #4f46e5;
-    --wa-chip-exchange-bg: rgba(16, 185, 129, 0.12);
-    --wa-chip-exchange-text: #047857;
-    --wa-chip-exchange-border: #10b981;
+    --wa-chip-buy-active-border: #4b41e1;
+    --wa-chip-exchange-bg: #e6f7f0;
+    --wa-chip-exchange-text: #00513a;
+    --wa-chip-exchange-border: #005d42;
 
     /* Placeholder tokens (Light) */
-    --wa-placeholder-buy-bg: linear-gradient(135deg, rgba(79, 70, 229, 0.12) 0%, #eef2ff 52%, #e0e7ff 100%);
-    --wa-placeholder-buy-icon-bg: rgba(79, 70, 229, 0.14);
-    --wa-placeholder-buy-icon: #3730a3;
-    --wa-placeholder-buy-text: #312e81;
-    --wa-placeholder-buy-subtext: #4338ca;
-    --wa-placeholder-sell-bg: linear-gradient(135deg, #f1f5f9 0%, #f8fafc 55%, rgba(16, 185, 129, 0.16) 100%);
-    --wa-placeholder-sell-icon-bg: rgba(15, 23, 42, 0.06);
-    --wa-placeholder-sell-icon: #475569;
-    --wa-placeholder-sell-text: #334155;
+    --wa-placeholder-buy-bg: linear-gradient(135deg, #eef0ff 0%, #e4e7ff 100%);
+    --wa-placeholder-buy-icon-bg: rgba(75, 65, 225, 0.12);
+    --wa-placeholder-buy-icon: #3323cc;
+    --wa-placeholder-buy-text: #3323cc;
+    --wa-placeholder-buy-subtext: #4b41e1;
+    --wa-placeholder-sell-bg: linear-gradient(135deg, #f0f5f0 0%, #e6f7f0 100%);
+    --wa-placeholder-sell-icon-bg: rgba(0, 93, 66, 0.1);
+    --wa-placeholder-sell-icon: #005d42;
+    --wa-placeholder-sell-text: #3e4943;
 
-    /* Bottom navigation tokens (Light — solid frosted 4-tab bar) */
-    --wa-nav-bg: rgba(255, 255, 255, 0.95);
-    --wa-nav-border: rgba(15, 23, 42, 0.08);
-    --wa-nav-active: #047857;
-    --wa-nav-active-bg: rgba(16, 185, 129, 0.12);
-    --wa-nav-inactive: #64748b;
-    --wa-nav-indicator: #059669;
+    /* Bottom navigation tokens (Light) */
+    --wa-nav-bg: rgba(255, 255, 255, 0.98);
+    --wa-nav-border: #bdc9c1;
+    --wa-nav-active: #00513a;
+    --wa-nav-active-bg: #e6f7f0;
+    --wa-nav-inactive: #3e4943;
+    --wa-nav-indicator: #005d42;
 
     /* Button tokens (Light) */
-    --wa-btn-primary-bg: #059669;
+    --wa-btn-primary-bg: #005d42;
     --wa-btn-primary-bg-hover: #047857;
     --wa-btn-primary-text: #ffffff;
     --wa-btn-outline-bg: #ffffff;
-    --wa-btn-outline-border: #cbd5e1;
-    --wa-btn-outline-text: #0f172a;
-    --wa-btn-soft-bg: #ecfdf5;
-    --wa-btn-soft-border: #a7f3d0;
-    --wa-btn-soft-text: #065f46;
-    --wa-btn-danger-bg: rgba(239, 68, 68, 0.1);
-    --wa-btn-danger-bg-hover: rgba(239, 68, 68, 0.18);
-    --wa-btn-danger-text: #b91c1c;
-    --wa-btn-danger-border: rgba(239, 68, 68, 0.25);
-    --wa-btn-secondary-bg: #f1f5f9;
-    --wa-btn-secondary-bg-hover: #e2e8f0;
-    --wa-btn-secondary-text: #0f172a;
-    --wa-btn-secondary-border: rgba(15, 23, 42, 0.08);
+    --wa-btn-outline-border: #bdc9c1;
+    --wa-btn-outline-text: #181d1a;
+    --wa-btn-soft-bg: #e6f7f0;
+    --wa-btn-soft-border: #bdc9c1;
+    --wa-btn-soft-text: #00513a;
+    --wa-btn-danger-bg: rgba(186, 26, 26, 0.1);
+    --wa-btn-danger-bg-hover: rgba(186, 26, 26, 0.18);
+    --wa-btn-danger-text: #93000a;
+    --wa-btn-danger-border: rgba(186, 26, 26, 0.25);
+    --wa-btn-secondary-bg: #f0f5f0;
+    --wa-btn-secondary-bg-hover: #e5e9e4;
+    --wa-btn-secondary-text: #181d1a;
+    --wa-btn-secondary-border: #bdc9c1;
 
     /* Horizontal scroll fade edge (Light) */
-    --wa-fade-bg: #f7f8fa;
+    --wa-fade-bg: #f6fbf5;
   }
 
   .dark {
@@ -178,37 +178,37 @@
     --ca-chart-grid: rgba(148, 163, 184, 0.12);
     --ca-chart-cursor: rgba(148, 163, 184, 0.08);
 
-    /* WebApp Marketplace tokens — Stitch v3 (Dark) */
-    --wa-bg: #05080f;
-    --wa-bg-elevated: #0b1220;
-    --wa-surface: #0b1220;
-    --wa-surface-subtle: #0b1220;
-    --wa-card: #121b2e;
-    --wa-card-hover: #17233b;
-    --wa-card-gradient: linear-gradient(165deg, #162138 0%, #0f172a 100%);
-    --wa-elevated: #17233b;
-    --wa-border: rgba(255, 255, 255, 0.08);
-    --wa-border-strong: rgba(255, 255, 255, 0.16);
-    --wa-border-subtle: rgba(148, 163, 184, 0.1);
-    --wa-text-primary: #f8fafc;
-    --wa-text-secondary: #cbd5e1;
-    --wa-text-muted: #94a3b8;
-    --wa-accent: #34d399;
-    --wa-accent-strong: #10b981;
-    --wa-accent-fg: #022c22;
-    --wa-accent-soft: rgba(52, 211, 153, 0.14);
-    --wa-accent-soft-text: #6ee7b7;
-    --wa-indigo: #818cf8;
-    --wa-indigo-hover: #6366f1;
-    --wa-indigo-fg: #0f172a;
-    --wa-indigo-soft: rgba(129, 140, 248, 0.15);
-    --wa-indigo-soft-text: #c7d2fe;
-    --wa-blue: #818cf8;
-    --wa-danger: #f87171;
+    /* WebApp Marketplace tokens — Zafar Bot Design System (Stitch, Dark) */
+    --wa-bg: #101412;
+    --wa-bg-elevated: #181d1a;
+    --wa-surface: #1c211e;
+    --wa-surface-subtle: #1c211e;
+    --wa-card: #181d1a;
+    --wa-card-hover: #1c211e;
+    --wa-card-gradient: linear-gradient(180deg, #181d1a 0%, #181d1a 100%);
+    --wa-elevated: #181d1a;
+    --wa-border: #3e4943;
+    --wa-border-strong: #88938c;
+    --wa-border-subtle: rgba(136, 147, 140, 0.28);
+    --wa-text-primary: #dfe4df;
+    --wa-text-secondary: #bdc9c1;
+    --wa-text-muted: #88938c;
+    --wa-accent: #7bd8b1;
+    --wa-accent-strong: #047857;
+    --wa-accent-fg: #003827;
+    --wa-accent-soft: #262b28;
+    --wa-accent-soft-text: #7bd8b1;
+    --wa-indigo: #c3c0ff;
+    --wa-indigo-hover: #b3b1ff;
+    --wa-indigo-fg: #1d00a5;
+    --wa-indigo-soft: #3626ce;
+    --wa-indigo-soft-text: #b3b1ff;
+    --wa-blue: #c3c0ff;
+    --wa-danger: #ffb4ab;
     --wa-warning: #fbbf24;
-    --wa-glass: rgba(11, 18, 32, 0.95);
-    --wa-shadow-card: 0 8px 24px -10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    --wa-shadow-elevated: 0 16px 40px -6px rgba(0, 0, 0, 0.7);
+    --wa-glass: rgba(24, 29, 26, 0.96);
+    --wa-shadow-card: 0 8px 24px -8px rgba(0, 0, 0, 0.45);
+    --wa-shadow-elevated: 0 12px 28px -8px rgba(0, 0, 0, 0.6);
 
     /* Dual-theme Hero Banner (Dark — Stitch v3 Sports-Fintech) */
     --wa-banner-image: url('/assets/webapp/banner-dark.webp');
@@ -244,70 +244,70 @@
     --wa-status-danger-text: #fca5a5;
     --wa-status-danger-border: rgba(248, 113, 113, 0.36);
 
-    /* Type tokens (Dark — Emerald SELL / Indigo BUY) */
-    --wa-type-sell: #34d399;
-    --wa-type-sell-bg: #34d399;
-    --wa-type-sell-text: #022c22;
-    --wa-type-sell-border: rgba(52, 211, 153, 0.32);
-    --wa-type-buy: #818cf8;
-    --wa-type-buy-bg: #818cf8;
-    --wa-type-buy-text: #0f172a;
-    --wa-type-buy-border: rgba(129, 140, 248, 0.34);
+    /* Type tokens (Dark — Mint Primary SELL / Lavender Indigo BUY) */
+    --wa-type-sell: #7bd8b1;
+    --wa-type-sell-bg: #7bd8b1;
+    --wa-type-sell-text: #003827;
+    --wa-type-sell-border: #7bd8b1;
+    --wa-type-buy: #c3c0ff;
+    --wa-type-buy-bg: #c3c0ff;
+    --wa-type-buy-text: #1d00a5;
+    --wa-type-buy-border: #c3c0ff;
 
     /* Filter chip tokens (Dark) */
-    --wa-chip-bg: #121b2e;
-    --wa-chip-text: #cbd5e1;
-    --wa-chip-border: rgba(255, 255, 255, 0.08);
-    --wa-chip-active-bg: #34d399;
-    --wa-chip-active-text: #022c22;
-    --wa-chip-active-border: #34d399;
-    --wa-chip-buy-active-bg: #818cf8;
-    --wa-chip-buy-active-text: #0f172a;
-    --wa-chip-buy-active-border: #818cf8;
-    --wa-chip-exchange-bg: rgba(52, 211, 153, 0.16);
-    --wa-chip-exchange-text: #6ee7b7;
-    --wa-chip-exchange-border: #34d399;
+    --wa-chip-bg: #1c211e;
+    --wa-chip-text: #bdc9c1;
+    --wa-chip-border: #3e4943;
+    --wa-chip-active-bg: #7bd8b1;
+    --wa-chip-active-text: #003827;
+    --wa-chip-active-border: #7bd8b1;
+    --wa-chip-buy-active-bg: #c3c0ff;
+    --wa-chip-buy-active-text: #1d00a5;
+    --wa-chip-buy-active-border: #c3c0ff;
+    --wa-chip-exchange-bg: #262b28;
+    --wa-chip-exchange-text: #7bd8b1;
+    --wa-chip-exchange-border: #7bd8b1;
 
     /* Placeholder tokens (Dark) */
-    --wa-placeholder-buy-bg: linear-gradient(135deg, #0b1636 0%, #15214a 52%, #091020 100%);
-    --wa-placeholder-buy-icon-bg: rgba(129, 140, 248, 0.22);
-    --wa-placeholder-buy-icon: #c7d2fe;
-    --wa-placeholder-buy-text: #e0e7ff;
-    --wa-placeholder-buy-subtext: #a5b4fc;
-    --wa-placeholder-sell-bg: linear-gradient(135deg, #0b1220 0%, #121b2e 55%, #064e3b 100%);
-    --wa-placeholder-sell-icon-bg: rgba(255, 255, 255, 0.08);
-    --wa-placeholder-sell-icon: #cbd5e1;
-    --wa-placeholder-sell-text: #cbd5e1;
+    --wa-placeholder-buy-bg: linear-gradient(135deg, #1a1842 0%, #27225f 100%);
+    --wa-placeholder-buy-icon-bg: rgba(195, 192, 255, 0.16);
+    --wa-placeholder-buy-icon: #c3c0ff;
+    --wa-placeholder-buy-text: #dfe4df;
+    --wa-placeholder-buy-subtext: #b3b1ff;
+    --wa-placeholder-sell-bg: linear-gradient(135deg, #181d1a 0%, #1c211e 60%, #0d2b22 100%);
+    --wa-placeholder-sell-icon-bg: rgba(123, 216, 177, 0.12);
+    --wa-placeholder-sell-icon: #7bd8b1;
+    --wa-placeholder-sell-text: #bdc9c1;
 
-    /* Bottom navigation tokens (Dark — solid frosted 4-tab bar) */
-    --wa-nav-bg: rgba(11, 18, 32, 0.95);
-    --wa-nav-border: rgba(255, 255, 255, 0.08);
-    --wa-nav-active: #6ee7b7;
-    --wa-nav-active-bg: rgba(52, 211, 153, 0.14);
-    --wa-nav-inactive: #94a3b8;
-    --wa-nav-indicator: #10b981;
+    /* Bottom navigation tokens (Dark) */
+    --wa-nav-bg: rgba(24, 29, 26, 0.98);
+    --wa-nav-border: #3e4943;
+    --wa-nav-active: #7bd8b1;
+    --wa-nav-active-bg: #262b28;
+    --wa-nav-inactive: #bdc9c1;
+    --wa-nav-indicator: #7bd8b1;
 
     /* Button tokens (Dark) */
-    --wa-btn-primary-bg: #10b981;
-    --wa-btn-primary-bg-hover: #34d399;
-    --wa-btn-primary-text: #042f2e;
-    --wa-btn-outline-bg: transparent;
-    --wa-btn-outline-border: #334155;
-    --wa-btn-outline-text: #f8fafc;
-    --wa-btn-soft-bg: rgba(16, 185, 129, 0.14);
-    --wa-btn-soft-border: rgba(52, 211, 153, 0.45);
-    --wa-btn-soft-text: #6ee7b7;
-    --wa-btn-danger-bg: rgba(248, 113, 113, 0.15);
-    --wa-btn-danger-bg-hover: rgba(248, 113, 113, 0.25);
-    --wa-btn-danger-text: #fca5a5;
-    --wa-btn-danger-border: rgba(248, 113, 113, 0.32);
-    --wa-btn-secondary-bg: #0b1220;
-    --wa-btn-secondary-bg-hover: #17233b;
-    --wa-btn-secondary-text: #f1f5f9;
-    --wa-btn-secondary-border: rgba(255, 255, 255, 0.1);
+    --wa-btn-primary-bg: #7bd8b1;
+    --wa-btn-primary-bg-hover: #9ffdd3;
+    --wa-btn-primary-text: #003827;
+    --wa-btn-outline-bg: #1c211e;
+    --wa-btn-outline-border: #3e4943;
+    --wa-btn-outline-text: #dfe4df;
+    --wa-btn-soft-bg: #262b28;
+    --wa-btn-soft-border: #3e4943;
+    --wa-btn-soft-text: #7bd8b1;
+    --wa-btn-danger-bg: rgba(255, 180, 171, 0.15);
+    --wa-btn-danger-bg-hover: rgba(255, 180, 171, 0.25);
+    --wa-btn-danger-text: #ffb4ab;
+    --wa-btn-danger-border: rgba(255, 180, 171, 0.32);
+    --wa-btn-secondary-bg: #1c211e;
+    --wa-btn-secondary-bg-hover: #262b28;
+    --wa-btn-secondary-text: #dfe4df;
+    --wa-btn-secondary-border: #3e4943;
 
     /* Horizontal scroll fade edge (Dark) */
-    --wa-fade-bg: #05080f;
+    --wa-fade-bg: #101412;
   }
 
   html {
@@ -850,13 +850,53 @@
   animation: wa-fade-slide-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.wa-shell {
+  font-family: "Radio Canada Big", "DM Sans", system-ui, -apple-system, sans-serif;
+}
+
+.wa-shell h1,
+.wa-shell h2,
+.wa-shell h3,
+.wa-shell h4,
+.wa-shell .font-display {
+  font-family: "Wix Madefor Display", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+.wa-shell .font-mono {
+  font-family: "Red Hat Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+.wa-price-box {
+  background-color: var(--wa-surface-subtle);
+  border: 1px solid var(--wa-border);
+  border-radius: 16px;
+}
+
 @keyframes wa-status-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.68; }
 }
 
+@keyframes wa-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(0.92); }
+}
+
+@keyframes wa-spin-once {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
 .wa-status-pulse {
   animation: wa-status-pulse 1.8s ease-in-out infinite;
+}
+
+.wa-dot-pulse {
+  animation: wa-dot-pulse 2.2s ease-in-out infinite;
+}
+
+.wa-spin-once {
+  animation: wa-spin-once 550ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .wa-stagger > * {
@@ -961,6 +1001,8 @@
   .wa-animate-in,
   .wa-page-enter,
   .wa-status-pulse,
+  .wa-dot-pulse,
+  .wa-spin-once,
   .wa-stagger > *,
   .wa-skeleton,
   .wa-nav-active-pop {

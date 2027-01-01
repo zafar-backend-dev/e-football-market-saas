@@ -3,7 +3,7 @@ import {
   Check,
   Gamepad2,
   MessageCircle,
-  Plus,
+  PlusCircle,
   Repeat,
   Search,
   ShieldCheck,
@@ -156,19 +156,19 @@ export function MarketplaceCategoryFilter({
  */
 export function MarketplaceCardSkeleton() {
   return (
-    <WaCard className="p-4 flex flex-col gap-3" aria-hidden="true">
-      <div className="w-full aspect-[16/10] rounded-[14px] wa-skeleton" />
+    <WaCard className="p-5 flex flex-col gap-4" aria-hidden="true">
       <div className="flex items-center justify-between gap-2">
-        <div className="h-5 w-20 rounded-full wa-skeleton" />
-        <div className="h-4 w-24 rounded-md wa-skeleton" />
+        <div className="h-6 w-24 rounded-full wa-skeleton" />
+        <div className="h-6 w-28 rounded-full wa-skeleton" />
       </div>
-      <div className="h-5 w-3/4 rounded-lg wa-skeleton" />
-      <div className="h-6 w-2/5 rounded-lg wa-skeleton" />
-      <div className="grid grid-cols-2 gap-2 pt-2">
-        <div className="h-[46px] rounded-[12px] wa-skeleton" />
-        <div className="h-[46px] rounded-[12px] wa-skeleton" />
+      <div className="h-6 w-4/5 rounded-lg wa-skeleton" />
+      <div className="h-14 w-full rounded-[16px] wa-skeleton" />
+      <div className="flex items-center gap-2">
+        <div className="h-6 w-20 rounded-full wa-skeleton" />
+        <div className="h-6 w-24 rounded-full wa-skeleton" />
       </div>
-      <div className="h-[46px] w-full rounded-[12px] wa-skeleton" />
+      <div className="h-[46px] w-full rounded-[16px] wa-skeleton" />
+      <div className="h-[46px] w-full rounded-[16px] wa-skeleton" />
     </WaCard>
   );
 }
@@ -181,17 +181,17 @@ interface MarketplaceListingCardProps {
   onOpenExternal: (url: string) => void;
   onContactGarantFallback: () => void;
   onCreateListing: () => void;
+  onCopyCode?: (code: string) => void;
 }
 
 /**
- * Telegram Mini App mobil e’lon kartasi (360×800+, Light & Dark):
- * 1) Cover rasm 16:10 (yoki rasm yo‘q bo‘lsa toza placeholder — uploader YO‘Q)
- * 2) Tur belgisi (Sotish / Sotib olish) va e’lon kodi + «?»
- * 3) Sarlavha, narx (monospace), belgilar (Google, Game Center, Obmen mumkin) + «?»
- * 4) Pastki qism:
- *    - Sotish kartasida 3 ta majburiy tugma: «Sotuvchiga yozish», «Garantga yozish», «E’lon berish»
- *    - Sotib olish kartasida 2 ta to‘liq kenglikdagi tugma: «Sotib oluvchiga yozish», «Garant bilan bog‘lanish»
- *      («Yangi e’lon berish» Bozor hero qismida joylashadi)
+ * Telegram Mini App mobil e’lon kartasi — «Zafar Bot — Bozor» (Stitch, Light & Dark):
+ * - Sotib olish (BUY): rasmsiz toza tartib, indigo pill, nusxalanadigan ID,
+ *   sarlavha, ajratilgan narx qutisi («Narx:»), «PLATFORMA» bo‘limi, «Ayirboshlash mumkin»,
+ *   tugmalar tartibi: Sotib oluvchiga yozish -> E’lon berish -> Garant bilan bog‘lanish + «?».
+ * - Sotish (SELL): 16:10 rasm + 1/N hisoblagich, emerald pill, nusxalanadigan ID,
+ *   sarlavha, ajratilgan narx qutisi («Narx:»), chiplar («Obmen mumkin»),
+ *   tugmalar: Sotuvchiga yozish | Garantga yozish, pastda E’lon berish + «?».
  */
 export function MarketplaceListingCard({
   item,
@@ -201,6 +201,7 @@ export function MarketplaceListingCard({
   onOpenExternal,
   onContactGarantFallback,
   onCreateListing,
+  onCopyCode,
 }: MarketplaceListingCardProps) {
   const typeMeta = getListingTypeToken(item.type);
   const isBuy = typeMeta.isBuy;
@@ -219,165 +220,107 @@ export function MarketplaceListingCard({
     onOpenExternal(url);
   };
 
-  return (
-    <WaCard className="p-3.5 flex flex-col gap-3">
-      {/* 1. Cover rasm 16:10 (rasm yo‘q bo‘lsa toza placeholder — dashed yuklash zonasi YO‘Q) */}
-      <button
-        type="button"
-        onClick={() => onClick(item)}
-        aria-label={`${displayTitle} tafsilotini ochish`}
-        className={`wa-card-press relative aspect-[16/10] w-full overflow-hidden rounded-[14px] shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${typeMeta.placeholderClass}`}
-      >
-        {hasImages ? (
-          <ImageWithFallback
-            src={item.images[0]!}
-            alt={item.title}
-            className="wa-cover-img h-full w-full object-cover"
-          />
+  const handleCopyId = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (onCopyCode) {
+      onCopyCode(item.listingCode);
+      return;
+    }
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(item.listingCode).catch(() => {});
+    }
+  };
+
+  const priceDisplay = !isBuy && item.exchangeOnly ? 'Faqat obmen' : formatUzs(item.priceUzs);
+
+  const metaRow = (
+    <div className="flex items-center justify-between gap-2">
+      <WaStatusPill tone={isBuy ? 'buy' : 'sell'} className="px-3 py-1.5 text-[12px]">
+        {isBuy ? (
+          <ShoppingBag className="h-[14px] w-[14px] shrink-0" aria-hidden="true" />
         ) : (
-          <div className="h-full w-full flex flex-col items-center justify-center gap-2 px-4 text-center">
-            <span
-              className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
-                isBuy ? 'wa-placeholder-buy-icon' : 'wa-placeholder-sell-icon'
-              }`}
-            >
-              {isBuy ? (
-                <ShoppingBag className="h-6 w-6" aria-hidden="true" />
-              ) : (
-                <Gamepad2 className="h-6 w-6" aria-hidden="true" />
-              )}
-            </span>
-            <span
-              className={`text-[12px] font-semibold ${
-                isBuy ? 'wa-placeholder-buy-text' : 'wa-placeholder-sell-text'
-              }`}
-            >
-              {isBuy ? 'Rasm mavjud emas' : 'Rasm yuklanmagan'}
-            </span>
-          </div>
+          <Gamepad2 className="h-[14px] w-[14px] shrink-0" aria-hidden="true" />
         )}
+        {typeMeta.label}
+      </WaStatusPill>
 
-        {/* Bottom-right OVR & photo count overlay */}
-        {(item.teamStrength || (!isBuy && item.images.length > 0)) && (
-          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
-            {item.teamStrength ? (
-              <span className="rounded-full bg-[#05080f]/75 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
-                {item.teamStrength} OVR
-              </span>
-            ) : null}
-            {!isBuy && item.images.length > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#05080f]/75 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
-                <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
-                1 / {item.images.length}
-              </span>
-            )}
-          </div>
-        )}
-      </button>
-
-      {/* 2. Tur belgisi (Sotish / Sotib olish) va e’lon kodi + sibling «?» */}
-      <div className="flex items-center justify-between gap-2">
-        <WaStatusPill tone={isBuy ? 'buy' : 'sell'}>
-          {isBuy ? (
-            <ShoppingBag className="h-[13px] w-[13px] shrink-0" aria-hidden="true" />
-          ) : (
-            <Gamepad2 className="h-[13px] w-[13px] shrink-0" aria-hidden="true" />
-          )}
-          {typeMeta.label}
-        </WaStatusPill>
-
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="rounded-lg wa-subtle-surface border px-2 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--wa-text-secondary)] truncate">
-            {item.listingCode}
-          </span>
-          <WebAppHelpButton
-            title={WEBAPP_HELP_COPY.cardTypeCode.title}
-            description={WEBAPP_HELP_COPY.cardTypeCode.description}
-          />
-        </div>
+      <div className="flex items-center gap-1.5 min-w-0">
+        <button
+          type="button"
+          onClick={handleCopyId}
+          aria-label={`E’lon kodini nusxalash: ${item.listingCode}`}
+          className="wa-card-press rounded-full wa-subtle-surface border px-3 py-1 font-mono text-[11.5px] font-medium tabular-nums text-[var(--wa-text-secondary)] truncate transition-colors hover:border-[var(--wa-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wa-accent)]"
+        >
+          {item.listingCode}
+        </button>
+        <WebAppHelpButton
+          title={WEBAPP_HELP_COPY.cardTypeCode.title}
+          description={WEBAPP_HELP_COPY.cardTypeCode.description}
+        />
       </div>
+    </div>
+  );
 
-      {/* 3. Sarlavha, narx (monospace) va belgilar (Google, Game Center, Obmen mumkin) */}
-      <div className="flex flex-col gap-2 min-w-0">
+  const priceBox = (
+    <div className="wa-price-box px-4 py-3 flex items-baseline justify-between gap-2">
+      <span className="text-[13.5px] font-medium text-[var(--wa-text-secondary)] shrink-0">
+        Narx:
+      </span>
+      <span className="font-display text-[24px] font-bold leading-tight tracking-tight tabular-nums text-[var(--wa-accent)] text-right truncate">
+        {priceDisplay}
+      </span>
+    </div>
+  );
+
+  if (isBuy) {
+    return (
+      <WaCard className="p-5 flex flex-col gap-4 hover:-translate-y-0.5">
+        {metaRow}
+
         <button
           type="button"
           onClick={() => onClick(item)}
-          className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 rounded-lg"
+          className="flex flex-col gap-3 text-left rounded-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wa-accent)]"
         >
-          <h3 className="font-display text-[16px] font-bold leading-snug text-[var(--wa-text-primary)] line-clamp-2">
+          <h3 className="font-display text-[21px] font-bold leading-snug tracking-tight text-[var(--wa-text-primary)] line-clamp-2 text-balance">
             {displayTitle}
           </h3>
-          <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
-            {isBuy && (
-              <span className="text-[12px] font-medium text-[var(--wa-text-muted)]">Narx:</span>
-            )}
-            <span
-              className={`font-mono text-[20px] font-bold tracking-tight tabular-nums ${
-                isBuy ? 'text-[var(--wa-indigo-soft-text)]' : 'text-[var(--wa-accent-soft-text)]'
-              }`}
-            >
-              {!isBuy && item.exchangeOnly ? 'Faqat obmen' : formatUzs(item.priceUzs)}
-            </span>
-          </div>
+          {priceBox}
         </button>
 
-        {isBuy ? (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--wa-text-muted)]">
-              Platforma
-            </span>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                <WaChip tone={item.googleLinked ? 'indigo' : 'muted'}>
-                  {item.googleLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
-                  {item.googleLinked ? 'Google' : 'Google yo‘q'}
-                </WaChip>
-                <WaChip tone={item.gameCenterLinked ? 'indigo' : 'muted'}>
-                  {item.gameCenterLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
-                  {item.gameCenterLinked ? 'Game Center' : 'GC yo‘q'}
-                </WaChip>
-                {exchangeBadge && (
-                  <WaChip tone="emerald">
-                    <Repeat className="h-[12px] w-[12px]" aria-hidden="true" />
-                    Ayirboshlash mumkin
-                  </WaChip>
-                )}
-              </div>
-              <WebAppHelpButton
-                title={WEBAPP_HELP_COPY.cardAttributes.title}
-                description={WEBAPP_HELP_COPY.cardAttributes.description}
-              />
-            </div>
-          </div>
-        ) : (
+        <div className="flex flex-col gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--wa-text-secondary)]">
+            Platforma
+          </span>
+
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              <WaChip tone={item.googleLinked ? 'default' : 'muted'}>
-                {item.googleLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+              <WaChip tone={item.googleLinked ? 'indigo' : 'muted'} className="px-3 py-1.5 text-[12px]">
+                {item.googleLinked && <Check className="h-[13px] w-[13px]" aria-hidden="true" />}
                 {item.googleLinked ? 'Google' : 'Google yo‘q'}
               </WaChip>
-              <WaChip tone={item.gameCenterLinked ? 'default' : 'muted'}>
-                {item.gameCenterLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+              <WaChip tone={item.gameCenterLinked ? 'indigo' : 'muted'} className="px-3 py-1.5 text-[12px]">
+                {item.gameCenterLinked && <Check className="h-[13px] w-[13px]" aria-hidden="true" />}
                 {item.gameCenterLinked ? 'Game Center' : 'GC yo‘q'}
               </WaChip>
-              {exchangeBadge && (
-                <WaChip tone="emerald">
-                  <Repeat className="h-[12px] w-[12px]" aria-hidden="true" />
-                  {exchangeBadge}
-                </WaChip>
-              )}
             </div>
             <WebAppHelpButton
               title={WEBAPP_HELP_COPY.cardAttributes.title}
               description={WEBAPP_HELP_COPY.cardAttributes.description}
             />
           </div>
-        )}
-      </div>
 
-      {/* 4. Pastki qism: Sotib olish kartasida 2 ta keng bir qatorli tugma; Sotish kartasida 3 ta tugma */}
-      {isBuy ? (
-        <div className="pt-2.5 border-t border-[var(--wa-border)] flex flex-col gap-2">
+          {exchangeBadge && (
+            <div className="pt-0.5">
+              <WaChip tone="emerald" className="px-3 py-1.5 text-[12px]">
+                <Repeat className="h-[13px] w-[13px]" aria-hidden="true" />
+                Ayirboshlash mumkin
+              </WaChip>
+            </div>
+          )}
+        </div>
+
+        <footer className="flex flex-col gap-2 pt-1">
           {sellerUrl ? (
             <WaButton
               variant="primary"
@@ -387,7 +330,7 @@ export function MarketplaceListingCard({
               onClick={(e) => handleLinkClick(e, sellerUrl)}
               className="w-full min-w-0 whitespace-nowrap"
             >
-              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <MessageCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
               <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
             </WaButton>
           ) : (
@@ -396,10 +339,19 @@ export function MarketplaceListingCard({
               onClick={() => onClick(item)}
               className="w-full min-w-0 whitespace-nowrap"
             >
-              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <MessageCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
               <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
             </WaButton>
           )}
+
+          <WaButton
+            variant="softFull"
+            onClick={onCreateListing}
+            className="w-full min-w-0 whitespace-nowrap"
+          >
+            <PlusCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+            <span className="whitespace-nowrap">E’lon berish</span>
+          </WaButton>
 
           <div className="flex items-center gap-2">
             {garantUrl ? (
@@ -411,7 +363,7 @@ export function MarketplaceListingCard({
                 onClick={(e) => handleLinkClick(e, garantUrl)}
                 className="flex-1 min-w-0 whitespace-nowrap"
               >
-                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                 <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
               </WaButton>
             ) : (
@@ -420,7 +372,7 @@ export function MarketplaceListingCard({
                 onClick={onContactGarantFallback}
                 className="flex-1 min-w-0 whitespace-nowrap"
               >
-                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                 <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
               </WaButton>
             )}
@@ -429,73 +381,158 @@ export function MarketplaceListingCard({
               description={WEBAPP_HELP_COPY.buyCardActions.description}
             />
           </div>
-        </div>
-      ) : (
-        <div className="pt-2.5 border-t border-[var(--wa-border)] flex flex-col gap-2">
-          <div className="grid grid-cols-2 gap-2">
-            {sellerUrl ? (
-              <WaButton
-                variant="primary"
-                href={sellerUrl}
-                target="_blank"
-                rel="noreferrer"
-                onClick={(e) => handleLinkClick(e, sellerUrl)}
-                className="w-full min-w-0"
-              >
-                <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Sotuvchiga yozish</span>
-              </WaButton>
-            ) : (
-              <WaButton
-                variant="primary"
-                onClick={() => onClick(item)}
-                className="w-full min-w-0"
-              >
-                <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Sotuvchiga yozish</span>
-              </WaButton>
-            )}
+        </footer>
+      </WaCard>
+    );
+  }
 
-            {garantUrl ? (
-              <WaButton
-                variant="outline"
-                href={garantUrl}
-                target="_blank"
-                rel="noreferrer"
-                onClick={(e) => handleLinkClick(e, garantUrl)}
-                className="w-full min-w-0"
-              >
-                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Garantga yozish</span>
-              </WaButton>
-            ) : (
-              <WaButton
-                variant="outline"
-                onClick={onContactGarantFallback}
-                className="w-full min-w-0"
-              >
-                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">Garantga yozish</span>
-              </WaButton>
+  return (
+    <WaCard className="p-5 flex flex-col gap-4 hover:-translate-y-0.5">
+      {/* 1. Cover rasm 16:10 (rasm yo‘q bo‘lsa toza placeholder) */}
+      <button
+        type="button"
+        onClick={() => onClick(item)}
+        aria-label={`${displayTitle} tafsilotini ochish`}
+        className={`wa-card-press relative aspect-[16/10] w-full overflow-hidden rounded-[16px] border border-[var(--wa-border)] shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wa-accent)] ${typeMeta.placeholderClass}`}
+      >
+        {hasImages ? (
+          <ImageWithFallback
+            src={item.images[0]!}
+            alt={item.title}
+            className="wa-cover-img h-full w-full object-cover"
+          />
+        ) : (
+          <div className="h-full w-full flex flex-col items-center justify-center gap-2 px-4 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl wa-placeholder-sell-icon">
+              <Gamepad2 className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <span className="text-[12px] font-semibold wa-placeholder-sell-text">
+              Rasm yuklanmagan
+            </span>
+          </div>
+        )}
+
+        {(item.teamStrength || item.images.length > 0) && (
+          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+            {item.teamStrength ? (
+              <span className="rounded-full bg-[#181d1a]/85 dark:bg-[#313633]/90 backdrop-blur-sm px-2.5 py-1 font-mono text-[11px] font-medium leading-none tabular-nums text-[#edf2ed] shadow-sm">
+                {item.teamStrength} OVR
+              </span>
+            ) : null}
+            {item.images.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#181d1a]/85 dark:bg-[#313633]/90 backdrop-blur-sm px-2.5 py-1 font-mono text-[11px] font-medium leading-none tabular-nums text-[#edf2ed] shadow-sm">
+                <Camera className="h-3 w-3 opacity-90" aria-hidden="true" />
+                1 / {item.images.length}
+              </span>
             )}
           </div>
+        )}
+      </button>
 
-          <div className="flex items-center gap-2">
+      {/* 2. Tur belgisi va nusxalanadigan ID */}
+      {metaRow}
+
+      {/* 3. Sarlavha va ajratilgan Narx qutisi */}
+      <button
+        type="button"
+        onClick={() => onClick(item)}
+        className="flex flex-col gap-3 text-left rounded-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wa-accent)]"
+      >
+        <h3 className="font-display text-[17.5px] font-bold leading-snug tracking-tight text-[var(--wa-text-primary)] line-clamp-2 text-balance">
+          {displayTitle}
+        </h3>
+        {priceBox}
+      </button>
+
+      {/* 4. Platforma va Obmen chiplari + «?» */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <WaChip tone={item.googleLinked ? 'default' : 'muted'} className="px-3 py-1.5 text-[12px]">
+            {item.googleLinked && <Check className="h-[13px] w-[13px] text-[var(--wa-accent)]" aria-hidden="true" />}
+            {item.googleLinked ? 'Google' : 'Google yo‘q'}
+          </WaChip>
+          <WaChip tone={item.gameCenterLinked ? 'default' : 'muted'} className="px-3 py-1.5 text-[12px]">
+            {item.gameCenterLinked && <Check className="h-[13px] w-[13px] text-[var(--wa-accent)]" aria-hidden="true" />}
+            {item.gameCenterLinked ? 'Game Center' : 'GC yo‘q'}
+          </WaChip>
+          {exchangeBadge && (
+            <WaChip tone="emerald" className="px-3 py-1.5 text-[12px]">
+              <Repeat className="h-[13px] w-[13px]" aria-hidden="true" />
+              {exchangeBadge}
+            </WaChip>
+          )}
+        </div>
+        <WebAppHelpButton
+          title={WEBAPP_HELP_COPY.cardAttributes.title}
+          description={WEBAPP_HELP_COPY.cardAttributes.description}
+        />
+      </div>
+
+      {/* 5. Sotish kartasi tugmalari (o‘zgarmagan 3-tugmali tartib) */}
+      <footer className="flex flex-col gap-2 pt-1">
+        <div className="grid grid-cols-2 gap-2">
+          {sellerUrl ? (
             <WaButton
-              variant="softFull"
-              onClick={onCreateListing}
-              className="flex-1 min-w-0"
+              variant="primary"
+              href={sellerUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => handleLinkClick(e, sellerUrl)}
+              className="w-full min-w-0 px-2.5 text-[12.5px]"
             >
-              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>E’lon berish</span>
+              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Sotuvchiga yozish</span>
             </WaButton>
-            <WebAppHelpButton
-              title={WEBAPP_HELP_COPY.cardActions.title}
-              description={WEBAPP_HELP_COPY.cardActions.description}
-            />
-          </div>
+          ) : (
+            <WaButton
+              variant="primary"
+              onClick={() => onClick(item)}
+              className="w-full min-w-0 px-2.5 text-[12.5px]"
+            >
+              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Sotuvchiga yozish</span>
+            </WaButton>
+          )}
+
+          {garantUrl ? (
+            <WaButton
+              variant="outline"
+              href={garantUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => handleLinkClick(e, garantUrl)}
+              className="w-full min-w-0 px-2.5 text-[12.5px]"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Garantga yozish</span>
+            </WaButton>
+          ) : (
+            <WaButton
+              variant="outline"
+              onClick={onContactGarantFallback}
+              className="w-full min-w-0 px-2.5 text-[12.5px]"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Garantga yozish</span>
+            </WaButton>
+          )}
         </div>
-      )}
+
+        <div className="flex items-center gap-2">
+          <WaButton
+            variant="softFull"
+            onClick={onCreateListing}
+            className="flex-1 min-w-0"
+          >
+            <PlusCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+            <span>E’lon berish</span>
+          </WaButton>
+          <WebAppHelpButton
+            title={WEBAPP_HELP_COPY.cardActions.title}
+            description={WEBAPP_HELP_COPY.cardActions.description}
+          />
+        </div>
+      </footer>
     </WaCard>
   );
 }
@@ -523,9 +560,9 @@ export function MarketplaceBottomNavigation({
   return (
     <nav
       aria-label="Asosiy navigatsiya"
-      className="wa-glass fixed bottom-0 inset-x-0 z-30 border-t border-[var(--wa-border)] pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))]"
+      className="fixed bottom-0 inset-x-0 z-30 bg-[var(--wa-nav-bg)] border-t border-[var(--wa-nav-border)] pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))]"
     >
-      <div className={`max-w-md mx-auto grid ${gridColsClass} h-16 items-center px-2`}>
+      <div className={`max-w-md mx-auto grid ${gridColsClass} gap-1 px-3 py-2`}>
         {items.map(({ key, label, Icon, badgeCount }) => {
           const active = activeTab === key;
           return (
@@ -534,16 +571,16 @@ export function MarketplaceBottomNavigation({
               type="button"
               onClick={() => onSelect(key)}
               aria-current={active ? 'page' : undefined}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/45 ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-2 rounded-[16px] transition-all duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--wa-accent)] ${
                 active
                   ? 'wa-brand-soft font-semibold'
-                  : 'text-[var(--wa-text-muted)] font-medium hover:text-[var(--wa-text-primary)]'
+                  : 'text-[var(--wa-nav-inactive)] font-medium hover:bg-[var(--wa-surface-subtle)]'
               }`}
             >
               <span className={`relative inline-flex items-center justify-center ${active ? 'wa-nav-active-pop' : ''}`}>
-                <Icon className="h-[21px] w-[21px]" strokeWidth={active ? 2.2 : 1.8} />
+                <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.2 : 1.8} />
                 {typeof badgeCount === 'number' && badgeCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-[9px] font-mono font-bold leading-none text-white flex items-center justify-center tabular-nums shadow-sm">
+                  <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full wa-brand-pill text-[9px] font-mono font-bold leading-none flex items-center justify-center tabular-nums shadow-sm">
                     {badgeCount > 9 ? '9+' : badgeCount}
                   </span>
                 )}

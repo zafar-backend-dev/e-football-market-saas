@@ -9,7 +9,7 @@ export interface WaCardProps {
 
 /**
  * WaCard — Telegram Mini App uchun yagona asosiy karta komponenti.
- * Radius: 20px, Light/Dark tokenli yuza va soya, bosilganda scale(0.97).
+ * Radius: 24px (--wa-radius-card), Light/Dark mint-tinted tokenli yuza va soya.
  */
 export function WaCard({ children, interactive = false, className = '' }: WaCardProps) {
   return (
@@ -63,7 +63,7 @@ export function WaButton(props: WaButtonProps) {
     ...rest
   } = props;
 
-  const baseClass = `wa-btn wa-btn-sheen min-h-[46px] rounded-[12px] px-2.5 py-2 inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold leading-tight text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 disabled:opacity-60 ${
+  const baseClass = `wa-btn wa-btn-sheen min-h-[46px] rounded-[16px] px-3 py-2.5 inline-flex items-center justify-center gap-1.5 text-[13.5px] font-semibold leading-tight text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wa-accent)] disabled:opacity-60 ${
     WA_BUTTON_VARIANT_CLASS[variant]
   } ${fullWidth ? 'w-full' : ''} ${className}`;
 
