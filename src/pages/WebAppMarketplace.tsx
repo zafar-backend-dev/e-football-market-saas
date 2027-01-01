@@ -1774,7 +1774,7 @@ export default function WebAppMarketplace() {
             ? 'pb-[max(1.5rem,env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]'
             : tab === 'add'
               ? 'pb-[calc(6.5rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))]'
-              : 'pb-[calc(5.75rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))]'
+              : 'pb-[calc(6.25rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))]'
         }`}
       >
         {/* Stitch Zafar Bot — Bozor Sticky App Header */}
@@ -3087,7 +3087,7 @@ export default function WebAppMarketplace() {
           )}
         </main>
 
-        {/* Exact Stitch v3 4-Tab Bottom Navigation — visible on ALL widths, hidden only on add & payment */}
+        {/* 5-Tab Bottom Navigation with elevated center + E’lon berish button — visible on ALL widths, hidden only on add & payment */}
         {showBottomNav && (
           <MarketplaceBottomNavigation
             activeTab={tab}
@@ -3095,6 +3095,7 @@ export default function WebAppMarketplace() {
             items={[
               { key: 'home', label: 'Bozor', Icon: Store },
               { key: 'mine', label: 'Mening', Icon: FolderOpen, badgeCount: readyToSubmitCount },
+              { key: 'add', label: 'E’lon', Icon: Plus },
               { key: 'balance', label: 'Balans', Icon: Wallet },
               { key: 'admins', label: 'Garant', Icon: ShieldCheck },
             ]}

@@ -261,3 +261,7 @@
 2. **Header va Tugmalar (`src/pages/WebAppMarketplace.tsx`, `src/components/webapp/MarketplaceCards.tsx`)**: Brend ikonkasi `w-10 h-10`, balans pill `px-3 py-1.5`, mavzu tugmasi kalkulyator bilan birxillashtirildi; footer `?` tugmalari `h-11 w-11` ga tenglashtirildi; 360px ekranda `Garant bilan bog‘lanish` sig‘ishi uchun `px-2.5 text-[13px]` berildi.
 3. **Token birxilligi (`src/components/webapp/WebAppHelpButton.tsx`, `src/components/webapp/wa-primitives.tsx`)**: `WebAppHelpButton` va uning modali eski `slate`/`emerald` klasslardan `--wa-*` Stitch tokenlariga o‘tkazildi; `WaChip` soft pilllari toza bordersiz Stitch ko‘rinishiga keltirildi.
 4. **Tekshiruv & Tozalash**: Vaqtinchalik `.stitch_audit/` o‘chirildi; Stitch API kaliti loyihaga kiritilmadi.
+
+## v2.35.2 — Pastki navigatsiyaga markaziy `+` (`E’lon`) tugmasi qo‘shildi (2027-01-01)
+1. **5-tab Bottom Nav (`src/components/webapp/MarketplaceCards.tsx`, `src/pages/WebAppMarketplace.tsx`)**: Foydalanuvchi so‘roviga ko‘ra `Bozor` | `Mening` | markaziy ko‘tarilgan dumaloq **`+` `E’lon`** | `Balans` | `Garant` tartibiga o‘tkazildi (`aria-label="E’lon berish"`, `wa-brand-pill`, `wa-btn-sheen`, `border-4 border-[var(--wa-nav-bg)]`).
+2. **Scroll xavfsizligi**: Ko‘tarilgan `+` tugma ostidagi kontent bilan to‘qnashmasligi uchun pastki bo‘shliq `pb-[calc(6.25rem+...)]` ga kengaytirildi.
