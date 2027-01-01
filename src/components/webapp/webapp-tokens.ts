@@ -161,6 +161,11 @@ export const WEBAPP_HELP_COPY = {
     description:
       '«Sotuvchiga yozish» — e’lon egasi bilan bevosita bog‘lanish. «Garantga yozish» — rasmiy garant orqali xavfsiz savdo. «E’lon berish» — yangi e’lon yaratish oynasini ochadi.',
   },
+  buyCardActions: {
+    title: 'Sotib olish e’lonidagi amallar',
+    description:
+      '«Sotib oluvchiga yozish» — so‘rov egasi bilan bevosita bog‘lanish. «Garant bilan bog‘lanish» — rasmiy garant orqali xavfsiz kelishuv. Yangi e’lonni Bozor tepasidagi tugmadan yarating.',
+  },
   freeListing: {
     title: 'Bepul e’lon joylash',
     description:

@@ -48,7 +48,7 @@ interface MarketplaceSearchProps {
 export function MarketplaceSearch({
   value,
   onChange,
-  placeholder = 'O‘yinchi, OVR yoki kod...',
+  placeholder = 'O‘yinchi ID yoki kod...',
 }: MarketplaceSearchProps) {
   return (
     <div className="relative flex-1 min-w-0 flex items-center">
@@ -188,10 +188,10 @@ interface MarketplaceListingCardProps {
  * 1) Cover rasm 16:10 (yoki rasm yo‘q bo‘lsa toza placeholder — uploader YO‘Q)
  * 2) Tur belgisi (Sotish / Sotib olish) va e’lon kodi + «?»
  * 3) Sarlavha, narx (monospace), belgilar (Google, Game Center, Obmen mumkin) + «?»
- * 4) Pastki qismda HAR DOIM ko‘rinadigan 3 ta majburiy tugma (≥46px, bir xil 12px radius):
- *    - «Sotuvchiga yozish» (to‘ldirilgan asosiy, yarim kenglik)
- *    - «Garantga yozish» (kontur ikkilamchi, yarim kenglik)
- *    - «E’lon berish» (pastki qatorda to‘liq kenglik) + sibling «?»
+ * 4) Pastki qism:
+ *    - Sotish kartasida 3 ta majburiy tugma: «Sotuvchiga yozish», «Garantga yozish», «E’lon berish»
+ *    - Sotib olish kartasida 2 ta to‘liq kenglikdagi tugma: «Sotib oluvchiga yozish», «Garant bilan bog‘lanish»
+ *      («Yangi e’lon berish» Bozor hero qismida joylashadi)
  */
 export function MarketplaceListingCard({
   item,
@@ -252,7 +252,7 @@ export function MarketplaceListingCard({
                 isBuy ? 'wa-placeholder-buy-text' : 'wa-placeholder-sell-text'
               }`}
             >
-              {isBuy ? 'Rasm mavjud emas · So‘rov' : 'Rasm yuklanmagan'}
+              {isBuy ? 'Rasm mavjud emas' : 'Rasm yuklanmagan'}
             </span>
           </div>
         )}
@@ -309,7 +309,7 @@ export function MarketplaceListingCard({
           </h3>
           <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
             {isBuy && (
-              <span className="text-[12px] font-medium text-[var(--wa-text-muted)]">Budjet:</span>
+              <span className="text-[12px] font-medium text-[var(--wa-text-muted)]">Narx:</span>
             )}
             <span
               className={`font-mono text-[20px] font-bold tracking-tight tabular-nums ${
@@ -321,33 +321,63 @@ export function MarketplaceListingCard({
           </div>
         </button>
 
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <WaChip tone={item.googleLinked ? (isBuy ? 'indigo' : 'default') : 'muted'}>
-              {item.googleLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
-              {item.googleLinked ? 'Google' : 'Google yo‘q'}
-            </WaChip>
-            <WaChip tone={item.gameCenterLinked ? (isBuy ? 'indigo' : 'default') : 'muted'}>
-              {item.gameCenterLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
-              {item.gameCenterLinked ? 'Game Center' : 'GC yo‘q'}
-            </WaChip>
-            {exchangeBadge && (
-              <WaChip tone="emerald">
-                <Repeat className="h-[12px] w-[12px]" aria-hidden="true" />
-                {exchangeBadge}
-              </WaChip>
-            )}
+        {isBuy ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--wa-text-muted)]">
+              Platforma
+            </span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <WaChip tone={item.googleLinked ? 'indigo' : 'muted'}>
+                  {item.googleLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+                  {item.googleLinked ? 'Google' : 'Google yo‘q'}
+                </WaChip>
+                <WaChip tone={item.gameCenterLinked ? 'indigo' : 'muted'}>
+                  {item.gameCenterLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+                  {item.gameCenterLinked ? 'Game Center' : 'GC yo‘q'}
+                </WaChip>
+                {exchangeBadge && (
+                  <WaChip tone="emerald">
+                    <Repeat className="h-[12px] w-[12px]" aria-hidden="true" />
+                    Ayirboshlash mumkin
+                  </WaChip>
+                )}
+              </div>
+              <WebAppHelpButton
+                title={WEBAPP_HELP_COPY.cardAttributes.title}
+                description={WEBAPP_HELP_COPY.cardAttributes.description}
+              />
+            </div>
           </div>
-          <WebAppHelpButton
-            title={WEBAPP_HELP_COPY.cardAttributes.title}
-            description={WEBAPP_HELP_COPY.cardAttributes.description}
-          />
-        </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <WaChip tone={item.googleLinked ? 'default' : 'muted'}>
+                {item.googleLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+                {item.googleLinked ? 'Google' : 'Google yo‘q'}
+              </WaChip>
+              <WaChip tone={item.gameCenterLinked ? 'default' : 'muted'}>
+                {item.gameCenterLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+                {item.gameCenterLinked ? 'Game Center' : 'GC yo‘q'}
+              </WaChip>
+              {exchangeBadge && (
+                <WaChip tone="emerald">
+                  <Repeat className="h-[12px] w-[12px]" aria-hidden="true" />
+                  {exchangeBadge}
+                </WaChip>
+              )}
+            </div>
+            <WebAppHelpButton
+              title={WEBAPP_HELP_COPY.cardAttributes.title}
+              description={WEBAPP_HELP_COPY.cardAttributes.description}
+            />
+          </div>
+        )}
       </div>
 
-      {/* 4. Pastki qism: HAR DOIM KO‘RINADIGAN 3 TA MAJBURIY TUGMA (hech qachon yashirilmaydi/chiqmaydi) */}
-      <div className="pt-2.5 border-t border-[var(--wa-border)] flex flex-col gap-2">
-        <div className="grid grid-cols-2 gap-2">
+      {/* 4. Pastki qism: Sotib olish kartasida 2 ta keng bir qatorli tugma; Sotish kartasida 3 ta tugma */}
+      {isBuy ? (
+        <div className="pt-2.5 border-t border-[var(--wa-border)] flex flex-col gap-2">
           {sellerUrl ? (
             <WaButton
               variant="primary"
@@ -355,61 +385,117 @@ export function MarketplaceListingCard({
               target="_blank"
               rel="noreferrer"
               onClick={(e) => handleLinkClick(e, sellerUrl)}
-              className="w-full min-w-0"
+              className="w-full min-w-0 whitespace-nowrap"
             >
               <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Sotuvchiga yozish</span>
+              <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
             </WaButton>
           ) : (
             <WaButton
               variant="primary"
               onClick={() => onClick(item)}
-              className="w-full min-w-0"
+              className="w-full min-w-0 whitespace-nowrap"
             >
               <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Sotuvchiga yozish</span>
+              <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
             </WaButton>
           )}
 
-          {garantUrl ? (
-            <WaButton
-              variant="outline"
-              href={garantUrl}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(e) => handleLinkClick(e, garantUrl)}
-              className="w-full min-w-0"
-            >
-              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Garantga yozish</span>
-            </WaButton>
-          ) : (
-            <WaButton
-              variant="outline"
-              onClick={onContactGarantFallback}
-              className="w-full min-w-0"
-            >
-              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Garantga yozish</span>
-            </WaButton>
-          )}
+          <div className="flex items-center gap-2">
+            {garantUrl ? (
+              <WaButton
+                variant="outline"
+                href={garantUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => handleLinkClick(e, garantUrl)}
+                className="flex-1 min-w-0 whitespace-nowrap"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
+              </WaButton>
+            ) : (
+              <WaButton
+                variant="outline"
+                onClick={onContactGarantFallback}
+                className="flex-1 min-w-0 whitespace-nowrap"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
+              </WaButton>
+            )}
+            <WebAppHelpButton
+              title={WEBAPP_HELP_COPY.buyCardActions.title}
+              description={WEBAPP_HELP_COPY.buyCardActions.description}
+            />
+          </div>
         </div>
+      ) : (
+        <div className="pt-2.5 border-t border-[var(--wa-border)] flex flex-col gap-2">
+          <div className="grid grid-cols-2 gap-2">
+            {sellerUrl ? (
+              <WaButton
+                variant="primary"
+                href={sellerUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => handleLinkClick(e, sellerUrl)}
+                className="w-full min-w-0"
+              >
+                <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Sotuvchiga yozish</span>
+              </WaButton>
+            ) : (
+              <WaButton
+                variant="primary"
+                onClick={() => onClick(item)}
+                className="w-full min-w-0"
+              >
+                <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Sotuvchiga yozish</span>
+              </WaButton>
+            )}
 
-        <div className="flex items-center gap-2">
-          <WaButton
-            variant="softFull"
-            onClick={onCreateListing}
-            className="flex-1 min-w-0"
-          >
-            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>E’lon berish</span>
-          </WaButton>
-          <WebAppHelpButton
-            title={WEBAPP_HELP_COPY.cardActions.title}
-            description={WEBAPP_HELP_COPY.cardActions.description}
-          />
+            {garantUrl ? (
+              <WaButton
+                variant="outline"
+                href={garantUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => handleLinkClick(e, garantUrl)}
+                className="w-full min-w-0"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Garantga yozish</span>
+              </WaButton>
+            ) : (
+              <WaButton
+                variant="outline"
+                onClick={onContactGarantFallback}
+                className="w-full min-w-0"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Garantga yozish</span>
+              </WaButton>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <WaButton
+              variant="softFull"
+              onClick={onCreateListing}
+              className="flex-1 min-w-0"
+            >
+              <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>E’lon berish</span>
+            </WaButton>
+            <WebAppHelpButton
+              title={WEBAPP_HELP_COPY.cardActions.title}
+              description={WEBAPP_HELP_COPY.cardActions.description}
+            />
+          </div>
         </div>
-      </div>
+      )}
     </WaCard>
   );
 }

@@ -86,6 +86,7 @@ import {
   PAYMENT_STATUS_LABEL,
   statusTextColor,
 } from '../lib/format.ts';
+import { validateListingTitle } from '../lib/listing-validation.ts';
 
 interface PublicTenant {
   id: number;
@@ -996,11 +997,30 @@ export default function WebAppMarketplace() {
     const isBuy = form.type === 'BUY';
     const trimmedDesc = form.description.trim();
     const trimmedTitle = form.title.trim();
-    if (!isBuy && trimmedTitle.length < 4) {
-      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
-      setAddMode('edit');
-      push('Sarlavha kamida 4 ta belgidan iborat bo‘lsin.', 'error');
-      return;
+    if (!isBuy) {
+      const titleCheck = validateListingTitle(trimmedTitle, {
+        required: true,
+        minLength: 4,
+        maxLength: 120,
+      });
+      if (!titleCheck.ok) {
+        window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
+        setAddMode('edit');
+        push(titleCheck.error, 'error');
+        return;
+      }
+    } else if (trimmedTitle.length > 0) {
+      const titleCheck = validateListingTitle(trimmedTitle, {
+        required: false,
+        minLength: 4,
+        maxLength: 120,
+      });
+      if (!titleCheck.ok) {
+        window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
+        setAddMode('edit');
+        push(titleCheck.error, 'error');
+        return;
+      }
     }
     if (isBuy && parsedFormPrice <= 0) {
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
@@ -1014,11 +1034,20 @@ export default function WebAppMarketplace() {
       push('Akkaunt narxini to‘g‘ri kiriting.', 'error');
       return;
     }
-    if (isBuy && trimmedDesc.length < 3) {
-      window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
-      setAddMode('edit');
-      push('Qanday akkaunt kerakligini kamida 3 ta belgi bilan yozing.', 'error');
-      return;
+    if (isBuy) {
+      const descCheck = validateListingTitle(trimmedDesc, {
+        required: true,
+        minLength: 4,
+        maxLength: 1500,
+        fieldLabel: 'Qidirilayotgan akkaunt tavsifi',
+        allowNewlines: true,
+      });
+      if (!descCheck.ok) {
+        window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('warning');
+        setAddMode('edit');
+        push(descCheck.error, 'error');
+        return;
+      }
     }
     const rawStrength = form.teamStrength.trim();
     if (rawStrength) {
@@ -1967,7 +1996,7 @@ export default function WebAppMarketplace() {
           {tab === 'home' && (
             <div className="flex flex-col gap-4 wa-page-enter">
               {/* Crisp Emerald Sports-Fintech Bot Hero Card (no blurry stadium photo) */}
-              <section className="wa-hero-v3 relative overflow-hidden p-4 flex items-center justify-between gap-3">
+              <section className="wa-hero-v3 relative overflow-hidden p-4 flex flex-col gap-3">
                 <div className="flex flex-col gap-1 z-10 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-100">
@@ -1980,14 +2009,14 @@ export default function WebAppMarketplace() {
                     {bootstrap?.settings?.marketplaceTitle || 'Xavfsiz akkaunt savdosi va obmen'}
                   </h1>
                 </div>
-                <div className="flex items-center gap-1.5 z-10 shrink-0">
+                <div className="flex items-center gap-2 z-10">
                   <button
                     type="button"
                     onClick={() => setTab('add')}
-                    className="wa-btn wa-btn-sheen bg-white text-emerald-900 hover:bg-emerald-50 px-3.5 py-2.5 inline-flex items-center gap-1 font-semibold text-[13px] shadow-sm whitespace-nowrap"
+                    className="wa-btn wa-btn-sheen w-full bg-white text-emerald-900 hover:bg-emerald-50 px-4 py-2.5 inline-flex items-center justify-center gap-1.5 font-semibold text-[14px] shadow-sm whitespace-nowrap"
                   >
                     <Plus className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                    <span>E’lon berish</span>
+                    <span>Yangi e’lon berish</span>
                   </button>
                 </div>
               </section>
@@ -1997,7 +2026,7 @@ export default function WebAppMarketplace() {
                 <MarketplaceSearch
                   value={search}
                   onChange={setSearch}
-                  placeholder="O‘yinchi, OVR yoki kod..."
+                  placeholder="O‘yinchi ID yoki kod..."
                 />
                 <WebAppHelpButton
                   title={WEBAPP_HELP_COPY.marketHeader.title}
@@ -3100,7 +3129,7 @@ export default function WebAppMarketplace() {
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <span className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                 {selectedListing.type === 'BUY'
-                  ? `Budjet: ${formatUzs(selectedListing.priceUzs)}`
+                  ? `Narx: ${formatUzs(selectedListing.priceUzs)}`
                   : selectedListing.exchangeOnly
                     ? 'Faqat obmen'
                     : formatUzs(selectedListing.priceUzs)}
@@ -3111,10 +3140,16 @@ export default function WebAppMarketplace() {
               {selectedListing.type === 'BUY'
                 ? [
                     selectedListing.teamStrength ? `OVR ≥ ${selectedListing.teamStrength}` : null,
-                    selectedListing.googleLinked ? 'Google kerak' : 'Google: farqi yo‘q',
-                    selectedListing.gameCenterLinked ? 'GC kerak' : 'GC: farqi yo‘q',
+                    `Platforma: ${
+                      [
+                        selectedListing.googleLinked ? 'Google' : null,
+                        selectedListing.gameCenterLinked ? 'Game Center' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(', ') || 'Farqi yo‘q'
+                    }`,
                     getExchangeBadgeLabel(selectedListing, 'BUY')
-                      ? 'Obmen qabul qilinadi'
+                      ? 'Ayirboshlash mumkin'
                       : 'Faqat sotib olish',
                   ]
                     .filter(Boolean)
@@ -3146,6 +3181,71 @@ export default function WebAppMarketplace() {
             )}
             {(() => {
               const { sellerUrl, garantUrl } = getListingContactUrls(selectedListing);
+              const isBuyDetail = selectedListing.type === 'BUY';
+              if (isBuyDetail) {
+                return (
+                  <div className="pt-3 border-t border-[var(--wa-border)] flex flex-col gap-2">
+                    {sellerUrl ? (
+                      <WaButton
+                        variant="primary"
+                        href={sellerUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          openTelegramExternalUrl(sellerUrl);
+                        }}
+                        className="w-full whitespace-nowrap"
+                      >
+                        <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
+                      </WaButton>
+                    ) : (
+                      <WaButton
+                        variant="primary"
+                        onClick={() => {
+                          setSelectedListing(null);
+                          setTab('admins');
+                        }}
+                        className="w-full whitespace-nowrap"
+                      >
+                        <span className="whitespace-nowrap">Sotib oluvchiga yozish</span>
+                      </WaButton>
+                    )}
+                    <div className="flex items-center gap-2">
+                      {garantUrl ? (
+                        <WaButton
+                          variant="outline"
+                          href={garantUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            openTelegramExternalUrl(garantUrl);
+                          }}
+                          className="flex-1 whitespace-nowrap"
+                        >
+                          <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
+                        </WaButton>
+                      ) : (
+                        <WaButton
+                          variant="outline"
+                          onClick={() => {
+                            setSelectedListing(null);
+                            setTab('admins');
+                          }}
+                          className="flex-1 whitespace-nowrap"
+                        >
+                          <span className="whitespace-nowrap">Garant bilan bog‘lanish</span>
+                        </WaButton>
+                      )}
+                      <WebAppHelpButton
+                        title={WEBAPP_HELP_COPY.buyCardActions.title}
+                        description={WEBAPP_HELP_COPY.buyCardActions.description}
+                      />
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div className="pt-3 border-t border-[var(--wa-border)] flex flex-col gap-2">
                   <div className="grid grid-cols-2 gap-2">

@@ -43,6 +43,7 @@ import {
   parseBooleanField,
   validateExchangeInput,
 } from '../lib/exchange.ts';
+import { validateListingTitle } from '../lib/listing-validation.ts';
 import {
   type AllowedImageMime,
   getListingImagesMeta,
@@ -1005,17 +1006,44 @@ router.post('/webapp/:slug/listings', async (req, res) => {
   d.exchangeOnly = exchangeCheck.value.exchangeOnly;
 
   if (isBuy) {
-    if (d.description.trim().length < 3) {
-      res.status(400).json({ error: 'Qanday akkaunt kerakligini batafsil yozing (kamida 3 ta belgi).' });
+    const descCheck = validateListingTitle(d.description, {
+      required: true,
+      minLength: 4,
+      maxLength: 1500,
+      fieldLabel: 'Qidirilayotgan akkaunt tavsifi',
+      allowNewlines: true,
+    });
+    if (!descCheck.ok) {
+      res.status(400).json({ error: descCheck.error });
       return;
     }
-    if (d.title.trim().length < 4) {
-      const firstLine = d.description.trim().split('\n')[0]?.trim() || '';
+    d.description = descCheck.value;
+    if (d.title.trim().length > 0) {
+      const titleCheck = validateListingTitle(d.title, {
+        required: false,
+        minLength: 4,
+        maxLength: 120,
+      });
+      if (!titleCheck.ok) {
+        res.status(400).json({ error: titleCheck.error });
+        return;
+      }
+      d.title = titleCheck.value;
+    } else {
+      const firstLine = d.description.split('\n')[0]?.trim() || '';
       d.title = firstLine.length >= 4 ? `Akkaunt sotib olish — ${firstLine.slice(0, 60)}` : 'Akkaunt sotib olish';
     }
-  } else if (d.title.trim().length < 4) {
-    res.status(400).json({ error: 'Sarlavha kamida 4 ta belgi bo‘lsin.' });
-    return;
+  } else {
+    const titleCheck = validateListingTitle(d.title, {
+      required: true,
+      minLength: 4,
+      maxLength: 120,
+    });
+    if (!titleCheck.ok) {
+      res.status(400).json({ error: titleCheck.error });
+      return;
+    }
+    d.title = titleCheck.value;
   }
 
   const priceUzs = !isBuy && d.exchangeOnly ? 0 : normalizeUzsPrice(d.price);
@@ -1435,7 +1463,7 @@ router.put('/webapp/:slug/listings/:listingId', async (req, res) => {
     return;
   }
   const schema = z.object({
-    title: z.string().trim().min(4).max(120).optional(),
+    title: z.string().trim().max(120).optional(),
     price: z.union([z.string(), z.number()]).optional(),
     description: z.string().trim().max(1500).optional(),
     exchangeAllowed: z.boolean().optional(),
@@ -1463,9 +1491,31 @@ router.put('/webapp/:slug/listings/:listingId', async (req, res) => {
   }
   const d = parsed.data;
   const isBuy = existing.type === 'BUY';
-  if (isBuy && d.description !== undefined && d.description.trim().length < 3) {
-    res.status(400).json({ error: 'Qanday akkaunt kerakligini kamida 3 ta belgi bilan yozing.' });
-    return;
+  if (d.title !== undefined) {
+    const titleCheck = validateListingTitle(d.title, {
+      required: !isBuy,
+      minLength: 4,
+      maxLength: 120,
+    });
+    if (!titleCheck.ok) {
+      res.status(400).json({ error: titleCheck.error });
+      return;
+    }
+    d.title = titleCheck.value;
+  }
+  if (isBuy && d.description !== undefined) {
+    const descCheck = validateListingTitle(d.description, {
+      required: true,
+      minLength: 4,
+      maxLength: 1500,
+      fieldLabel: 'Qidirilayotgan akkaunt tavsifi',
+      allowNewlines: true,
+    });
+    if (!descCheck.ok) {
+      res.status(400).json({ error: descCheck.error });
+      return;
+    }
+    d.description = descCheck.value;
   }
 
   const candidateExchangeAllowed = d.exchangeAllowed ?? existing.exchangeAllowed;

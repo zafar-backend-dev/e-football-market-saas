@@ -239,4 +239,9 @@
 3. **`confirmListing` modali (`src/pages/WebAppMarketplace.tsx`)**: Sarlavha `E’lonni tasdiqlash` ga soddalashtirildi; alohida `WaStatusPill` + `#EF-...` kod va sibling `?` satri, 2 qatorli `.wa-free-card` (`Bepul e’lon` + kesilmagan `WaFreeBadge`), `Asosiy` belgili rasmlar, `--wa-*` tokenli xulosa (`Tur`, `Narx`, `Xizmat haqi`, `OVR`, `WaChip` belgilar) va bir qatorli `WaButton` tugmalar (`Bepul joylashtirish` / `Tasdiqlab yuborish`, `Tahrirlash`, `Bekor qilish`) joriy etildi.
 4. **`MyListingCard.tsx`**: Tasdiqlash tugmasi `Bepul tasdiqlash` / `Tasdiqlab yuborish` deb qisqartirilib 360px ekranda bir qatorga sig‘dirildi.
 
-
+## v2.34.0 — Bozor «Sotib olish» (`BUY`) kartasi o‘zbekcha matnlari, qidiruv va sarlavha validatsiyasi (2027-01-01)
+1. **Umumiy validator (`src/lib/listing-validation.ts`)**: `validateListingTitle` (o‘zbekcha lotin, diakritika/apostroflar, kirill, raqam, bo‘shliq, asosiy tinish belgilari, min 4 belgi va kamida 2 ta harf) yaratilib client (`src/pages/WebAppMarketplace.tsx`) va server (`src/routes/webapp.ts` `POST`/`PUT`) ga ulandi.
+2. **`BUY` kartasi (`src/components/webapp/MarketplaceCards.tsx`) va detal modali (`src/pages/WebAppMarketplace.tsx`)**: `Rasm mavjud emas`, `Narx:`, `Platforma`, `Ayirboshlash mumkin`, bir qatorli keng `Sotib oluvchiga yozish` va `Garant bilan bog‘lanish` tugmalari qo‘yildi; `E’lon berish` karta ichidan olib tashlanib `Bozor` hero bo‘limiga `Yangi e’lon berish` qilib chiqarildi.
+3. **Qidiruv & yordam matnlari**: `MarketplaceSearch` default va `WebAppMarketplace` placeholderi `O‘yinchi ID yoki kod...` ga o‘zgartirildi; `WEBAPP_HELP_COPY.buyCardActions` (`src/components/webapp/webapp-tokens.ts`) qo‘shildi.
+4. **Saqlanganlar**: `Sotish` (`SELL`) va `Obmen` kartalari/filtrlari (`src/lib/exchange.ts`), narx qiymati/formati (`formatUzs`), e’lon ID (`EF-...`), tugma harakatlari, balans va 4-tab navigatsiya o‘zgartirilmadi.
+5. **Ochiq masalalar**: `EF-72K88CA218` (`"Hzuwiwbs d. Sue su"`) test yozuvi jonli PostgreSQL da joylashgan (konteynerda DB ulanishi yo‘q) — egasi tasdig‘idan so‘ng tozalanishi kerak; real Android Telegram WebView (360px/412px) sinovi alohida qurilmada tasdiqlanadi.
