@@ -146,4 +146,19 @@ export const WEBAPP_HELP_COPY = {
     description:
       'Pastki panel orqali Bozor, Mening, Balans va Garant bo‘limlariga, yuqori tugmalar orqali esa Yangi e’lon va Narxlar bo‘limlariga tez o‘ting.',
   },
+  cardTypeCode: {
+    title: 'E’lon turi va kodi',
+    description:
+      '«Sotish» — akkaunt sotuvga qo‘yilgan, «Sotib olish» — xaridor qidirayotgan e’lon. Kodni qidiruvga yozib yoki garantga yuborib tez topishingiz mumkin.',
+  },
+  cardAttributes: {
+    title: 'Bog‘lanish va obmen belgilari',
+    description:
+      'Google va Game Center — akkaunt qaysi tizimga ulanganini ko‘rsatadi. «Obmen mumkin» bo‘lsa boshqa akkauntga almashtirish ham kelishiladi.',
+  },
+  cardActions: {
+    title: 'E’lon kartasidagi 3 ta amal',
+    description:
+      '«Sotuvchiga yozish» — e’lon egasi bilan bevosita bog‘lanish. «Garantga yozish» — rasmiy garant orqali xavfsiz savdo. «E’lon berish» — yangi e’lon yaratish oynasini ochadi.',
+  },
 } as const;

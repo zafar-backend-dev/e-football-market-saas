@@ -97,7 +97,9 @@ export function MyListingCard({
 
           {/* Status Pill (top-left) */}
           <span
-            className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none ${statusMeta.chipClass}`}
+            className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none ${statusMeta.chipClass} ${
+              statusMeta.tone === 'pending' || statusMeta.tone === 'waiting' ? 'wa-status-pulse' : ''
+            }`}
           >
             {statusMeta.label}
           </span>
@@ -123,7 +125,9 @@ export function MyListingCard({
         {isBuy ? (
           <div className="flex items-center justify-between gap-2">
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none ${statusMeta.chipClass}`}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none ${statusMeta.chipClass} ${
+                statusMeta.tone === 'pending' || statusMeta.tone === 'waiting' ? 'wa-status-pulse' : ''
+              }`}
             >
               {statusMeta.label}
             </span>

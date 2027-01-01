@@ -2,16 +2,21 @@ import {
   Camera,
   Check,
   Gamepad2,
+  MessageCircle,
+  Plus,
   Repeat,
   Search,
+  ShieldCheck,
   ShoppingBag,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { ImageWithFallback } from '../ui.tsx';
 import { getExchangeBadgeLabel } from '../../lib/exchange.ts';
-import { formatShortDate, formatUzs } from '../../lib/format.ts';
-import { getListingTypeToken } from './webapp-tokens.ts';
+import { formatUzs } from '../../lib/format.ts';
+import { getListingTypeToken, WEBAPP_HELP_COPY } from './webapp-tokens.ts';
+import { WebAppHelpButton } from './WebAppHelpButton.tsx';
+import { WaButton, WaCard, WaChip, WaStatusPill } from './wa-primitives.tsx';
 
 export type MarketplaceTabKey = 'home' | 'add' | 'mine' | 'balance' | 'admins' | 'prices' | 'payment';
 export type MarketplaceFilterType = 'ALL' | 'SELL' | 'BUY';
@@ -28,6 +33,7 @@ export interface MarketplaceCardListing {
   gameCenterLinked: boolean;
   teamStrength?: number | null;
   description: string;
+  ownerUsername?: string | null;
   status: string;
   createdAt: string;
   images: string[];
@@ -88,57 +94,59 @@ export function MarketplaceCategoryFilter({
   const isAllActive = filterType === 'ALL' && !onlyExchange;
 
   return (
-    <div
-      role="group"
-      aria-label="Kategoriyalar bo‘yicha filtrlash"
-      className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
-    >
-      <button
-        type="button"
-        aria-pressed={isAllActive}
-        onClick={() => {
-          onSelectFilterType('ALL');
-          if (onlyExchange) onToggleExchange();
-        }}
-        className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
-          isAllActive ? 'wa-chip-active shadow-sm' : 'wa-chip'
-        }`}
+    <div className="wa-scroll-fade-x">
+      <div
+        role="group"
+        aria-label="Kategoriyalar bo‘yicha filtrlash"
+        className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 pr-5"
       >
-        Barchasi
-      </button>
+        <button
+          type="button"
+          aria-pressed={isAllActive}
+          onClick={() => {
+            onSelectFilterType('ALL');
+            if (onlyExchange) onToggleExchange();
+          }}
+          className={`shrink-0 rounded-full px-3.5 py-2 text-[12.5px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+            isAllActive ? 'wa-chip-active shadow-xs' : 'wa-chip'
+          }`}
+        >
+          Barchasi
+        </button>
 
-      <button
-        type="button"
-        aria-pressed={filterType === 'SELL'}
-        onClick={() => onSelectFilterType(filterType === 'SELL' ? 'ALL' : 'SELL')}
-        className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
-          filterType === 'SELL' ? 'wa-chip-active shadow-sm' : 'wa-chip'
-        }`}
-      >
-        Sotish
-      </button>
+        <button
+          type="button"
+          aria-pressed={filterType === 'SELL'}
+          onClick={() => onSelectFilterType(filterType === 'SELL' ? 'ALL' : 'SELL')}
+          className={`shrink-0 rounded-full px-3.5 py-2 text-[12.5px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+            filterType === 'SELL' ? 'wa-chip-active shadow-xs' : 'wa-chip'
+          }`}
+        >
+          Sotish
+        </button>
 
-      <button
-        type="button"
-        aria-pressed={filterType === 'BUY'}
-        onClick={() => onSelectFilterType(filterType === 'BUY' ? 'ALL' : 'BUY')}
-        className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/45 ${
-          filterType === 'BUY' ? 'wa-chip-buy-active shadow-sm' : 'wa-chip'
-        }`}
-      >
-        Sotib olish
-      </button>
+        <button
+          type="button"
+          aria-pressed={filterType === 'BUY'}
+          onClick={() => onSelectFilterType(filterType === 'BUY' ? 'ALL' : 'BUY')}
+          className={`shrink-0 rounded-full px-3.5 py-2 text-[12.5px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/45 ${
+            filterType === 'BUY' ? 'wa-chip-buy-active shadow-xs' : 'wa-chip'
+          }`}
+        >
+          Sotib olish
+        </button>
 
-      <button
-        type="button"
-        aria-pressed={onlyExchange}
-        onClick={onToggleExchange}
-        className={`shrink-0 rounded-full px-4 py-2 text-[13px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
-          onlyExchange ? 'wa-chip-active shadow-sm' : 'wa-chip'
-        }`}
-      >
-        Obmen
-      </button>
+        <button
+          type="button"
+          aria-pressed={onlyExchange}
+          onClick={onToggleExchange}
+          className={`shrink-0 rounded-full px-3.5 py-2 text-[12.5px] font-semibold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+            onlyExchange ? 'wa-chip-active shadow-xs' : 'wa-chip'
+          }`}
+        >
+          Obmen
+        </button>
+      </div>
     </div>
   );
 }
@@ -148,177 +156,261 @@ export function MarketplaceCategoryFilter({
  */
 export function MarketplaceCardSkeleton() {
   return (
-    <div className="wa-card overflow-hidden p-4 flex flex-col gap-3" aria-hidden="true">
-      <div className="w-full aspect-[16/10] rounded-xl wa-skeleton" />
+    <WaCard className="p-4 flex flex-col gap-3" aria-hidden="true">
+      <div className="w-full aspect-[16/10] rounded-[14px] wa-skeleton" />
+      <div className="flex items-center justify-between gap-2">
+        <div className="h-5 w-20 rounded-full wa-skeleton" />
+        <div className="h-4 w-24 rounded-md wa-skeleton" />
+      </div>
       <div className="h-5 w-3/4 rounded-lg wa-skeleton" />
-      <div className="h-6 w-1/3 rounded-lg wa-skeleton" />
-    </div>
+      <div className="h-6 w-2/5 rounded-lg wa-skeleton" />
+      <div className="grid grid-cols-2 gap-2 pt-2">
+        <div className="h-[46px] rounded-[12px] wa-skeleton" />
+        <div className="h-[46px] rounded-[12px] wa-skeleton" />
+      </div>
+      <div className="h-[46px] w-full rounded-[12px] wa-skeleton" />
+    </WaCard>
   );
 }
 
 interface MarketplaceListingCardProps {
   item: MarketplaceCardListing;
+  sellerUrl: string;
+  garantUrl: string;
   onClick: (item: MarketplaceCardListing) => void;
+  onOpenExternal: (url: string) => void;
+  onContactGarantFallback: () => void;
+  onCreateListing: () => void;
 }
 
-export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCardProps) {
+/**
+ * Telegram Mini App mobil e’lon kartasi (360×800+, Light & Dark):
+ * 1) Cover rasm 16:10 (yoki rasm yo‘q bo‘lsa toza placeholder — uploader YO‘Q)
+ * 2) Tur belgisi (Sotish / Sotib olish) va e’lon kodi + «?»
+ * 3) Sarlavha, narx (monospace), belgilar (Google, Game Center, Obmen mumkin) + «?»
+ * 4) Pastki qismda HAR DOIM ko‘rinadigan 3 ta majburiy tugma (≥46px, bir xil 12px radius):
+ *    - «Sotuvchiga yozish» (to‘ldirilgan asosiy, yarim kenglik)
+ *    - «Garantga yozish» (kontur ikkilamchi, yarim kenglik)
+ *    - «E’lon berish» (pastki qatorda to‘liq kenglik) + sibling «?»
+ */
+export function MarketplaceListingCard({
+  item,
+  sellerUrl,
+  garantUrl,
+  onClick,
+  onOpenExternal,
+  onContactGarantFallback,
+  onCreateListing,
+}: MarketplaceListingCardProps) {
   const typeMeta = getListingTypeToken(item.type);
   const isBuy = typeMeta.isBuy;
   const hasImages = !isBuy && item.images.length > 0;
   const displayTitle = isBuy ? item.description || item.title : item.title;
   const exchangeBadge = getExchangeBadgeLabel(item, item.type);
-  const isExchangeOnly = !isBuy && item.exchangeOnly;
 
-  // Stitch v3 Buyer Request Card (Indigo accent, clean card without cover box)
-  if (isBuy) {
-    return (
+  const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    e.stopPropagation();
+    if (!url) {
+      e.preventDefault();
+      onContactGarantFallback();
+      return;
+    }
+    e.preventDefault();
+    onOpenExternal(url);
+  };
+
+  return (
+    <WaCard className="p-3.5 flex flex-col gap-3">
+      {/* 1. Cover rasm 16:10 (rasm yo‘q bo‘lsa toza placeholder — dashed yuklash zonasi YO‘Q) */}
       <button
         type="button"
         onClick={() => onClick(item)}
-        className="wa-card wa-card-interactive group w-full text-left p-4 flex flex-col gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
+        aria-label={`${displayTitle} tafsilotini ochish`}
+        className={`wa-card-press relative aspect-[16/10] w-full overflow-hidden rounded-[14px] shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${typeMeta.placeholderClass}`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="wa-indigo-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm">
-            <ShoppingBag className="h-[13px] w-[13px] shrink-0" aria-hidden="true" />
-            Sotib olish
-          </span>
-          {item.teamStrength ? (
-            <span className="wa-indigo-soft rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold leading-none tabular-nums">
-              {item.teamStrength}+ OVR
+        {hasImages ? (
+          <ImageWithFallback
+            src={item.images[0]!}
+            alt={item.title}
+            className="wa-cover-img h-full w-full object-cover"
+          />
+        ) : (
+          <div className="h-full w-full flex flex-col items-center justify-center gap-2 px-4 text-center">
+            <span
+              className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
+                isBuy ? 'wa-placeholder-buy-icon' : 'wa-placeholder-sell-icon'
+              }`}
+            >
+              {isBuy ? (
+                <ShoppingBag className="h-6 w-6" aria-hidden="true" />
+              ) : (
+                <Gamepad2 className="h-6 w-6" aria-hidden="true" />
+              )}
             </span>
-          ) : (
-            <span className="font-mono text-[11px] text-[var(--wa-text-muted)] tabular-nums">
-              {formatShortDate(item.createdAt)}
-            </span>
-          )}
-        </div>
-
-        <p className="text-[14px] leading-relaxed text-[var(--wa-text-primary)] line-clamp-3">
-          {displayTitle}
-        </p>
-
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-baseline gap-1.5 min-w-0">
-            <span className="text-[12px] text-[var(--wa-text-muted)] shrink-0">Budjet:</span>
-            <span className="font-mono text-[17px] font-bold tracking-tight tabular-nums text-[var(--wa-indigo-soft-text)] truncate">
-              {formatUzs(item.priceUzs)}
+            <span
+              className={`text-[12px] font-semibold ${
+                isBuy ? 'wa-placeholder-buy-text' : 'wa-placeholder-sell-text'
+              }`}
+            >
+              {isBuy ? 'Rasm mavjud emas · So‘rov' : 'Rasm yuklanmagan'}
             </span>
           </div>
-          <span className="font-mono text-[11px] text-[var(--wa-text-muted)] tabular-nums shrink-0">
+        )}
+
+        {/* Bottom-right OVR & photo count overlay */}
+        {(item.teamStrength || (!isBuy && item.images.length > 0)) && (
+          <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+            {item.teamStrength ? (
+              <span className="rounded-full bg-[#05080f]/75 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
+                {item.teamStrength} OVR
+              </span>
+            ) : null}
+            {!isBuy && item.images.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#05080f]/75 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
+                <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
+                1 / {item.images.length}
+              </span>
+            )}
+          </div>
+        )}
+      </button>
+
+      {/* 2. Tur belgisi (Sotish / Sotib olish) va e’lon kodi + sibling «?» */}
+      <div className="flex items-center justify-between gap-2">
+        <WaStatusPill tone={isBuy ? 'buy' : 'sell'}>
+          {isBuy ? (
+            <ShoppingBag className="h-[13px] w-[13px] shrink-0" aria-hidden="true" />
+          ) : (
+            <Gamepad2 className="h-[13px] w-[13px] shrink-0" aria-hidden="true" />
+          )}
+          {typeMeta.label}
+        </WaStatusPill>
+
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="rounded-lg wa-subtle-surface border px-2 py-1 font-mono text-[11px] font-semibold tabular-nums text-[var(--wa-text-secondary)] truncate">
             {item.listingCode}
           </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--wa-border)]">
-          {item.googleLinked && (
-            <span className="wa-indigo-soft inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold">
-              Google
-            </span>
-          )}
-          {item.gameCenterLinked && (
-            <span className="wa-indigo-soft inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold">
-              Game Center
-            </span>
-          )}
-          {exchangeBadge && (
-            <span className="wa-brand-soft inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold">
-              <Repeat className="h-3 w-3" aria-hidden="true" /> {exchangeBadge}
-            </span>
-          )}
-          {!item.googleLinked && !item.gameCenterLinked && !exchangeBadge && (
-            <span className="text-[11px] text-[var(--wa-text-muted)]">
-              Erkin talablar · {formatShortDate(item.createdAt)}
-            </span>
-          )}
-        </div>
-      </button>
-    );
-  }
-
-  // Stitch v3 Sell Listing Card (16:10 cover, Emerald badge, monospace price)
-  return (
-    <button
-      type="button"
-      onClick={() => onClick(item)}
-      className="wa-card wa-card-interactive group w-full text-left overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-    >
-      <div className={`relative aspect-[16/10] w-full overflow-hidden shrink-0 ${typeMeta.placeholderClass}`}>
-        <ImageWithFallback
-          src={hasImages ? item.images[0]! : ''}
-          alt={item.title}
-          className="wa-cover-img h-full w-full object-cover"
-        />
-
-        {/* Top-left Sell + optional Exchange pills */}
-        <div className="absolute top-3 left-3 flex items-center gap-1.5">
-          <span className="wa-brand-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm">
-            <Gamepad2 className="h-[13px] w-[13px] shrink-0" aria-hidden="true" />
-            Sotish
-          </span>
-          {exchangeBadge && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#05080f]/68 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none text-white">
-              <Repeat className="h-[13px] w-[13px] shrink-0" aria-hidden="true" />
-              {isExchangeOnly ? 'Faqat obmen' : 'Obmen'}
-            </span>
-          )}
-        </div>
-
-        {/* Bottom-right OVR + Photo count */}
-        <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
-          {item.teamStrength ? (
-            <span className="rounded-full bg-[#05080f]/72 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
-              {item.teamStrength} OVR
-            </span>
-          ) : null}
-          {item.images.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#05080f]/72 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] font-medium leading-none tabular-nums text-white">
-              <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
-              {item.images.length}
-            </span>
-          )}
+          <WebAppHelpButton
+            title={WEBAPP_HELP_COPY.cardTypeCode.title}
+            description={WEBAPP_HELP_COPY.cardTypeCode.description}
+          />
         </div>
       </div>
 
-      {/* Card Body */}
-      <div className="p-4 flex flex-col gap-3 min-w-0">
-        <h3 className="font-display text-[15px] font-bold leading-snug text-[var(--wa-text-primary)] line-clamp-2">
-          {displayTitle}
-        </h3>
+      {/* 3. Sarlavha, narx (monospace) va belgilar (Google, Game Center, Obmen mumkin) */}
+      <div className="flex flex-col gap-2 min-w-0">
+        <button
+          type="button"
+          onClick={() => onClick(item)}
+          className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 rounded-lg"
+        >
+          <h3 className="font-display text-[16px] font-bold leading-snug text-[var(--wa-text-primary)] line-clamp-2">
+            {displayTitle}
+          </h3>
+          <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+            {isBuy && (
+              <span className="text-[12px] font-medium text-[var(--wa-text-muted)]">Budjet:</span>
+            )}
+            <span
+              className={`font-mono text-[20px] font-bold tracking-tight tabular-nums ${
+                isBuy ? 'text-[var(--wa-indigo-soft-text)]' : 'text-[var(--wa-accent-soft-text)]'
+              }`}
+            >
+              {!isBuy && item.exchangeOnly ? 'Faqat obmen' : formatUzs(item.priceUzs)}
+            </span>
+          </div>
+        </button>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[18px] font-bold tracking-tight tabular-nums text-[var(--wa-accent-soft-text)]">
-            {item.exchangeOnly ? 'Faqat obmen' : formatUzs(item.priceUzs)}
-          </span>
-          <span className="font-mono text-[11px] tabular-nums text-[var(--wa-text-muted)] shrink-0">
-            {item.listingCode}
-          </span>
-        </div>
-
-        {/* Clean Attribute Tags */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--wa-border)]">
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-              item.googleLinked
-                ? 'wa-indigo-soft'
-                : 'wa-subtle-surface text-[var(--wa-text-muted)]'
-            }`}
-          >
-            {item.googleLinked && <Check className="h-[13px] w-[13px]" aria-hidden="true" />}
-            {item.googleLinked ? 'Google' : 'Google yo‘q'}
-          </span>
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-              item.gameCenterLinked
-                ? 'wa-brand-soft'
-                : 'wa-subtle-surface text-[var(--wa-text-muted)]'
-            }`}
-          >
-            {item.gameCenterLinked && <Check className="h-[13px] w-[13px]" aria-hidden="true" />}
-            {item.gameCenterLinked ? 'Game Center' : 'Game Center yo‘q'}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <WaChip tone={item.googleLinked ? (isBuy ? 'indigo' : 'default') : 'muted'}>
+              {item.googleLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+              {item.googleLinked ? 'Google' : 'Google yo‘q'}
+            </WaChip>
+            <WaChip tone={item.gameCenterLinked ? (isBuy ? 'indigo' : 'default') : 'muted'}>
+              {item.gameCenterLinked && <Check className="h-[12px] w-[12px]" aria-hidden="true" />}
+              {item.gameCenterLinked ? 'Game Center' : 'GC yo‘q'}
+            </WaChip>
+            {exchangeBadge && (
+              <WaChip tone="emerald">
+                <Repeat className="h-[12px] w-[12px]" aria-hidden="true" />
+                {exchangeBadge}
+              </WaChip>
+            )}
+          </div>
+          <WebAppHelpButton
+            title={WEBAPP_HELP_COPY.cardAttributes.title}
+            description={WEBAPP_HELP_COPY.cardAttributes.description}
+          />
         </div>
       </div>
-    </button>
+
+      {/* 4. Pastki qism: HAR DOIM KO‘RINADIGAN 3 TA MAJBURIY TUGMA (hech qachon yashirilmaydi/chiqmaydi) */}
+      <div className="pt-2.5 border-t border-[var(--wa-border)] flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          {sellerUrl ? (
+            <WaButton
+              variant="primary"
+              href={sellerUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => handleLinkClick(e, sellerUrl)}
+              className="w-full min-w-0"
+            >
+              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Sotuvchiga yozish</span>
+            </WaButton>
+          ) : (
+            <WaButton
+              variant="primary"
+              onClick={() => onClick(item)}
+              className="w-full min-w-0"
+            >
+              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Sotuvchiga yozish</span>
+            </WaButton>
+          )}
+
+          {garantUrl ? (
+            <WaButton
+              variant="outline"
+              href={garantUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => handleLinkClick(e, garantUrl)}
+              className="w-full min-w-0"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Garantga yozish</span>
+            </WaButton>
+          ) : (
+            <WaButton
+              variant="outline"
+              onClick={onContactGarantFallback}
+              className="w-full min-w-0"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">Garantga yozish</span>
+            </WaButton>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <WaButton
+            variant="softFull"
+            onClick={onCreateListing}
+            className="flex-1 min-w-0"
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>E’lon berish</span>
+          </WaButton>
+          <WebAppHelpButton
+            title={WEBAPP_HELP_COPY.cardActions.title}
+            description={WEBAPP_HELP_COPY.cardActions.description}
+          />
+        </div>
+      </div>
+    </WaCard>
   );
 }
 

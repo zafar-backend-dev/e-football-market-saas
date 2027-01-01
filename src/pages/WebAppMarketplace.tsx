@@ -57,6 +57,7 @@ import {
   MarketplaceListingCard,
   MarketplaceSearch,
 } from '../components/webapp/MarketplaceCards.tsx';
+import { WaButton } from '../components/webapp/wa-primitives.tsx';
 import {
   ListingTypeSelector,
   LiveListingPreviewCard,
@@ -117,6 +118,8 @@ interface TelegramWebAppInstance {
   ready?: () => void;
   expand?: () => void;
   close?: () => void;
+  openTelegramLink?: (url: string) => void;
+  openLink?: (url: string) => void;
   initData?: string;
   initDataUnsafe?: {
     start_param?: string;
@@ -1581,6 +1584,37 @@ export default function WebAppMarketplace() {
   };
 
   const botLink = bootstrap?.bot?.botUsername ? `https://t.me/${bootstrap.bot.botUsername}` : '';
+  const openTelegramExternalUrl = (url: string) => {
+    const wa = window.Telegram?.WebApp;
+    if (wa?.openTelegramLink && url.startsWith('https://t.me/')) {
+      wa.openTelegramLink(url);
+      return;
+    }
+    if (wa?.openLink) {
+      wa.openLink(url);
+      return;
+    }
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.target = '_blank';
+    anchor.rel = 'noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  };
+  const getListingContactUrls = (listing: { listingCode: string; ownerUsername?: string | null }) => {
+    const cleanBot = (bootstrap?.bot?.botUsername || '').replace(/^@+/, '');
+    const cleanSeller = (listing.ownerUsername || '').replace(/^@+/, '');
+    const sellerUrl = cleanSeller
+      ? `https://t.me/${cleanSeller}`
+      : cleanBot
+        ? `https://t.me/${cleanBot}?start=listing_${encodeURIComponent(listing.listingCode)}`
+        : '';
+    const garantUrl =
+      bootstrap?.guarantors?.[0]?.profileUrl ||
+      (cleanBot ? `https://t.me/${cleanBot}?start=garant_${encodeURIComponent(listing.listingCode)}` : '');
+    return { sellerUrl, garantUrl };
+  };
   const isPrivateTab = tab === 'add' || tab === 'mine' || tab === 'balance' || tab === 'payment';
   const showBrowserNotice = authStatus !== 'authenticated' && authStatus !== 'checking';
 
@@ -1891,35 +1925,27 @@ export default function WebAppMarketplace() {
           {/* TAB 1: HOME / CATALOG — Exact Stitch v3 Bozor */}
           {tab === 'home' && (
             <div className="flex flex-col gap-4 wa-page-enter">
-              {/* Exact Stitch v3 Sports-Fintech Gradient Hero Card */}
+              {/* Crisp Emerald Sports-Fintech Bot Hero Card (no blurry stadium photo) */}
               <section className="wa-hero-v3 relative overflow-hidden p-4 flex items-center justify-between gap-3">
-                {bootstrap?.settings?.bannerUrl && (
-                  <>
-                    <ImageWithFallback
-                      src={bootstrap.settings.bannerUrl}
-                      alt=""
-                      className="absolute inset-0 h-full w-full object-cover opacity-25"
-                    />
-                    <div className="pointer-events-none absolute inset-0 bg-[var(--wa-bg)]/45" />
-                  </>
-                )}
                 <div className="flex flex-col gap-1 z-10 min-w-0">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--wa-accent-soft-text)]">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-100">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Rasmiy Garant Nazorati</span>
+                    <span className="truncate">Rasmiy garant nazorati</span>
                   </div>
-                  <h1 className="font-display font-extrabold text-[18px] leading-snug text-[var(--wa-text-primary)]">
+                  <h1 className="font-display font-extrabold text-[18px] leading-snug text-white">
                     {bootstrap?.settings?.marketplaceTitle || 'Xavfsiz akkaunt savdosi va obmen'}
                   </h1>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTab('add')}
-                  className="wa-btn wa-brand-pill z-10 shrink-0 px-3.5 py-2.5 inline-flex items-center gap-1 font-semibold text-[13px] shadow-sm hover:opacity-95 whitespace-nowrap"
-                >
-                  <Plus className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-                  <span>E’lon</span>
-                </button>
+                <div className="flex items-center gap-1.5 z-10 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTab('add')}
+                    className="wa-btn wa-btn-sheen bg-white text-emerald-900 hover:bg-emerald-50 px-3.5 py-2.5 inline-flex items-center gap-1 font-semibold text-[13px] shadow-sm whitespace-nowrap"
+                  >
+                    <Plus className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                    <span>E’lon berish</span>
+                  </button>
+                </div>
               </section>
 
               {/* Search + Help */}
@@ -2022,16 +2048,24 @@ export default function WebAppMarketplace() {
                       listingsLoading ? 'opacity-65' : 'opacity-100'
                     }`}
                   >
-                    {listings.map((item) => (
-                      <MarketplaceListingCard
-                        key={item.id}
-                        item={item}
-                        onClick={(clicked) => {
-                          const full = listings.find((l) => l.id === clicked.id) || item;
-                          setSelectedListing(full);
-                        }}
-                      />
-                    ))}
+                    {listings.map((item) => {
+                      const { sellerUrl, garantUrl } = getListingContactUrls(item);
+                      return (
+                        <MarketplaceListingCard
+                          key={item.id}
+                          item={item}
+                          sellerUrl={sellerUrl}
+                          garantUrl={garantUrl}
+                          onOpenExternal={openTelegramExternalUrl}
+                          onContactGarantFallback={() => setTab('admins')}
+                          onCreateListing={() => setTab('add')}
+                          onClick={(clicked) => {
+                            const full = listings.find((l) => l.id === clicked.id) || item;
+                            setSelectedListing(full);
+                          }}
+                        />
+                      );
+                    })}
                   </div>
                   {listingsHasMore && (
                     <button
@@ -3005,6 +3039,81 @@ export default function WebAppMarketplace() {
                 </div>
               </div>
             )}
+            {(() => {
+              const { sellerUrl, garantUrl } = getListingContactUrls(selectedListing);
+              return (
+                <div className="pt-3 border-t border-[var(--wa-border)] flex flex-col gap-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    {sellerUrl ? (
+                      <WaButton
+                        variant="primary"
+                        href={sellerUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          openTelegramExternalUrl(sellerUrl);
+                        }}
+                      >
+                        Sotuvchiga yozish
+                      </WaButton>
+                    ) : (
+                      <WaButton
+                        variant="primary"
+                        onClick={() => {
+                          setSelectedListing(null);
+                          setTab('admins');
+                        }}
+                      >
+                        Sotuvchiga yozish
+                      </WaButton>
+                    )}
+
+                    {garantUrl ? (
+                      <WaButton
+                        variant="outline"
+                        href={garantUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          openTelegramExternalUrl(garantUrl);
+                        }}
+                      >
+                        Garantga yozish
+                      </WaButton>
+                    ) : (
+                      <WaButton
+                        variant="outline"
+                        onClick={() => {
+                          setSelectedListing(null);
+                          setTab('admins');
+                        }}
+                      >
+                        Garantga yozish
+                      </WaButton>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <WaButton
+                      variant="softFull"
+                      className="flex-1"
+                      onClick={() => {
+                        setSelectedListing(null);
+                        setTab('add');
+                      }}
+                    >
+                      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      E’lon berish
+                    </WaButton>
+                    <WebAppHelpButton
+                      title={WEBAPP_HELP_COPY.cardActions.title}
+                      description={WEBAPP_HELP_COPY.cardActions.description}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </Modal>

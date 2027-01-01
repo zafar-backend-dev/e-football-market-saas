@@ -78,4 +78,9 @@ Ushbu fayl ushbu loyihada ishlaydigan barcha AI agentlar va dasturchilar uchun *
     - Telegram User WebApp barcha 7 ekranda (`Bozor`, `Yangi e’lon`, `Mening e’lonlarim`, `Balans`, `Karta orqali to‘lov`, `Garant Adminlar`, `Narxlar`) desktop va mobilda ham yagona markazlashtirilgan `max-w-md mx-auto min-h-screen sm:border-x` shell ichida ishlaydi (`max-w-7xl` ko‘p ustunli layout olib tashlandi).
     - Har bir ekranda kontekstual sticky glass header, `Bozor` da `.wa-hero-v3` gradient hero karta, `Yangi e’lon` da vertikal `SELL`/`BUY` tur kartalari, `PaymentExperience` da legacy `UZ | RU | EN` blokisiz yagona Stitch v3 tokenlari (`theme`/`onToggleTheme` prop bilan) ishlatiladi.
     - 4-tab pastki navigatsiya barcha ekran kengliklarida (`md:hidden` siz) `home`, `mine`, `balance`, `admins`, `prices` da ko‘rinadi (`add` va `payment` da yashiriladi); faol tab `wa-brand-soft` kapsulaga ega.
+18. **Bozor 3-tugmali e’lon kartasi va `Wa*` komponentlar standarti (`v2.32.0` / `ADR-038`)**:
+    - `src/components/webapp/wa-primitives.tsx` yagona UI primitive’larni eksport qiladi: `WaCard` (`20px` radius, `scale 0.97` bosish), `WaButton` (`>=46px`, `12px` radius, `sheen` yorug‘lik effekti), `WaChip`, `WaStatusPill` (`pulse` qo‘llab-quvvatlovi bilan).
+    - `Bozor` bo‘limidagi **har bir** (`SELL` va `BUY`) e’lon kartasi pastida **3 ta tugma** majburiy va doim ko‘rinadigan bo‘ladi: 1-qator 50/50 **`Sotuvchiga yozish`** (to‘ldirilgan primary) | **`Garantga yozish`** (kontur outline), 2-qator 100% **`E’lon berish`** (yumshoq soft-full) + sibling `WebAppHelpButton` (`?`).
+    - Sticky header va bottom nav zich frosted yuza (`0.95` opacity, `blur(18px)`) bilan ishlaydi; `Bozor` hero kartasida loyqa stadion rasmi ishlatilmaydi; `stagger` `40ms` kechikish va `prefers-reduced-motion` himoyasi majburiy.
+
 

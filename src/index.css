@@ -57,10 +57,10 @@
     --wa-blue: #4f46e5;
     --wa-danger: #dc2626;
     --wa-warning: #d97706;
-    --wa-glass: rgba(255, 255, 255, 0.84);
-    --wa-shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
-    --wa-shadow-elevated: 0 12px 32px -4px rgba(15, 23, 42, 0.1);
-    --wa-radius-card: 16px;
+    --wa-glass: rgba(255, 255, 255, 0.95);
+    --wa-shadow-card: 0 4px 16px -6px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+    --wa-shadow-elevated: 0 12px 32px -4px rgba(15, 23, 42, 0.12);
+    --wa-radius-card: 20px;
     --wa-radius-control: 12px;
 
     /* Dual-theme Hero Banner (Light — Stitch v3 Sports-Fintech) */
@@ -132,15 +132,24 @@
     --wa-placeholder-sell-icon: #475569;
     --wa-placeholder-sell-text: #334155;
 
-    /* Bottom navigation tokens (Light — Stitch v3 glass 4-tab bar) */
-    --wa-nav-bg: rgba(255, 255, 255, 0.88);
+    /* Bottom navigation tokens (Light — solid frosted 4-tab bar) */
+    --wa-nav-bg: rgba(255, 255, 255, 0.95);
     --wa-nav-border: rgba(15, 23, 42, 0.08);
     --wa-nav-active: #047857;
     --wa-nav-active-bg: rgba(16, 185, 129, 0.12);
     --wa-nav-inactive: #64748b;
-    --wa-nav-indicator: #10b981;
+    --wa-nav-indicator: #059669;
 
     /* Button tokens (Light) */
+    --wa-btn-primary-bg: #059669;
+    --wa-btn-primary-bg-hover: #047857;
+    --wa-btn-primary-text: #ffffff;
+    --wa-btn-outline-bg: #ffffff;
+    --wa-btn-outline-border: #cbd5e1;
+    --wa-btn-outline-text: #0f172a;
+    --wa-btn-soft-bg: #ecfdf5;
+    --wa-btn-soft-border: #a7f3d0;
+    --wa-btn-soft-text: #065f46;
     --wa-btn-danger-bg: rgba(239, 68, 68, 0.1);
     --wa-btn-danger-bg-hover: rgba(239, 68, 68, 0.18);
     --wa-btn-danger-text: #b91c1c;
@@ -197,8 +206,8 @@
     --wa-blue: #818cf8;
     --wa-danger: #f87171;
     --wa-warning: #fbbf24;
-    --wa-glass: rgba(11, 18, 32, 0.82);
-    --wa-shadow-card: 0 8px 28px -4px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --wa-glass: rgba(11, 18, 32, 0.95);
+    --wa-shadow-card: 0 8px 24px -10px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
     --wa-shadow-elevated: 0 16px 40px -6px rgba(0, 0, 0, 0.7);
 
     /* Dual-theme Hero Banner (Dark — Stitch v3 Sports-Fintech) */
@@ -270,15 +279,24 @@
     --wa-placeholder-sell-icon: #cbd5e1;
     --wa-placeholder-sell-text: #cbd5e1;
 
-    /* Bottom navigation tokens (Dark) */
-    --wa-nav-bg: rgba(11, 18, 32, 0.84);
+    /* Bottom navigation tokens (Dark — solid frosted 4-tab bar) */
+    --wa-nav-bg: rgba(11, 18, 32, 0.95);
     --wa-nav-border: rgba(255, 255, 255, 0.08);
     --wa-nav-active: #6ee7b7;
     --wa-nav-active-bg: rgba(52, 211, 153, 0.14);
     --wa-nav-inactive: #94a3b8;
-    --wa-nav-indicator: #34d399;
+    --wa-nav-indicator: #10b981;
 
     /* Button tokens (Dark) */
+    --wa-btn-primary-bg: #10b981;
+    --wa-btn-primary-bg-hover: #34d399;
+    --wa-btn-primary-text: #042f2e;
+    --wa-btn-outline-bg: transparent;
+    --wa-btn-outline-border: #334155;
+    --wa-btn-outline-text: #f8fafc;
+    --wa-btn-soft-bg: rgba(16, 185, 129, 0.14);
+    --wa-btn-soft-border: rgba(52, 211, 153, 0.45);
+    --wa-btn-soft-text: #6ee7b7;
     --wa-btn-danger-bg: rgba(248, 113, 113, 0.15);
     --wa-btn-danger-bg-hover: rgba(248, 113, 113, 0.25);
     --wa-btn-danger-text: #fca5a5;
@@ -354,8 +372,8 @@
 
 .wa-glass {
   background: var(--wa-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .wa-card {
@@ -363,9 +381,13 @@
   border: 1px solid var(--wa-border);
   box-shadow: var(--wa-shadow-card);
   border-radius: var(--wa-radius-card);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 220ms ease-out,
-    box-shadow 220ms ease-out;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease-out,
+    box-shadow 200ms ease-out;
+}
+
+.wa-card-press:active {
+  transform: scale(0.97);
 }
 
 .wa-card-sell-accent {
@@ -387,7 +409,7 @@
 }
 
 .wa-card-interactive:active {
-  transform: translateY(0);
+  transform: scale(0.97);
 }
 
 .wa-cover-img {
@@ -399,11 +421,66 @@
   min-height: 44px;
   transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 180ms ease-out,
+    border-color 180ms ease-out,
     opacity 180ms ease-out;
 }
 
 .wa-btn:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.wa-btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.wa-btn-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.34) 50%,
+    transparent 80%
+  );
+  transform: translateX(-120%);
+  pointer-events: none;
+}
+
+.wa-btn-sheen:active:not(:disabled)::after {
+  transform: translateX(120%);
+  transition: transform 280ms ease-out;
+}
+
+.wa-btn-primary {
+  background-color: var(--wa-btn-primary-bg);
+  color: var(--wa-btn-primary-text);
+  border: 1px solid transparent;
+}
+
+.wa-btn-primary:hover:not(:disabled) {
+  background-color: var(--wa-btn-primary-bg-hover);
+}
+
+.wa-btn-outline {
+  background-color: var(--wa-btn-outline-bg);
+  color: var(--wa-btn-outline-text);
+  border: 1.5px solid var(--wa-btn-outline-border);
+}
+
+.wa-btn-outline:hover:not(:disabled) {
+  border-color: var(--wa-accent);
+}
+
+.wa-btn-soft-full {
+  background-color: var(--wa-btn-soft-bg);
+  color: var(--wa-btn-soft-text);
+  border: 1px solid var(--wa-btn-soft-border);
+}
+
+.wa-btn-soft-full:hover:not(:disabled) {
+  border-color: var(--wa-accent);
 }
 
 .wa-card-3d {
@@ -633,9 +710,17 @@
 }
 
 .wa-hero-v3 {
-  background: var(--wa-banner-gradient);
-  border: 1px solid var(--wa-border);
-  border-radius: 16px;
+  background: linear-gradient(135deg, #059669 0%, #047857 52%, #065f46 100%);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  border-radius: 20px;
+  color: #ffffff;
+  box-shadow: 0 10px 26px -12px rgba(5, 150, 105, 0.45);
+}
+
+.dark .wa-hero-v3 {
+  background: linear-gradient(135deg, #065f46 0%, #047857 48%, #0f172a 100%);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  box-shadow: 0 12px 30px -12px rgba(16, 185, 129, 0.28);
 }
 
 .wa-search-input {
@@ -765,15 +850,29 @@
   animation: wa-fade-slide-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes wa-status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.68; }
+}
+
+.wa-status-pulse {
+  animation: wa-status-pulse 1.8s ease-in-out infinite;
+}
+
 .wa-stagger > * {
-  animation: wa-fade-slide-up 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: wa-fade-slide-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .wa-stagger > *:nth-child(1) { animation-delay: 0ms; }
-.wa-stagger > *:nth-child(2) { animation-delay: 35ms; }
-.wa-stagger > *:nth-child(3) { animation-delay: 70ms; }
-.wa-stagger > *:nth-child(4) { animation-delay: 105ms; }
-.wa-stagger > *:nth-child(5) { animation-delay: 140ms; }
+.wa-stagger > *:nth-child(2) { animation-delay: 40ms; }
+.wa-stagger > *:nth-child(3) { animation-delay: 80ms; }
+.wa-stagger > *:nth-child(4) { animation-delay: 120ms; }
+.wa-stagger > *:nth-child(5) { animation-delay: 160ms; }
+.wa-stagger > *:nth-child(6) { animation-delay: 200ms; }
+.wa-stagger > *:nth-child(7) { animation-delay: 240ms; }
+.wa-stagger > *:nth-child(8) { animation-delay: 280ms; }
+.wa-stagger > *:nth-child(9) { animation-delay: 320ms; }
+.wa-stagger > *:nth-child(10) { animation-delay: 360ms; }
 
 .wa-skeleton {
   background: linear-gradient(
@@ -795,11 +894,14 @@
   .ca-kpi-card,
   .ca-kpi-card:hover,
   .wa-card,
+  .wa-card-press:active,
   .wa-card-interactive,
   .wa-card-interactive:hover,
   .wa-card-interactive:active,
   .wa-cover-img,
   .wa-btn,
+  .wa-btn-sheen::after,
+  .wa-btn-sheen:active:not(:disabled)::after,
   .wa-card-3d,
   .wa-card-3d:hover,
   .wa-chip,
@@ -808,6 +910,7 @@
   .wa-input,
   .wa-animate-in,
   .wa-page-enter,
+  .wa-status-pulse,
   .wa-stagger > *,
   .wa-skeleton,
   .wa-nav-active-pop {
