@@ -144,6 +144,6 @@ export const WEBAPP_HELP_COPY = {
   bottomNav: {
     title: 'Asosiy navigatsiya',
     description:
-      'Pastki panel orqali Bozor, E’lon qo‘shish, Mening e’lonlarim, Balans, Adminlar va Narxlar bo‘limlariga tez o‘ting.',
+      'Pastki panel orqali Bozor, Mening, Balans va Garant bo‘limlariga, yuqori tugmalar orqali esa Yangi e’lon va Narxlar bo‘limlariga tez o‘ting.',
   },
 } as const;

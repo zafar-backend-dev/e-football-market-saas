@@ -43,7 +43,7 @@ interface MarketplaceSearchProps {
 export function MarketplaceSearch({
   value,
   onChange,
-  placeholder = 'eFootball akkaunt qidirish...',
+  placeholder = 'O‘yinchi, OVR yoki kod...',
 }: MarketplaceSearchProps) {
   return (
     <div className="relative flex-1 min-w-0">
@@ -57,14 +57,14 @@ export function MarketplaceSearch({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label="E’lon qidirish"
-        className="wa-input h-11 sm:h-12 w-full rounded-2xl pl-10 pr-11 text-sm"
+        className="wa-input h-11 sm:h-12 w-full rounded-xl pl-10 pr-11 text-sm"
       />
       {value && (
         <button
           type="button"
           onClick={() => onChange('')}
           aria-label="Qidiruvni tozalash"
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
         >
           <X className="h-4 w-4" />
         </button>
@@ -103,8 +103,8 @@ export function MarketplaceCategoryFilter({
               onSelectFilterType('ALL');
               if (onlyExchange) onToggleExchange();
             }}
-            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
-              isAllActive ? 'wa-chip-active shadow-sm shadow-emerald-600/20' : 'wa-chip'
+            className={`snap-start min-h-[40px] shrink-0 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+              isAllActive ? 'wa-chip-active shadow-sm' : 'wa-chip'
             }`}
           >
             Barchasi
@@ -114,8 +114,8 @@ export function MarketplaceCategoryFilter({
             type="button"
             aria-pressed={filterType === 'SELL'}
             onClick={() => onSelectFilterType(filterType === 'SELL' ? 'ALL' : 'SELL')}
-            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
-              filterType === 'SELL' ? 'wa-chip-active shadow-sm shadow-emerald-600/20' : 'wa-chip'
+            className={`snap-start min-h-[40px] shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+              filterType === 'SELL' ? 'wa-chip-active shadow-sm' : 'wa-chip'
             }`}
           >
             <Gamepad2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -126,8 +126,8 @@ export function MarketplaceCategoryFilter({
             type="button"
             aria-pressed={filterType === 'BUY'}
             onClick={() => onSelectFilterType(filterType === 'BUY' ? 'ALL' : 'BUY')}
-            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/45 ${
-              filterType === 'BUY' ? 'wa-chip-buy-active shadow-sm shadow-blue-600/20' : 'wa-chip'
+            className={`snap-start min-h-[40px] shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/45 ${
+              filterType === 'BUY' ? 'wa-chip-buy-active shadow-sm' : 'wa-chip'
             }`}
           >
             <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -143,12 +143,12 @@ export function MarketplaceCategoryFilter({
             type="button"
             aria-pressed={onlyExchange}
             onClick={onToggleExchange}
-            className={`snap-start min-h-[40px] sm:min-h-[42px] shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+            className={`snap-start min-h-[40px] shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
               onlyExchange ? 'wa-chip-exchange-active' : 'wa-chip'
             }`}
           >
             <Repeat className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Obmen bor
+            Obmen
           </button>
         </div>
       </div>
@@ -157,6 +157,23 @@ export function MarketplaceCategoryFilter({
         title={WEBAPP_HELP_COPY.marketFilters.title}
         description={WEBAPP_HELP_COPY.marketFilters.description}
       />
+    </div>
+  );
+}
+
+/**
+ * Stitch v3 Shimmer Skeleton card for Bozor feed loading states.
+ */
+export function MarketplaceCardSkeleton() {
+  return (
+    <div className="wa-card overflow-hidden p-4 flex flex-col gap-3" aria-hidden="true">
+      <div className="w-full aspect-[16/10] rounded-xl wa-skeleton" />
+      <div className="h-5 w-3/4 rounded-lg wa-skeleton" />
+      <div className="h-6 w-2/5 rounded-lg wa-skeleton" />
+      <div className="flex gap-2 pt-2">
+        <div className="h-6 w-16 rounded-full wa-skeleton" />
+        <div className="h-6 w-16 rounded-full wa-skeleton" />
+      </div>
     </div>
   );
 }
@@ -174,159 +191,163 @@ export function MarketplaceListingCard({ item, onClick }: MarketplaceListingCard
   const exchangeBadge = getExchangeBadgeLabel(item, item.type);
   const isExchangeOnly = !isBuy && item.exchangeOnly;
 
+  // Stitch v3 Buyer Request Card (clean Indigo accent, zero heavy placeholder box)
+  if (isBuy) {
+    return (
+      <button
+        type="button"
+        onClick={() => onClick(item)}
+        className="wa-card wa-card-interactive group w-full text-left p-4 flex flex-col gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/50"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="wa-indigo-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm">
+            <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
+            Sotib olish
+          </span>
+          {item.teamStrength ? (
+            <span className="wa-indigo-soft rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold leading-none tabular-nums">
+              {item.teamStrength}+ OVR
+            </span>
+          ) : (
+            <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+              {formatShortDate(item.createdAt)}
+            </span>
+          )}
+        </div>
+
+        <p className="text-[14px] leading-relaxed text-slate-900 dark:text-slate-100 line-clamp-3 min-h-[3.75rem]">
+          {displayTitle}
+        </p>
+
+        <div className="mt-auto flex items-baseline justify-between gap-2 pt-1">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">Budjet:</span>
+            <span className="font-mono text-[17px] font-bold tracking-tight tabular-nums text-indigo-700 dark:text-indigo-300 truncate">
+              {formatUzs(item.priceUzs)}
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+            {item.listingCode}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-white/8">
+          {item.googleLinked && (
+            <span className="wa-indigo-soft inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold">
+              <Check className="h-3 w-3" aria-hidden="true" /> Google
+            </span>
+          )}
+          {item.gameCenterLinked && (
+            <span className="wa-indigo-soft inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold">
+              <Check className="h-3 w-3" aria-hidden="true" /> Game Center
+            </span>
+          )}
+          {exchangeBadge && (
+            <span className="wa-brand-soft inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold">
+              <Repeat className="h-3 w-3" aria-hidden="true" /> {exchangeBadge}
+            </span>
+          )}
+          {!item.googleLinked && !item.gameCenterLinked && !exchangeBadge && (
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Erkin talablar · {formatShortDate(item.createdAt)}
+            </span>
+          )}
+        </div>
+      </button>
+    );
+  }
+
+  // Stitch v3 Sell Listing Card (16:10 cover, Emerald badge, crisp monospace price)
   return (
     <button
       type="button"
       onClick={() => onClick(item)}
-      className="wa-card wa-card-interactive wa-animate-in group w-full text-left overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+      className="wa-card wa-card-interactive group w-full text-left overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
     >
-      {/* Media Area: 16:10 for SELL cards; compact token-styled placeholder for BUY cards */}
-      <div
-        className={`relative w-full overflow-hidden shrink-0 ${
-          isBuy ? `h-28 sm:h-32 ${typeMeta.placeholderClass}` : `aspect-[16/10] ${typeMeta.placeholderClass}`
-        }`}
-      >
-        {isBuy ? (
-          <div className="relative h-full w-full flex flex-col items-center justify-center gap-1.5 px-4 py-3 text-center">
-            <div className="wa-placeholder-buy-icon flex h-10 w-10 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-105">
-              <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <p className="wa-placeholder-buy-text font-display text-xs font-semibold">
-              Akkaunt sotib olinadi
-            </p>
-            {item.teamStrength ? (
-              <p className="wa-placeholder-buy-subtext font-mono text-[11px] font-medium tabular-nums">
-                OVR ≥ {item.teamStrength}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <>
-            <ImageWithFallback
-              src={hasImages ? item.images[0]! : ''}
-              alt={item.title}
-              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.035]"
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/60 via-slate-950/15 to-transparent" />
-          </>
-        )}
+      <div className={`relative aspect-[16/10] w-full overflow-hidden shrink-0 ${typeMeta.placeholderClass}`}>
+        <ImageWithFallback
+          src={hasImages ? item.images[0]! : ''}
+          alt={item.title}
+          className="wa-cover-img h-full w-full object-cover"
+        />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/65 via-slate-950/15 to-transparent" />
 
-        {/* Theme-aware Type Badge (--wa-type-*) */}
-        <span
-          className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${typeMeta.badgeClass}`}
-        >
-          {isBuy ? (
-            <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
-          ) : (
+        {/* Top-left Sell + optional Exchange pills */}
+        <div className="absolute top-3 left-3 flex items-center gap-1.5">
+          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${typeMeta.badgeClass}`}>
             <Gamepad2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-          )}
-          {typeMeta.label}
-        </span>
-
-        {/* OVR quiet tag on SELL media */}
-        {!isBuy && item.teamStrength ? (
-          <span className="absolute top-2.5 right-2.5 rounded-full bg-slate-950/70 backdrop-blur-md px-2 py-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-white">
-            OVR {item.teamStrength}
+            Sotish
           </span>
-        ) : null}
-
-        {/* Real Image Count */}
-        {!isBuy && item.images.length > 0 && (
-          <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-slate-950/72 backdrop-blur-md px-2 py-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-white">
-            <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
-            {item.images.length}
-          </span>
-        )}
-      </div>
-
-      {/* Card Body */}
-      <div className="p-3.5 sm:p-4 flex-1 flex flex-col gap-2.5 min-w-0">
-        <h3 className="font-display text-sm sm:text-[15px] font-semibold leading-snug text-slate-900 dark:text-slate-50 line-clamp-2 min-h-[2.5rem]">
-          {displayTitle}
-        </h3>
-
-        <p className="font-mono text-base sm:text-lg font-extrabold tracking-tight tabular-nums text-emerald-700 dark:text-emerald-400">
-          {isBuy
-            ? `Budjet: ${formatUzs(item.priceUzs)}`
-            : item.exchangeOnly
-              ? 'Faqat obmen'
-              : formatUzs(item.priceUzs)}
-        </p>
-
-        {/* Clean Account Attributes */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {isBuy ? (
-            <>
-              {item.googleLinked && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-                  <Check className="h-3 w-3" aria-hidden="true" /> Google
-                </span>
-              )}
-              {item.gameCenterLinked && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
-                  <Check className="h-3 w-3" aria-hidden="true" /> GC
-                </span>
-              )}
-              {exchangeBadge && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-                  <Repeat className="h-3 w-3" aria-hidden="true" /> {exchangeBadge}
-                </span>
-              )}
-              {!item.googleLinked && !item.gameCenterLinked && !exchangeBadge && (
-                <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
-                  Erkin talablar
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              <span
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                  item.googleLinked
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    : 'bg-slate-100 text-slate-500 dark:bg-[#172338] dark:text-[#64748B]'
-                }`}
-              >
-                {item.googleLinked ? (
-                  <Check className="h-3 w-3" aria-hidden="true" />
-                ) : (
-                  <X className="h-3 w-3" aria-hidden="true" />
-                )}
-                Google
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                  item.gameCenterLinked
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    : 'bg-slate-100 text-slate-500 dark:bg-[#172338] dark:text-[#64748B]'
-                }`}
-              >
-                {item.gameCenterLinked ? (
-                  <Check className="h-3 w-3" aria-hidden="true" />
-                ) : (
-                  <X className="h-3 w-3" aria-hidden="true" />
-                )}
-                GC
-              </span>
-              {exchangeBadge && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                    isExchangeOnly
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                      : 'bg-blue-500/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-                  }`}
-                >
-                  <Repeat className="h-3 w-3" aria-hidden="true" /> {exchangeBadge}
-                </span>
-              )}
-            </>
+          {exchangeBadge && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-slate-950/68 backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none text-white">
+              <Repeat className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {isExchangeOnly ? 'Faqat obmen' : 'Obmen'}
+            </span>
           )}
         </div>
 
-        {/* Metadata Footer (quiet unboxed text) */}
-        <div className="mt-auto pt-2.5 border-t border-slate-100 dark:border-[#1E293B] flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-[#64748B]">
-          <span className="font-mono tabular-nums truncate">{item.listingCode}</span>
-          <span className="whitespace-nowrap shrink-0 tabular-nums">
+        {/* Bottom-right OVR + Image count */}
+        <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
+          {item.teamStrength ? (
+            <span className="rounded-full bg-slate-950/72 backdrop-blur-md px-2.5 py-0.5 font-mono text-[11px] font-semibold leading-none tabular-nums text-white">
+              {item.teamStrength} OVR
+            </span>
+          ) : null}
+          {item.images.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-slate-950/72 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] font-semibold leading-none tabular-nums text-white">
+              <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
+              {item.images.length}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Card Body */}
+      <div className="p-4 flex-1 flex flex-col gap-3 min-w-0">
+        <h3 className="font-display text-[15px] font-bold leading-snug text-slate-900 dark:text-slate-50 line-clamp-2 min-h-[2.5rem]">
+          {displayTitle}
+        </h3>
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[18px] font-bold tracking-tight tabular-nums text-emerald-700 dark:text-emerald-300">
+            {item.exchangeOnly ? 'Faqat obmen' : formatUzs(item.priceUzs)}
+          </span>
+          <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+            {item.listingCode}
+          </span>
+        </div>
+
+        {/* Clean Attribute Tags */}
+        <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-white/8">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+              item.googleLinked
+                ? 'wa-indigo-soft'
+                : 'wa-subtle-surface text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {item.googleLinked ? (
+              <Check className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <X className="h-3 w-3" aria-hidden="true" />
+            )}
+            Google
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+              item.gameCenterLinked
+                ? 'wa-brand-soft'
+                : 'wa-subtle-surface text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {item.gameCenterLinked ? (
+              <Check className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <X className="h-3 w-3" aria-hidden="true" />
+            )}
+            Game Center
+          </span>
+          <span className="ml-auto font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
             {formatShortDate(item.createdAt)}
           </span>
         </div>
@@ -353,12 +374,14 @@ export function MarketplaceBottomNavigation({
   activeTab,
   onSelect,
 }: MarketplaceBottomNavigationProps) {
+  const gridColsClass = items.length === 4 ? 'grid-cols-4' : items.length === 5 ? 'grid-cols-5' : 'grid-cols-6';
+
   return (
     <nav
       aria-label="Asosiy navigatsiya"
       className="wa-nav-surface fixed bottom-0 inset-x-0 z-30 backdrop-blur-xl pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] md:hidden"
     >
-      <div className="grid grid-cols-6 h-16 max-w-2xl mx-auto px-1">
+      <div className={`grid ${gridColsClass} h-16 max-w-lg mx-auto px-2 items-center gap-1`}>
         {items.map(({ key, label, Icon, badgeCount }) => {
           const active = activeTab === key;
           return (
@@ -367,24 +390,16 @@ export function MarketplaceBottomNavigation({
               type="button"
               onClick={() => onSelect(key)}
               aria-current={active ? 'page' : undefined}
-              className={`relative flex flex-col items-center justify-center min-h-[44px] gap-0.5 text-[10px] whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/45 ${
-                active ? 'wa-nav-active font-bold' : 'wa-nav-inactive font-medium hover:text-slate-900 dark:hover:text-slate-200'
+              className={`relative flex flex-col items-center justify-center min-h-[48px] gap-0.5 rounded-xl px-1 py-1.5 text-[11px] whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500/45 ${
+                active
+                  ? 'wa-nav-active wa-nav-active-icon font-semibold'
+                  : 'wa-nav-inactive font-medium hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="wa-nav-indicator absolute top-0 left-1/2 -translate-x-1/2 h-[3px] w-7 rounded-b-full"
-                />
-              )}
-              <span
-                className={`relative flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
-                  active ? 'wa-nav-active-icon' : ''
-                }`}
-              >
-                <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.35 : 1.9} />
+              <span className={`relative inline-flex items-center justify-center ${active ? 'wa-nav-active-pop' : ''}`}>
+                <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.35 : 1.85} />
                 {typeof badgeCount === 'number' && badgeCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-4 px-1 rounded-full bg-emerald-600 text-[9px] font-mono font-bold leading-none text-white flex items-center justify-center tabular-nums shadow-sm">
+                  <span className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-[9px] font-mono font-bold leading-none text-white flex items-center justify-center tabular-nums shadow-sm">
                     {badgeCount > 9 ? '9+' : badgeCount}
                   </span>
                 )}

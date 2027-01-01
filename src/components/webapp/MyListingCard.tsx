@@ -49,10 +49,10 @@ interface MyListingCardProps {
 }
 
 /**
- * «Mening e’lonlarim» kartasi:
+ * Stitch v3 «Mening e’lonlarim» kartasi:
  * - Karta ichida rasm yuklovchi (uploader) HECH QACHON bo‘lmaydi — u faqat Tahrirlash modalida.
- * - Faqat 16:10 cover rasm (yoki BUY placeholder), status chipi, rasm soni badge'i, sarlavha, narx va tur.
- * - Barcha tugmalar min-h-[44px] touch target bilan, nested <button> ishlatilmaydi.
+ * - SELL uchun 16:10 cover rasm, BUY uchun toza Indigo matnli karta.
+ * - Barcha tugmalar min-h-[44px] touch target bilan, nested <button> yo‘q.
  */
 export function MyListingCard({
   listing: l,
@@ -83,140 +83,128 @@ export function MyListingCard({
 
   return (
     <article
-      className={`wa-card wa-card-interactive wa-animate-in overflow-hidden flex flex-col ${typeMeta.cardAccentClass} ${
+      className={`wa-card wa-animate-in overflow-hidden flex flex-col ${
         isHighlighted ? 'ring-2 ring-emerald-500/60' : ''
       }`}
     >
-      {/* Cover media area (16:10 for SELL, compact placeholder for BUY — NO uploader!) */}
-      <div
-        className={`relative w-full overflow-hidden shrink-0 ${
-          isBuy ? `h-28 sm:h-32 ${typeMeta.placeholderClass}` : `aspect-[16/10] ${typeMeta.placeholderClass}`
-        }`}
-      >
-        {isBuy ? (
-          <div className="h-full w-full flex flex-col items-center justify-center gap-1.5 px-4 py-3 text-center">
-            <div className="wa-placeholder-buy-icon flex h-10 w-10 items-center justify-center rounded-xl">
-              <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <p className="wa-placeholder-buy-text font-display text-xs font-semibold">
-              Akkaunt sotib olinadi
-            </p>
-            {l.teamStrength ? (
-              <p className="wa-placeholder-buy-subtext font-mono text-[11px] font-medium tabular-nums">
-                OVR ≥ {l.teamStrength}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <>
-            <ImageWithFallback
-              src={l.images[0] || ''}
-              alt={l.title}
-              className="h-full w-full object-cover"
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/65 via-slate-950/20 to-transparent" />
-          </>
-        )}
+      {/* SELL: 16:10 cover media (NO uploader inside card) */}
+      {!isBuy && (
+        <div className={`relative aspect-[16/10] w-full overflow-hidden shrink-0 ${typeMeta.placeholderClass}`}>
+          <ImageWithFallback
+            src={l.images[0] || ''}
+            alt={l.title}
+            className="h-full w-full object-cover"
+          />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/65 via-slate-950/20 to-transparent" />
 
-        {/* High-contrast Status Chip */}
-        <span
-          className={`absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${statusMeta.chipClass}`}
-        >
-          {statusMeta.label}
-        </span>
+          {/* Status Pill (top-left) */}
+          <span
+            className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${statusMeta.chipClass}`}
+          >
+            {statusMeta.label}
+          </span>
 
-        {/* Theme-aware Type Label */}
-        <span
-          className={`absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full backdrop-blur-md px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${typeMeta.badgeClass}`}
-        >
-          {isBuy ? (
-            <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
-          ) : (
+          {/* Type Pill (top-right) */}
+          <span
+            className={`absolute top-3 right-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none shadow-sm ${typeMeta.badgeClass}`}
+          >
             <Gamepad2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {typeMeta.label}
+          </span>
+
+          {isHighlighted && (
+            <span className="absolute bottom-3 left-3 rounded-full bg-emerald-600/95 px-2.5 py-1 text-[10px] font-semibold leading-none text-white shadow-sm">
+              To‘lov uchun tanlangan
+            </span>
           )}
-          {typeMeta.label}
-        </span>
 
-        {/* Highlight indicator */}
-        {isHighlighted && (
-          <span className="absolute bottom-2.5 left-2.5 rounded-full bg-emerald-600/95 px-2.5 py-1 text-[10px] font-semibold leading-none text-white shadow-sm">
-            To‘lov uchun tanlangan
-          </span>
-        )}
-
-        {/* Exact real photo count badge */}
-        {!isBuy && l.images.length > 0 && (
-          <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-slate-950/75 backdrop-blur-md px-2 py-1 font-mono text-[10px] font-semibold leading-none tabular-nums text-white">
-            <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
-            {l.images.length}
-          </span>
-        )}
-      </div>
+          {l.images.length > 0 && (
+            <span className="absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-full bg-slate-950/72 backdrop-blur-md px-2.5 py-1 font-mono text-[11px] font-semibold leading-none tabular-nums text-white">
+              <Camera className="h-3 w-3 text-white/90" aria-hidden="true" />
+              {l.images.length}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Card Body */}
-      <div className="p-4 flex-1 flex flex-col gap-2.5 min-w-0">
-        {/* Quiet unboxed metadata line */}
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-          <span className="font-mono tabular-nums">{l.listingCode}</span>
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{formatShortDate(l.createdAt)}</span>
-          {exchangeBadge && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-300">
-                <Repeat className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <div className="p-4 flex-1 flex flex-col gap-3 min-w-0">
+        {/* BUY: Clean top row with Status + Type pills (Stitch v3 style) */}
+        {isBuy && (
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none ${statusMeta.chipClass}`}
+            >
+              {statusMeta.label}
+            </span>
+            <span className="wa-indigo-soft inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold leading-none">
+              <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {typeMeta.label}
+            </span>
+          </div>
+        )}
+
+        {/* Metadata line */}
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+          <span className="truncate">{l.listingCode}</span>
+          <span className="shrink-0">{formatShortDate(l.createdAt)}</span>
+        </div>
+
+        {/* Title + Price */}
+        <div className="flex flex-col gap-1 min-w-0">
+          <h3 className="font-display text-[15px] font-bold leading-snug text-slate-900 dark:text-slate-50 line-clamp-2">
+            {isBuy ? l.description || l.title : l.title}
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`font-mono text-[17px] font-bold tracking-tight tabular-nums ${
+                isBuy
+                  ? 'text-indigo-700 dark:text-indigo-300'
+                  : 'text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {isBuy
+                ? `Budjet: ${formatUzs(l.priceUzs)}`
+                : l.exchangeOnly
+                  ? 'Faqat obmen'
+                  : formatUzs(l.priceUzs)}
+            </span>
+            {exchangeBadge && (
+              <span className="wa-brand-soft inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold">
+                <Repeat className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                 {exchangeBadge}
               </span>
-            </>
+            )}
+          </div>
+          {isBuy && isHighlighted && (
+            <span className="inline-flex w-fit rounded-full bg-emerald-600/95 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+              To‘lov uchun tanlangan
+            </span>
           )}
         </div>
 
-        <h3 className="font-display text-[15px] font-semibold leading-snug text-slate-900 dark:text-slate-50 line-clamp-2 min-h-[2.5rem]">
-          {isBuy ? l.description || l.title : l.title}
-        </h3>
-
-        <p className="font-mono text-lg font-extrabold tracking-tight tabular-nums text-emerald-700 dark:text-emerald-400">
-          {isBuy
-            ? `Budjet: ${formatUzs(l.priceUzs)}`
-            : l.exchangeOnly
-              ? 'Faqat obmen'
-              : formatUzs(l.priceUzs)}
-        </p>
-
-        {/* Actions Footer — distinct heights/radii, all >= 44px touch targets */}
+        {/* Actions Footer — Stitch v3 clean 3-slot layout, >= 44px touch targets */}
         {hasActions && (
-          <div className="mt-auto pt-3 border-t border-slate-100 dark:border-white/10 space-y-2">
+          <div className="mt-auto pt-2.5 border-t border-slate-100 dark:border-white/8 space-y-2">
             {l.status === 'READY_TO_SUBMIT' && (
               <button
                 type="button"
                 disabled={busy || confirmSubmitting}
                 onClick={onConfirmSubmit}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-bold shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60"
               >
                 <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Tasdiqlash (Moderatsiyaga yuborish)
               </button>
             )}
 
-            {l.status === 'ACTIVE' && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onMarkSold}
-                className="w-full min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-sm shadow-emerald-600/20 transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {isBuy ? 'Yakunlandi' : 'Sotildi'}
-              </button>
-            )}
-
-            {(l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') && (
-              typeof l.feeUzs === 'number' && balanceUzs >= l.feeUzs ? (
+            {(l.status === 'PENDING_PAYMENT' || l.status === 'DRAFT') &&
+              (typeof l.feeUzs === 'number' && balanceUzs >= l.feeUzs ? (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={onPayFromBalance}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                  className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-bold shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60"
                 >
                   <Wallet className="h-4 w-4 shrink-0" aria-hidden="true" />
                   Balansdan to‘lash ({formatUzs(l.feeUzs)})
@@ -226,25 +214,35 @@ export function MyListingCard({
                   type="button"
                   disabled={paymentLoading}
                   onClick={onPayOrder}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                  className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-bold shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 disabled:opacity-60"
                 >
                   <CreditCard className="h-4 w-4 shrink-0" aria-hidden="true" />
                   To‘lov qilish
                 </button>
-              )
-            )}
+              ))}
 
-            {(canEdit || canCancel) && (
+            {(canEdit || l.status === 'ACTIVE' || canCancel) && (
               <div className="flex items-center gap-2">
                 {canEdit && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={onEdit}
-                    className="wa-btn-secondary flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-2xl px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 disabled:opacity-60 whitespace-nowrap"
+                    className="wa-btn wa-btn-secondary flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 disabled:opacity-60 whitespace-nowrap"
                   >
                     <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    Tahrirlash
+                    Tahrir
+                  </button>
+                )}
+                {l.status === 'ACTIVE' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onMarkSold}
+                    className="wa-btn wa-brand-soft flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2 text-xs font-semibold hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    {isBuy ? 'Yakun' : 'Sotildi'}
                   </button>
                 )}
                 {canCancel && (
@@ -252,10 +250,10 @@ export function MyListingCard({
                     type="button"
                     disabled={busy}
                     onClick={onCancel}
-                    className="wa-btn-danger flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-60 whitespace-nowrap"
+                    className="wa-btn wa-btn-danger flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2 text-xs font-semibold disabled:opacity-60 whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    Bekor qilish
+                    Bekor
                   </button>
                 )}
                 <WebAppHelpButton

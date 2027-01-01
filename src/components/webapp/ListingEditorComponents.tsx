@@ -28,31 +28,31 @@ export function ListingTypeSelector({ value, onChange }: ListingTypeSelectorProp
         onClick={() => onChange('SELL')}
         className={`relative flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
           value === 'SELL'
-            ? 'border-emerald-500 bg-emerald-500/10 shadow-[0_8px_24px_-12px_rgba(16,185,129,0.45)] dark:bg-emerald-500/12'
-            : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-[#1E293B] dark:bg-[#111C30] dark:hover:border-slate-700'
+            ? 'border-emerald-500 bg-emerald-500/10 shadow-[0_8px_24px_-12px_rgba(16,185,129,0.4)] dark:bg-emerald-500/14'
+            : 'border-slate-200/80 bg-slate-50/70 hover:border-slate-300 dark:border-white/10 dark:bg-[#0B1220] dark:hover:border-white/20'
         }`}
       >
         <span
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
             value === 'SELL'
-              ? 'bg-emerald-600 text-white dark:bg-[#10B981] dark:text-slate-950'
-              : 'bg-slate-200/80 text-slate-600 dark:bg-[#172338] dark:text-slate-400'
+              ? 'wa-brand-pill shadow-sm'
+              : 'bg-slate-200/80 text-slate-600 dark:bg-[#17233B] dark:text-slate-400'
           }`}
         >
           <Gamepad2 className="h-5 w-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1 pr-5">
-          <p className="font-display text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+          <p className="font-display text-[15px] font-bold text-slate-900 dark:text-[#F8FAFC]">
             Akkaunt sotish
           </p>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-[#94A3B8]">
-            Akkauntingizni sotuvga qo‘ying
+            Rasm/GIF va obmen bilan sotuvga qo‘yish
           </p>
         </div>
         <span
           className={`absolute top-3.5 right-3.5 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
             value === 'SELL'
-              ? 'border-emerald-500 bg-emerald-500 text-white'
+              ? 'border-emerald-500 bg-emerald-500 text-white dark:bg-emerald-400 dark:border-emerald-400 dark:text-slate-950'
               : 'border-slate-300 dark:border-slate-600'
           }`}
           aria-hidden="true"
@@ -66,33 +66,33 @@ export function ListingTypeSelector({ value, onChange }: ListingTypeSelectorProp
         role="radio"
         aria-checked={value === 'BUY'}
         onClick={() => onChange('BUY')}
-        className={`relative flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+        className={`relative flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
           value === 'BUY'
-            ? 'border-blue-500 bg-blue-500/10 shadow-[0_8px_24px_-12px_rgba(59,130,246,0.45)] dark:bg-blue-500/12'
-            : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-[#1E293B] dark:bg-[#111C30] dark:hover:border-slate-700'
+            ? 'border-indigo-500 bg-indigo-500/10 shadow-[0_8px_24px_-12px_rgba(79,70,229,0.4)] dark:bg-indigo-500/14'
+            : 'border-slate-200/80 bg-slate-50/70 hover:border-slate-300 dark:border-white/10 dark:bg-[#0B1220] dark:hover:border-white/20'
         }`}
       >
         <span
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
             value === 'BUY'
-              ? 'bg-blue-600 text-white dark:bg-[#3B82F6] dark:text-white'
-              : 'bg-slate-200/80 text-slate-600 dark:bg-[#172338] dark:text-slate-400'
+              ? 'wa-indigo-pill shadow-sm'
+              : 'wa-indigo-soft'
           }`}
         >
           <ShoppingBag className="h-5 w-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1 pr-5">
-          <p className="font-display text-sm font-semibold text-slate-900 dark:text-[#F8FAFC]">
+          <p className="font-display text-[15px] font-bold text-slate-900 dark:text-[#F8FAFC]">
             Akkaunt sotib olish
           </p>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-[#94A3B8]">
-            Kerakli akkauntni qidiryapsiz
+            Kerakli tarkib va budjetni e’lon qilish
           </p>
         </div>
         <span
           className={`absolute top-3.5 right-3.5 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
             value === 'BUY'
-              ? 'border-blue-500 bg-blue-500 text-white'
+              ? 'border-indigo-500 bg-indigo-500 text-white dark:bg-indigo-400 dark:border-indigo-400 dark:text-slate-950'
               : 'border-slate-300 dark:border-slate-600'
           }`}
           aria-hidden="true"
@@ -109,6 +109,7 @@ interface PaymentSummaryCardProps {
   feeError: boolean;
   calculatedFee: number | null;
   balanceUzs: number;
+  onOpenPrices?: () => void;
 }
 
 export function PaymentSummaryCard({
@@ -116,6 +117,7 @@ export function PaymentSummaryCard({
   feeError,
   calculatedFee,
   balanceUzs,
+  onOpenPrices,
 }: PaymentSummaryCardProps) {
   const hasFee = !feeLoading && !feeError && calculatedFee !== null;
   const isSufficient = hasFee && balanceUzs >= calculatedFee;
@@ -126,17 +128,27 @@ export function PaymentSummaryCard({
     <section className="wa-card p-4 sm:p-5 space-y-3.5">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-[#10B981]">
+          <span className="wa-brand-soft flex h-7 w-7 items-center justify-center rounded-lg">
             <Wallet className="h-4 w-4" aria-hidden="true" />
           </span>
           To‘lov xulosasi
         </span>
-        <span className="text-[11px] font-medium text-slate-400 dark:text-[#64748B]">
-          Server tarifi
-        </span>
+        {onOpenPrices ? (
+          <button
+            type="button"
+            onClick={onOpenPrices}
+            className="text-xs font-semibold text-indigo-700 underline hover:no-underline dark:text-indigo-300"
+          >
+            Tariflar
+          </button>
+        ) : (
+          <span className="font-mono text-[11px] font-medium text-slate-400 dark:text-[#64748B]">
+            Server tarifi
+          </span>
+        )}
       </div>
 
-      <div className="rounded-xl bg-slate-50 dark:bg-[#111C30] border border-slate-200/70 dark:border-[#1E293B] p-3.5 space-y-2.5">
+      <div className="wa-subtle-surface rounded-xl border p-3.5 space-y-2.5">
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-xs text-slate-500 dark:text-[#94A3B8]">E’lon joylash to‘lovi</span>
           <span className="font-mono text-lg font-extrabold tabular-nums text-emerald-600 dark:text-[#10B981]">

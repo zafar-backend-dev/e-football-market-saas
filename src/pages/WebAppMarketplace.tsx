@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeftRight,
-  BadgeDollarSign,
+  BadgeCheck,
   Calculator,
   Check,
   CheckCircle2,
@@ -12,17 +12,18 @@ import {
   Eye,
   FolderOpen,
   Gamepad2,
-  Home,
   Loader2,
   Moon,
   Pencil,
   PlusCircle,
+  RefreshCw,
   Repeat,
   Search,
   Send,
   Shield,
   ShieldCheck,
   ShoppingCart,
+  Store,
   Sun,
   Trash2,
   Wallet,
@@ -49,6 +50,7 @@ import {
 } from '../components/PaymentExperience.tsx';
 import {
   MarketplaceBottomNavigation,
+  MarketplaceCardSkeleton,
   MarketplaceCategoryFilter,
   MarketplaceListingCard,
   MarketplaceSearch,
@@ -1643,24 +1645,35 @@ export default function WebAppMarketplace() {
 
   return (
     <div
-      className={`min-h-screen overflow-x-clip text-[#0F172A] dark:text-[#F8FAFC] transition-colors duration-200 ${
+      className={`min-h-screen overflow-x-clip bg-[#F7F8FA] dark:bg-[#05080F] text-[#0F172A] dark:text-[#F8FAFC] transition-colors duration-200 ${
         standalonePaymentMode
-          ? 'bg-[#F4F6FA] dark:bg-[#070B14] pb-[max(1.5rem,env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]'
-          : `pb-[calc(5.75rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))] md:pb-12 ${
-              tab === 'payment' ? 'bg-[#F4F6FA] dark:bg-[#0F172A]' : 'bg-[#F4F6FA] dark:bg-[#070B14]'
-            }`
+          ? 'pb-[max(1.5rem,env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))] pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]'
+          : 'pb-[calc(5.75rem+max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px)))] md:pb-12'
       }`}
     >
-      {/* Compact Sticky Top Header (hidden in Standalone Payment Mode) */}
+      {/* Stitch v3 Sticky Glass Header (hidden in Standalone Payment Mode) */}
       {!standalonePaymentMode && (
-        <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-[#1E293B] bg-white/88 dark:bg-[#070B14]/88 backdrop-blur-xl pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]">
-          <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
+        <header
+          className="sticky top-0 z-30 wa-glass border-b pt-[max(env(safe-area-inset-top,0px),var(--tg-safe-area-inset-top,0px))]"
+          style={{ borderColor: 'var(--wa-border)' }}
+        >
+          <div className="max-w-7xl mx-auto px-4 h-[60px] flex items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={() => setTab('home')}
-              className="font-display text-base font-bold tracking-tight truncate whitespace-nowrap text-slate-900 dark:text-[#F8FAFC] hover:text-emerald-600 dark:hover:text-[#10B981] transition-colors"
+              className="flex items-center gap-2.5 min-w-0 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 rounded-xl"
             >
-              {bootstrap?.settings?.marketplaceTitle || 'eFootball Marketplace'}
+              <span className="wa-brand-pill flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-sm transition-transform group-active:scale-95">
+                <Gamepad2 className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex flex-col">
+                <span className="font-display text-[15px] font-bold leading-tight truncate text-slate-900 dark:text-[#F8FAFC]">
+                  {bootstrap?.settings?.marketplaceTitle || 'eFootball Bozor'}
+                </span>
+                <span className="font-mono text-[11px] leading-tight truncate text-slate-500 dark:text-slate-400">
+                  {bootstrap?.bot?.botUsername ? `@${bootstrap.bot.botUsername}` : 'Rasmiy market'}
+                </span>
+              </span>
             </button>
 
             <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-[#94A3B8]">
@@ -1680,7 +1693,7 @@ export default function WebAppMarketplace() {
                   onClick={() => setTab(k)}
                   className={`relative py-1 whitespace-nowrap shrink-0 transition-colors ${
                     tab === k
-                      ? 'text-emerald-600 dark:text-[#10B981] font-semibold'
+                      ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
                       : 'hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -1688,30 +1701,43 @@ export default function WebAppMarketplace() {
                   {tab === k && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-0 -bottom-[17px] h-0.5 rounded-full bg-emerald-500"
+                      className="absolute inset-x-0 -bottom-[18px] h-0.5 rounded-full bg-emerald-500"
                     />
                   )}
                 </button>
               ))}
             </nav>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {meData?.authenticated && (
                 <button
                   type="button"
                   onClick={() => setTab('balance')}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-500/15 px-3 font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-[#10B981] whitespace-nowrap transition-colors hover:bg-emerald-500/20"
+                  className="wa-brand-soft inline-flex h-9 items-center gap-1.5 rounded-full border border-emerald-500/20 px-2.5 sm:px-3 font-mono text-[12px] font-semibold tabular-nums whitespace-nowrap transition-transform active:scale-95"
                   title="Balans"
                 >
-                  <Wallet className="h-3.5 w-3.5 shrink-0" />
-                  {formatUzs(meData.balanceUzs)}
+                  <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{formatUzs(meData.balanceUzs)}</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setTab('prices')}
+                aria-label="Narxlar va kalkulyator"
+                title="Narxlar va kalkulyator"
+                className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+                  tab === 'prices'
+                    ? 'wa-brand-soft border-emerald-500/40'
+                    : 'bg-white dark:bg-[#121B2E] border-slate-200/80 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-emerald-500/40'
+                }`}
+              >
+                <Calculator className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
               {tenants.length > 1 && !window.Telegram?.WebApp?.initData && (
                 <select
                   value={activeSlug}
                   onChange={(e) => navigate(`/webapp/${e.target.value}`)}
-                  className="wa-input h-9 px-2.5 text-xs max-w-[140px]"
+                  className="wa-input h-9 px-2.5 text-xs max-w-[130px]"
                 >
                   {tenants.map((t) => (
                     <option key={t.id} value={t.slug} className="dark:bg-[#0F172A]">
@@ -1723,10 +1749,10 @@ export default function WebAppMarketplace() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 dark:border-[#1E293B] bg-white dark:bg-[#0F172A] text-slate-600 dark:text-[#94A3B8] transition-colors hover:border-emerald-500/40 hover:text-slate-900 dark:hover:text-white"
-                aria-label="Mavzu"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#121B2E] text-slate-600 dark:text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-slate-900 dark:hover:text-white"
+                aria-label="Mavzuni almashtirish"
               >
-                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
               </button>
             </div>
           </div>
@@ -1753,11 +1779,11 @@ export default function WebAppMarketplace() {
           </div>
         )}
 
-        {/* TAB 1: HOME / CATALOG — Premium Gaming Marketplace */}
+        {/* TAB 1: HOME / CATALOG — Stitch v3 Sports-Fintech Bozor */}
         {tab === 'home' && (
-          <div className="space-y-5">
-            {/* Dual-Theme Hero Banner (banner-light.webp / banner-dark.webp via CSS :root/.dark) */}
-            <div className="wa-hero-banner relative overflow-hidden rounded-[22px] h-44 sm:h-52">
+          <div className="space-y-4 wa-page-enter">
+            {/* Compact Sports-Fintech Hero Banner (Light/Dark WebP via CSS :root/.dark) */}
+            <div className="wa-hero-banner relative overflow-hidden rounded-2xl min-h-[112px] sm:min-h-[156px]">
               {bootstrap?.settings?.bannerUrl && (
                 <ImageWithFallback
                   src={bootstrap.settings.bannerUrl}
@@ -1765,32 +1791,31 @@ export default function WebAppMarketplace() {
                   className="absolute inset-0 h-full w-full object-cover"
                 />
               )}
-              <div className="wa-hero-banner-overlay absolute inset-0 flex flex-col justify-end p-5 sm:p-7">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div className="space-y-1 max-w-xl min-w-0">
-                    {bootstrap?.bot?.botUsername && (
-                      <p className="wa-hero-banner-handle font-mono text-xs font-semibold">
-                        @{bootstrap.bot.botUsername}
-                      </p>
-                    )}
-                    <h1 className="wa-hero-banner-title font-display text-2xl sm:text-3xl font-bold tracking-tight">
-                      {bootstrap?.settings?.marketplaceTitle || 'eFootball Market'}
-                    </h1>
-                    {bootstrap?.settings?.botDescription && (
-                      <p className="wa-hero-banner-subtext text-xs sm:text-sm line-clamp-2">
-                        {bootstrap.settings.botDescription}
-                      </p>
-                    )}
-                  </div>
-                  <div className="hidden sm:flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setTab('add')}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/20 transition-colors hover:bg-emerald-500 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400 whitespace-nowrap shrink-0"
-                    >
-                      <PlusCircle className="h-4 w-4" aria-hidden="true" />
-                      E’lon joylash
-                    </button>
+              <div className="wa-hero-banner-overlay relative inset-0 flex items-center justify-between gap-3 p-4 sm:p-6 min-h-[112px] sm:min-h-[156px]">
+                <div className="space-y-1 max-w-xl min-w-0">
+                  <p className="wa-hero-banner-handle inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Rasmiy garant nazorati</span>
+                  </p>
+                  <h1 className="wa-hero-banner-title font-display text-[18px] sm:text-2xl font-extrabold leading-snug tracking-tight">
+                    {bootstrap?.settings?.marketplaceTitle || 'Xavfsiz akkaunt savdosi va obmen'}
+                  </h1>
+                  {bootstrap?.settings?.botDescription && (
+                    <p className="wa-hero-banner-subtext hidden sm:block text-sm line-clamp-2">
+                      {bootstrap.settings.botDescription}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTab('add')}
+                    className="wa-btn wa-brand-pill inline-flex items-center gap-1.5 px-3.5 sm:px-5 text-[13px] font-bold shadow-sm hover:opacity-95 whitespace-nowrap shrink-0"
+                  >
+                    <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>E’lon</span>
+                  </button>
+                  <div className="hidden sm:flex">
                     <WebAppHelpButton
                       title={WEBAPP_HELP_COPY.heroCta.title}
                       description={WEBAPP_HELP_COPY.heroCta.description}
@@ -1800,47 +1825,45 @@ export default function WebAppMarketplace() {
               </div>
             </div>
 
-            {/* Bozor Header + Search + Single-Line Scrollable Category Chips */}
+            {/* Search + Category Filter Chips */}
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2.5 min-w-0">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 truncate">
-                      Bozor
-                    </h2>
-                    <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                      {listingsLoading && listings.length === 0
-                        ? 'Yuklanmoqda...'
-                        : `${listingsTotal} ta e’lon`}
-                    </span>
-                  </div>
+              <div className="flex flex-col lg:flex-row gap-3 lg:items-center">
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <MarketplaceSearch
+                    value={search}
+                    onChange={setSearch}
+                    placeholder="O‘yinchi, OVR yoki kod..."
+                  />
                   <WebAppHelpButton
                     title={WEBAPP_HELP_COPY.marketHeader.title}
                     description={WEBAPP_HELP_COPY.marketHeader.description}
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTab('add')}
-                  className="sm:hidden inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950 whitespace-nowrap shrink-0"
-                >
-                  <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  Yangi e’lon
-                </button>
-              </div>
-
-              <div className="flex flex-col lg:flex-row gap-3 lg:items-center">
-                <MarketplaceSearch
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="eFootball akkaunt qidirish..."
-                />
                 <MarketplaceCategoryFilter
                   filterType={filterType}
                   onlyExchange={onlyExchange}
                   onSelectFilterType={setFilterType}
                   onToggleExchange={() => setOnlyExchange((p) => !p)}
                 />
+              </div>
+
+              {/* Feed Header + Real Refresh */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-slate-600 dark:text-slate-300">
+                  Faol e’lonlar{' '}
+                  <span className="font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                    ({listingsLoading && listings.length === 0 ? '…' : listingsTotal})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={listingsLoading}
+                  onClick={() => void loadListings({ page: 1, append: false })}
+                  className="wa-brand-soft inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${listingsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Yangilash</span>
+                </button>
               </div>
             </div>
 
@@ -1858,9 +1881,10 @@ export default function WebAppMarketplace() {
             )}
 
             {listingsLoading && listings.length === 0 ? (
-              <div className="flex items-center justify-center py-14 gap-2 text-xs text-slate-500">
-                <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
-                E’lonlar yuklanmoqda...
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                <MarketplaceCardSkeleton />
+                <MarketplaceCardSkeleton />
+                <MarketplaceCardSkeleton />
               </div>
             ) : listings.length === 0 ? (
               <div className="wa-card p-6 sm:p-10">
@@ -1900,7 +1924,7 @@ export default function WebAppMarketplace() {
             ) : (
               <div className="space-y-4">
                 <div
-                  className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 transition-opacity ${
+                  className={`wa-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 transition-opacity ${
                     listingsLoading ? 'opacity-65' : 'opacity-100'
                   }`}
                 >
@@ -1944,53 +1968,77 @@ export default function WebAppMarketplace() {
         {/* Require Verified Telegram Session for Private Tabs */}
         {isPrivateTab && authStatus !== 'checking' && !meData?.authenticated && renderTelegramRequiredCard()}
 
-        {/* TAB 2: ADD LISTING — Premium Marketplace Creator */}
+        {/* TAB 2: ADD LISTING — Stitch v3 Stepper & Editor */}
         {tab === 'add' && meData?.authenticated && (
-          <div className="max-w-5xl mx-auto space-y-4">
-            {/* Compact Page Title + Edit/Preview Segmented Control */}
+          <div className="max-w-5xl mx-auto space-y-4 wa-page-enter">
+            {/* Compact Title */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-[#F8FAFC]">
                   Yangi e’lon
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-[#94A3B8]">
-                  Ma’lumotlarni kiriting — to‘lov server tarifiga qarab avtomatik hisoblanadi.
+                  To‘lov server tarifidan avtomatik hisoblanadi.
                 </p>
               </div>
-
-              <div
-                role="tablist"
-                aria-label="Ko‘rinish rejimi"
-                className="lg:hidden grid grid-cols-2 gap-1 rounded-2xl bg-slate-200/80 dark:bg-[#0F172A] border border-slate-200 dark:border-[#1E293B] p-1 w-full sm:w-auto"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={addMode === 'edit'}
-                  onClick={() => setAddMode('edit')}
-                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
-                    addMode === 'edit'
-                      ? 'bg-emerald-600 text-white shadow-sm dark:bg-[#10B981] dark:text-slate-950'
-                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Tahrirlash
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={addMode === 'preview'}
-                  onClick={() => setAddMode('preview')}
-                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
-                    addMode === 'preview'
-                      ? 'bg-emerald-600 text-white shadow-sm dark:bg-[#10B981] dark:text-slate-950'
-                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Eye className="h-3.5 w-3.5" /> Ko‘rinishi
-                </button>
-              </div>
             </div>
+
+            {/* Stitch v3 Stepper Progress Card */}
+            {(() => {
+              const step2Ready =
+                form.type === 'BUY'
+                  ? form.description.trim().length > 0 && parsedFormPrice > 0
+                  : form.title.trim().length > 0 && (form.exchangeOnly || parsedFormPrice > 0);
+              const progressPct = addMode === 'preview' ? 100 : step2Ready ? 72 : 36;
+              return (
+                <div className="wa-card p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddMode('edit')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold text-center transition-colors ${
+                        addMode === 'edit' && !step2Ready
+                          ? 'wa-brand-pill shadow-sm'
+                          : 'wa-brand-soft'
+                      }`}
+                    >
+                      1. Tur
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddMode('edit')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold text-center transition-colors ${
+                        addMode === 'edit' && step2Ready
+                          ? 'wa-brand-pill shadow-sm'
+                          : step2Ready
+                            ? 'wa-brand-soft'
+                            : 'wa-subtle-surface text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      2. Ma’lumot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddMode('preview')}
+                      className={`py-2 px-2 rounded-xl text-xs font-semibold text-center transition-colors inline-flex items-center justify-center gap-1 ${
+                        addMode === 'preview'
+                          ? 'wa-brand-pill shadow-sm'
+                          : 'wa-subtle-surface text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      3. Ko‘rinish
+                    </button>
+                  </div>
+                  <div className="wa-subtle-surface w-full h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Left Column: Modular Form Cards */}
@@ -2280,12 +2328,13 @@ export default function WebAppMarketplace() {
                   />
                 </section>
 
-                {/* 6. Stripe-Grade Payment Summary Card */}
+                {/* 6. Stitch v3 Payment Summary Card */}
                 <PaymentSummaryCard
                   feeLoading={feeLoading}
                   feeError={feeError}
                   calculatedFee={calculatedFee}
                   balanceUzs={meData?.balanceUzs ?? 0}
+                  onOpenPrices={() => setTab('prices')}
                 />
 
                 {/* Browser-only Fallback Submit Button (NEVER rendered when Telegram SDK MainButton is active) */}
@@ -2384,8 +2433,8 @@ export default function WebAppMarketplace() {
                           role="tab"
                           aria-selected={active}
                           onClick={() => setMineFilter(k)}
-                          className={`snap-start min-h-[44px] shrink-0 rounded-xl px-4 text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
-                            active ? 'wa-chip-active shadow-sm shadow-emerald-600/20' : 'wa-chip'
+                          className={`snap-start min-h-[40px] shrink-0 rounded-full px-4 text-[13px] font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/45 ${
+                            active ? 'wa-chip-active shadow-sm' : 'wa-chip'
                           }`}
                         >
                           {label}
@@ -2402,7 +2451,7 @@ export default function WebAppMarketplace() {
             </div>
 
             {filteredMyListings.length === 0 ? (
-              <div className="wa-card p-6 sm:p-10">
+              <div className="wa-card p-6 sm:p-10 wa-page-enter">
                 <EmptyState
                   title="Sizda ushbu bo‘limda e’lon topilmadi"
                   description="Yangi e’lon joylashtirib savdoni boshlang."
@@ -2410,7 +2459,7 @@ export default function WebAppMarketplace() {
                     <button
                       type="button"
                       onClick={() => setTab('add')}
-                      className="min-h-[44px] inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:bg-emerald-500 dark:text-slate-950"
+                      className="wa-btn wa-brand-pill inline-flex items-center gap-2 px-5 text-xs font-bold shadow-sm hover:opacity-95"
                     >
                       <PlusCircle className="h-4 w-4" aria-hidden="true" />
                       E’lon berish
@@ -2419,7 +2468,7 @@ export default function WebAppMarketplace() {
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              <div className="wa-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
                 {filteredMyListings.map((l) => (
                   <MyListingCard
                     key={l.id}
@@ -2447,215 +2496,347 @@ export default function WebAppMarketplace() {
           </div>
         )}
 
-        {/* TAB 4: BALANCE, ORDERS & LEDGER */}
+        {/* TAB 4: BALANCE, ORDERS & LEDGER — Stitch v3 */}
         {tab === 'balance' && meData?.authenticated && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="wa-card p-6 space-y-4">
-                <div>
-                  <p className="text-xs text-slate-500 dark:text-[#94A3B8]">Joriy balans</p>
-                  <p className="font-mono text-3xl font-bold tabular-nums text-emerald-600 dark:text-[#10B981]">
+          <div className="space-y-4 wa-page-enter">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="space-y-4">
+                {/* Stitch v3 Emerald Gradient Balance Hero Card */}
+                <section
+                  className="wa-card p-5 flex flex-col gap-3 text-white border-transparent shadow-lg"
+                  style={{ background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold opacity-90">Joriy balansingiz</span>
+                    <span className="rounded-full bg-white/20 px-2.5 py-0.5 font-mono text-[11px] font-semibold">
+                      Faol
+                    </span>
+                  </div>
+                  <p className="font-mono text-[30px] font-extrabold tracking-tight leading-none tabular-nums">
                     {formatUzs(meData.balanceUzs)}
                   </p>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {TOPUP_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setTopupAmount(String(preset))}
-                      className="rounded-xl border border-slate-200 dark:border-[#1E293B] bg-slate-50/70 dark:bg-[#111C30] py-2 text-xs font-mono font-medium transition-colors hover:border-emerald-500/60 hover:text-emerald-700 dark:hover:text-[#10B981]"
-                    >
-                      {formatUzs(preset)}
-                    </button>
-                  ))}
-                </div>
-                <form onSubmit={handleCreateTopup} className="space-y-3 pt-3 border-t border-slate-100 dark:border-[#1E293B]">
-                  <label className="block text-xs font-medium text-slate-600 dark:text-[#94A3B8]">To‘ldirish summasi (so‘m)</label>
-                  <input
-                    required
-                    value={topupAmount}
-                    onChange={(e) => setTopupAmount(e.target.value)}
-                    className="wa-input w-full px-3.5 py-2.5 text-sm font-mono tabular-nums"
-                  />
-                  <button
-                    type="submit"
-                    className="w-full min-h-[44px] rounded-xl bg-emerald-600 dark:bg-[#10B981] dark:text-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-500"
-                  >
-                    Balansni to‘ldirish
-                  </button>
-                </form>
-              </div>
+                </section>
 
-              <div className="lg:col-span-2 wa-card p-6">
-                <h3 className="font-display text-base font-semibold mb-3">To‘lov buyurtmalari</h3>
-                {meData.orders.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-[#64748B] py-6">Hozircha to‘lov buyurtmalari yo‘q.</p>
-                ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-[#1E293B]">
-                    {meData.orders.map((ord) => {
-                      const isOpen = OPEN_PAYMENT_STATUSES.has(ord.status);
+                {/* Top-Up Card */}
+                <div className="wa-card p-4 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-[15px] font-bold">Balansni to‘ldirish</h3>
+                    <WebAppHelpButton
+                      title="Balansni to‘ldirish"
+                      description="Summani tanlang yoki qo‘lda kiriting va to‘lov sahifasiga o‘ting. Barcha kirim-chiqimlar serverda xavfsiz saqlanadi."
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {TOPUP_PRESETS.map((preset) => {
+                      const active = topupAmount.replace(/\D/g, '') === String(preset);
                       return (
-                        <div key={ord.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="space-y-0.5">
-                            <p className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                              {ord.orderCode} · {formatUzs(ord.uniqueAmountUzs)}
-                            </p>
-                            <p className={`font-medium ${statusTextColor(ord.status)}`}>
-                              {PAYMENT_STATUS_LABEL[ord.status] || ord.status}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openPaymentView(ord, null, null)}
-                              className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
-                            >
-                              {isOpen ? 'To‘lov qilish' : 'Ko‘rish'}
-                            </button>
-                            {isOpen && (
-                              <button
-                                type="button"
-                                disabled={paymentBusy}
-                                onClick={() => void handleCancelPayment(ord.id)}
-                                className="rounded-lg border border-rose-200 dark:border-rose-900/60 px-2.5 py-1.5 font-medium text-rose-600 dark:text-rose-400"
-                              >
-                                Bekor qilish
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setTopupAmount(String(preset))}
+                          className={`wa-btn px-3 font-mono text-[13px] font-semibold tabular-nums border ${
+                            active
+                              ? 'wa-brand-soft border-2 border-emerald-500'
+                              : 'wa-subtle-surface text-slate-800 dark:text-slate-100 hover:border-emerald-500/50'
+                          }`}
+                        >
+                          {formatUzs(preset)}
+                        </button>
                       );
                     })}
                   </div>
-                )}
-              </div>
-            </div>
-
-            <div className="wa-card p-6">
-              <h3 className="font-display text-base font-semibold mb-3">Balans tarixi (Ledger)</h3>
-              {meData.ledger.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-[#64748B] py-4">Hozircha tranzaksiyalar mavjud emas.</p>
-              ) : (
-                <div className="divide-y divide-slate-100 dark:divide-[#1E293B] text-sm">
-                  {meData.ledger.map((tx) => (
-                    <div key={tx.id} className="flex items-center justify-between py-3 gap-2">
-                      <div>
-                        <p className="text-slate-900 dark:text-slate-100 text-xs font-medium">{tx.reason}</p>
-                        <p className="font-mono text-[11px] text-slate-500">{formatDateTime(tx.createdAt)}</p>
-                      </div>
-                      <span className={`font-mono text-xs font-semibold tabular-nums ${tx.amountUzs >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>
-                        {tx.amountUzs >= 0 ? '+' : ''}
-                        {formatUzs(tx.amountUzs)}
-                      </span>
-                    </div>
-                  ))}
+                  <form onSubmit={handleCreateTopup} className="space-y-3 pt-1">
+                    <label htmlFor="wa-topup-input" className="sr-only">
+                      To‘ldirish summasi (so‘m)
+                    </label>
+                    <input
+                      id="wa-topup-input"
+                      required
+                      value={topupAmount}
+                      onChange={(e) => setTopupAmount(e.target.value)}
+                      placeholder="Summa (so‘m)"
+                      className="wa-input w-full h-11 px-3.5 text-[15px] font-mono tabular-nums"
+                    />
+                    <button
+                      type="submit"
+                      className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-2 px-4 text-sm font-bold shadow-sm hover:opacity-95"
+                    >
+                      <CreditCard className="h-[18px] w-[18px]" aria-hidden="true" />
+                      To‘lovga o‘tish
+                    </button>
+                  </form>
                 </div>
-              )}
+              </div>
+
+              <div className="lg:col-span-2 space-y-4">
+                {/* Payment Orders */}
+                <div className="wa-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-[15px] font-bold">To‘lov buyurtmalari</h3>
+                    <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                      {meData.orders.length} ta
+                    </span>
+                  </div>
+                  {meData.orders.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-5 text-center">
+                      Hozircha to‘lov buyurtmalari yo‘q.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {meData.orders.map((ord) => {
+                        const isOpen = OPEN_PAYMENT_STATUSES.has(ord.status);
+                        return (
+                          <div
+                            key={ord.id}
+                            className="wa-subtle-surface rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="font-mono text-[12px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {ord.orderCode}
+                              </p>
+                              <p className={`text-[11px] font-semibold ${statusTextColor(ord.status)}`}>
+                                {PAYMENT_STATUS_LABEL[ord.status] || ord.status}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[13px] font-bold tabular-nums text-slate-900 dark:text-slate-100 mr-1">
+                                {formatUzs(ord.uniqueAmountUzs)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openPaymentView(ord, null, null)}
+                                className={`min-h-[36px] rounded-xl px-3 font-semibold transition-colors ${
+                                  isOpen
+                                    ? 'wa-indigo-pill'
+                                    : 'wa-btn-secondary'
+                                }`}
+                              >
+                                {isOpen ? 'To‘lash' : 'Ko‘rish'}
+                              </button>
+                              {isOpen && (
+                                <button
+                                  type="button"
+                                  disabled={paymentBusy}
+                                  onClick={() => void handleCancelPayment(ord.id)}
+                                  className="wa-btn-danger min-h-[36px] rounded-xl px-2.5 font-semibold"
+                                >
+                                  Bekor
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Ledger History */}
+                <div className="wa-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-[15px] font-bold">Hamyon tarixi (Ledger)</h3>
+                    <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">Serverdan</span>
+                  </div>
+                  {meData.ledger.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                      Hozircha tranzaksiyalar mavjud emas.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {meData.ledger.map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="wa-subtle-surface rounded-xl border p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-[12px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {tx.reason}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              {formatDateTime(tx.createdAt)}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-mono text-[13px] font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                              tx.amountUzs >= 0
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {tx.amountUzs >= 0 ? '+' : ''}
+                            {formatUzs(tx.amountUzs)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}
 
-        {/* TAB 5: GUARANTOR ADMINS */}
+        {/* TAB 5: GUARANTOR ADMINS — Stitch v3 */}
         {tab === 'admins' && (
-          <div className="max-w-3xl mx-auto space-y-4">
-            <div className="space-y-1">
-              <h2 className="font-display text-xl font-bold flex items-center gap-2">
-                <Shield className="h-5 w-5 text-emerald-600" /> Rasmiy garant adminlar
-              </h2>
-              <p className="text-xs text-slate-500">
-                Xavfsiz savdo qilish uchun faqat quyidagi rasmiy garant adminlar orqali bitim tuzing.
-              </p>
+          <div className="max-w-3xl mx-auto space-y-4 wa-page-enter">
+            <div className="flex items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h2 className="font-display text-xl font-bold flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  Rasmiy garantlar
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Xavfsiz bitim uchun faqat rasmiy garant adminlar orqali savdo qiling.
+                </p>
+              </div>
             </div>
             {!bootstrap?.guarantors?.length ? (
-              <EmptyState title="Garant adminlar hali qo‘shilmagan" description="Client Admin Telegram sozlamalarida garant adminlarni kiritishi mumkin." />
+              <div className="wa-card p-6 sm:p-10">
+                <EmptyState
+                  title="Garant adminlar hali qo‘shilmagan"
+                  description="Client Admin Telegram sozlamalarida garant adminlarni kiritishi mumkin."
+                />
+              </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {bootstrap.guarantors.map((g) => (
-                  <a
-                    key={g.id}
-                    href={g.profileUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="wa-card-interactive p-4 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {g.name}
-                      </p>
-                      <p className="font-mono text-xs text-emerald-600 dark:text-emerald-400 truncate">
-                        {g.telegramUsername}
-                      </p>
-                    </div>
-                    <ExternalLink className="h-4 w-4 text-slate-400 shrink-0" />
-                  </a>
-                ))}
+              <div className="wa-stagger grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {bootstrap.guarantors.map((g, idx) => {
+                  const initials = g.name
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((p) => p[0]?.toUpperCase() || '')
+                    .join('') || 'GA';
+                  return (
+                    <article key={g.id} className="wa-card p-4 flex flex-col gap-3.5">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl font-display text-lg font-extrabold ${
+                            idx % 2 === 0 ? 'wa-brand-soft' : 'wa-indigo-soft'
+                          }`}
+                        >
+                          {initials}
+                        </div>
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-50 truncate">
+                              {g.name}
+                            </h3>
+                            <BadgeCheck
+                              className="h-[18px] w-[18px] shrink-0 text-emerald-500"
+                              aria-hidden="true"
+                            />
+                          </div>
+                          <p
+                            className={`font-mono text-xs truncate ${
+                              idx % 2 === 0
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-indigo-700 dark:text-indigo-300'
+                            }`}
+                          >
+                            {g.telegramUsername}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Rasmiy garant
+                          </p>
+                        </div>
+                      </div>
+                      <a
+                        href={g.profileUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-2 text-sm font-bold shadow-sm hover:opacity-95"
+                      >
+                        <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>Bog‘lanish</span>
+                      </a>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
 
-        {/* TAB 6: PRICING TIERS & CALCULATOR */}
+        {/* TAB 6: PRICING TIERS & CALCULATOR — Stitch v3 */}
         {tab === 'prices' && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <div className="wa-card overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100 dark:border-[#1E293B]">
-                <h2 className="font-display text-lg font-bold">E’lon joylash narxlari</h2>
-                <p className="text-xs text-slate-500 dark:text-[#94A3B8]">
-                  Tariflar har bir marketplace uchun dinamik tarzda bazadan olinadi.
+          <div className="max-w-3xl mx-auto space-y-4 wa-page-enter">
+            <section className="wa-card p-4 sm:p-5 space-y-3">
+              <div className="space-y-0.5">
+                <h2 className="font-display text-base sm:text-lg font-bold">E’lon joylash tariflari</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Dinamik server tariflari bazadan olinadi.
                 </p>
               </div>
               {!bootstrap?.tiers?.length ? (
-                <p className="p-5 text-xs text-slate-500 dark:text-[#64748B]">Tariflar jadvali hali belgilanmagan.</p>
+                <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
+                  Tariflar jadvali hali belgilanmagan.
+                </p>
               ) : (
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50/80 dark:bg-[#111C30] text-slate-500 dark:text-[#94A3B8] border-b border-slate-200 dark:border-[#1E293B]">
-                    <tr>
-                      <th className="px-5 py-3 font-medium">Akkaunt narxi diapazoni</th>
-                      <th className="px-5 py-3 font-medium text-right">E’lon to‘lovi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-[#1E293B] tabular-nums">
+                <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--wa-border)' }}>
+                  <div
+                    className="wa-subtle-surface px-3.5 py-2.5 grid grid-cols-3 text-[11px] font-semibold text-slate-500 dark:text-slate-400 border-b"
+                    style={{ borderColor: 'var(--wa-border)' }}
+                  >
+                    <span className="col-span-2">Akkaunt narxi</span>
+                    <span className="text-right">To‘lov</span>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-white/8">
                     {bootstrap.tiers.map((tier) => (
-                      <tr key={tier.id}>
-                        <td className="px-5 py-3 font-mono text-slate-700 dark:text-slate-300">
+                      <div
+                        key={tier.id}
+                        className="px-3.5 py-3 grid grid-cols-3 items-center text-[13px] font-mono tabular-nums"
+                      >
+                        <span className="col-span-2 text-slate-800 dark:text-slate-200">
                           {formatUzs(tier.minPriceUzs)} — {formatUzs(tier.maxPriceUzs)}
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono font-bold text-emerald-600 dark:text-[#10B981]">
+                        </span>
+                        <span className="text-right font-bold text-emerald-700 dark:text-emerald-300">
                           {formatUzs(tier.feeUzs)}
-                        </td>
-                      </tr>
+                        </span>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            <div className="wa-card p-5 space-y-3">
-              <h3 className="font-display text-sm font-semibold flex items-center gap-2">
-                <Calculator className="h-4 w-4 text-emerald-600 dark:text-[#10B981]" /> Tezkor komissiya kalkulyatori
-              </h3>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <input
-                  value={calcInputPrice}
-                  onChange={(e) => setCalcInputPrice(e.target.value)}
-                  placeholder="Akkaunt narxi (so‘m)"
-                  className="wa-input flex-1 px-3.5 py-2.5 text-sm font-mono tabular-nums"
-                />
-                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 px-4 py-2.5 text-sm">
-                  <span className="text-slate-500 dark:text-[#94A3B8] text-xs mr-2">To‘lov:</span>
-                  <span className="font-mono font-bold text-emerald-700 dark:text-[#10B981] tabular-nums">
-                    {calcResultFee !== null ? formatUzs(calcResultFee) : '—'}
-                  </span>
+                  </div>
                 </div>
+              )}
+            </section>
+
+            <section className="wa-card p-4 sm:p-5 space-y-3.5">
+              <h3 className="font-display text-base font-bold flex items-center gap-2">
+                <Calculator className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                Tezkor kalkulyator
+              </h3>
+              <input
+                value={calcInputPrice}
+                onChange={(e) => setCalcInputPrice(e.target.value)}
+                placeholder="Akkaunt narxi (so‘m)"
+                className="wa-input w-full h-11 px-3.5 text-[15px] font-mono tabular-nums"
+              />
+              <div className="wa-brand-soft rounded-xl p-4 flex items-center justify-between gap-3">
+                <div className="flex flex-col">
+                  <span className="text-xs font-semibold">Hisoblangan to‘lov</span>
+                  <span className="text-[11px] opacity-80">Bir martalik komissiya</span>
+                </div>
+                <span className="font-mono text-xl font-extrabold tabular-nums">
+                  {calcResultFee !== null ? formatUzs(calcResultFee) : '—'}
+                </span>
               </div>
-            </div>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                To‘lov e’lon moderatsiyaga yuborilishidan oldin tasdiqlanadi. Rad etilgan holatlarda mablag‘ qoidalarga muvofiq qaytariladi.
+              </p>
+              <button
+                type="button"
+                onClick={() => setTab('add')}
+                className="wa-btn wa-brand-pill w-full inline-flex items-center justify-center gap-2 text-sm font-bold shadow-sm hover:opacity-95"
+              >
+                <PlusCircle className="h-[18px] w-[18px]" aria-hidden="true" />
+                E’lon berish
+              </button>
+            </section>
 
             {bootstrap?.settings?.ownerContactUrl && (
-              <div className="wa-card p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="wa-card p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-sm font-semibold">Bot egasi bilan aloqa</p>
-                  <p className="text-xs text-slate-500 dark:text-[#94A3B8]">
+                  <p className="text-sm font-bold">Bot egasi bilan aloqa</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     {bootstrap.settings.ownerName || 'Administrator'}
                   </p>
                 </div>
@@ -2663,9 +2844,9 @@ export default function WebAppMarketplace() {
                   href={bootstrap.settings.ownerContactUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-[#10B981] dark:text-slate-950 px-4 py-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                  className="wa-btn wa-btn-secondary inline-flex items-center gap-1.5 px-4 text-xs font-semibold"
                 >
-                  Bog‘lanish <ExternalLink className="h-3.5 w-3.5" />
+                  Bog‘lanish <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </a>
               </div>
             )}
@@ -2719,18 +2900,16 @@ export default function WebAppMarketplace() {
         )}
       </main>
 
-      {/* Glassmorphic Mobile Bottom Navigation (6 tabs) — strictly hidden in Standalone Payment Mode */}
+      {/* Stitch v3 Clean 4-Tab Mobile Bottom Navigation — strictly hidden in Standalone Payment Mode */}
       {!standalonePaymentMode && (
         <MarketplaceBottomNavigation
           activeTab={tab}
           onSelect={(k) => setTab(k)}
           items={[
-            { key: 'home', label: 'Bozor', Icon: Home },
-            { key: 'add', label: 'E’lon', Icon: PlusCircle },
+            { key: 'home', label: 'Bozor', Icon: Store },
             { key: 'mine', label: 'Mening', Icon: FolderOpen, badgeCount: readyToSubmitCount },
             { key: 'balance', label: 'Balans', Icon: Wallet },
-            { key: 'admins', label: 'Admin', Icon: Shield },
-            { key: 'prices', label: 'Narx', Icon: BadgeDollarSign },
+            { key: 'admins', label: 'Garant', Icon: ShieldCheck },
           ]}
         />
       )}

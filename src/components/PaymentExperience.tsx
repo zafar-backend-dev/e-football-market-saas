@@ -560,19 +560,26 @@ export function PaymentExperience({
   const renderHeader = () => (
     <div className="flex items-center justify-between gap-3">
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-700/10 dark:bg-blue-500/15 text-blue-700 dark:text-blue-400">
+        <div className="wa-indigo-soft flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
           <ShieldCheck className="h-5 w-5" />
         </div>
-        <span className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-          {headerBrand}
-        </span>
+        <div className="min-w-0">
+          <span className="block font-display text-[15px] font-bold text-slate-900 dark:text-slate-100 truncate">
+            {headerBrand}
+          </span>
+          {order?.orderCode && (
+            <span className="block font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+              {order.orderCode}
+            </span>
+          )}
+        </div>
       </div>
       {/* Visual language indicator (no i18n backend yet — UZ is active) */}
       <div
         aria-label="Til: UZ"
-        className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-white dark:bg-[#1e293b] border border-slate-200/60 dark:border-slate-700/50 px-2 py-1 text-[11px] font-semibold tracking-wide select-none shadow-sm"
+        className="wa-card shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold tracking-wide select-none"
       >
-        <span className="text-blue-700 dark:text-blue-400">UZ</span>
+        <span className="text-indigo-700 dark:text-indigo-300">UZ</span>
         <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">|</span>
         <span className="text-slate-400 dark:text-slate-500">RU</span>
         <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">|</span>
@@ -863,30 +870,27 @@ export function PaymentExperience({
   }
 
   return (
-    <div className="max-w-md mx-auto px-4 py-6 space-y-5 text-slate-900 dark:text-slate-100">
+    <div className="max-w-md mx-auto px-4 py-5 space-y-4 wa-page-enter text-slate-900 dark:text-slate-100">
       {/* 1. COMPACT HEADER */}
       {renderHeader()}
 
-      {/* 2. ORDER & PAYABLE AMOUNT (BEFORE BANK CARD) */}
-      <div className="space-y-2.5">
-        <div className="space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-          <p>
-            {resolvedTenantName ? `${resolvedTenantName} uchun to‘lov` : 'To‘lov tafsilotlari'}
-          </p>
-          <p className="tabular-nums">
-            Buyurtma №{' '}
-            <button
-              type="button"
-              onClick={() => void runCopy('order', order.orderCode, 'Buyurtma raqami nusxalandi')}
-              className="font-mono font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 transition"
-            >
-              {order.orderCode}
-            </button>
-          </p>
+      {/* 2. ORDER & PAYABLE AMOUNT CARD (STITCH v3) */}
+      <div className="wa-card p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span className="truncate">
+            {resolvedTenantName ? `${resolvedTenantName} uchun aniq summa` : 'O‘tkaziladigan aniq summa'}
+          </span>
+          <button
+            type="button"
+            onClick={() => void runCopy('order', order.orderCode, 'Buyurtma raqami nusxalandi')}
+            className="font-mono font-semibold text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-300 transition shrink-0"
+          >
+            № {order.orderCode}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <p className="text-3xl font-extrabold tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
+          <p className="font-mono text-[26px] font-extrabold tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
             {formatPlainSpacedUzs(order.uniqueAmountUzs)}
           </p>
           <button
@@ -898,17 +902,17 @@ export function PaymentExperience({
                 `Summa nusxalandi: ${amountIntegerString}`,
               )
             }
-            className="min-h-[40px] shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-[#1e293b] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/50 shadow-sm px-3.5 py-1.5 text-sm font-medium text-slate-800 dark:text-slate-100 active:scale-[0.98] transition whitespace-nowrap"
+            className="wa-btn wa-subtle-surface shrink-0 inline-flex items-center gap-1.5 border px-3.5 text-[13px] font-semibold text-slate-800 dark:text-slate-100 hover:border-indigo-500/50 whitespace-nowrap"
           >
             {copiedField === 'amount' ? (
               <>
                 <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                Nusxalandi ✓
+                Nusxalandi
               </>
             ) : (
               <>
                 <Copy className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-                Nusxalash
+                Nusxa
               </>
             )}
           </button>
@@ -920,18 +924,22 @@ export function PaymentExperience({
           </p>
         )}
 
-        <p className="text-xs font-medium text-amber-600 dark:text-amber-400 leading-relaxed">
+        <p className="text-xs font-medium text-amber-700 dark:text-amber-300 leading-relaxed">
           Aynan shu summani o‘tkazing — aks holda to‘lov o‘zi tasdiqlanmaydi.
         </p>
       </div>
 
-      {/* 3. PREMIUM BLUE BANK CARD */}
-      <div className="rounded-2xl p-6 bg-gradient-to-br from-[#1d4ed8] via-[#1e40af] to-[#172554] text-white shadow-lg relative overflow-hidden">
+      {/* 3. PREMIUM 3D-TILT INDIGO BANK CARD (STITCH v3) */}
+      <div
+        className="wa-card-3d rounded-2xl p-5 text-white shadow-xl relative overflow-hidden"
+        style={{ background: 'linear-gradient(135deg, #1E3A8A 0%, #4F46E5 55%, #0F172A 100%)' }}
+      >
         <CardGeometricPattern />
         <div className="relative z-10 space-y-6">
           {/* Top row: tenant name & BIN-detected card network */}
           <div className="flex items-center justify-between gap-3">
-            <span className="font-display text-sm font-bold tracking-wide truncate">
+            <span className="inline-flex items-center gap-2 font-display text-[15px] font-bold tracking-wide truncate">
+              <ShieldCheck className="h-5 w-5 shrink-0 text-indigo-100" />
               {headerBrand}
             </span>
             <span className="shrink-0 font-display text-xs font-bold tracking-wider text-blue-100">
@@ -984,27 +992,27 @@ export function PaymentExperience({
         </div>
       </div>
 
-      {/* 4. REMAINING TIME & STATUS CARD (WHEN OPEN) */}
+      {/* 4. REMAINING TIME & STATUS CARD (STITCH v3) */}
       {isOpen && (
-        <div className="rounded-2xl p-4 bg-white dark:bg-[#1e293b] shadow-sm border border-slate-200 dark:border-slate-700/60 space-y-3">
+        <div className="wa-card p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-slate-600 dark:text-slate-300">
+            <span className="text-[13px] font-medium text-slate-600 dark:text-slate-300">
               Qolgan vaqt
             </span>
-            <span className="text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+            <span className="font-mono text-base font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
               {formatCountdown(remainingSec)}
             </span>
           </div>
 
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+          <div className="wa-subtle-surface h-2 w-full overflow-hidden rounded-full">
             <div
-              className="h-full rounded-full bg-blue-700 dark:bg-blue-500 transition-all duration-700"
+              className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-700"
               style={{ width: `${progressPct}%` }}
             />
           </div>
 
           <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-700 dark:text-blue-400 shrink-0" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />
             <span>{mapWaitingText(order.status)}</span>
           </div>
         </div>
@@ -1048,32 +1056,37 @@ export function PaymentExperience({
         </div>
       )}
 
-      {/* 5. THREE-STEP INSTRUCTIONS */}
+      {/* 5. THREE-STEP INSTRUCTIONS (STITCH v3 CARD) */}
       {isOpen && (
-        <ol className="space-y-3 px-0.5">
-          {[
-            'Karta raqami va summani nusxalang.',
-            'Bank ilovangizda shu kartaga aynan shu summani o‘tkazing.',
-            'Sahifani yopmang — to‘lov o‘zi tasdiqlanadi.',
-          ].map((stepText, idx) => (
-            <li key={idx} className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-300 leading-snug">
-              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-700 dark:bg-blue-500 text-xs font-bold text-white tabular-nums">
-                {idx + 1}
-              </span>
-              <span>{stepText}</span>
-            </li>
-          ))}
-        </ol>
+        <section className="wa-card p-4 space-y-3">
+          <h2 className="font-display text-[15px] font-bold text-slate-900 dark:text-white">
+            To‘lov tartibi
+          </h2>
+          <ol className="space-y-2.5">
+            {[
+              'Karta raqami va summani nusxalang.',
+              'Bank ilovangizda shu kartaga aynan shu summani o‘tkazing.',
+              'Sahifani yopmang — to‘lov o‘zi tasdiqlanadi.',
+            ].map((stepText, idx) => (
+              <li key={idx} className="flex items-center gap-2.5 text-[13px] text-slate-600 dark:text-slate-300 leading-snug">
+                <span className="wa-indigo-soft flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold tabular-nums">
+                  {idx + 1}
+                </span>
+                <span>{stepText}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
 
-      {/* 6. SECONDARY ACTION BUTTONS */}
+      {/* 6. ACTION BUTTONS (STITCH v3) */}
       <div className="space-y-2.5 pt-1">
         {(isOpen || isReconciling) && (
           <button
             type="button"
             disabled={checking || cancelling}
             onClick={() => void handleCheck(false)}
-            className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60 active:scale-[0.99] transition"
+            className="wa-btn wa-indigo-pill w-full inline-flex items-center justify-center gap-2 px-4 text-sm font-bold shadow-sm hover:opacity-95 disabled:opacity-60"
           >
             {checking ? (
               <>
