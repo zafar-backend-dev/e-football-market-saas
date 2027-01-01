@@ -265,3 +265,6 @@
 ## v2.35.2 — Pastki navigatsiyaga markaziy `+` (`E’lon`) tugmasi qo‘shildi (2027-01-01)
 1. **5-tab Bottom Nav (`src/components/webapp/MarketplaceCards.tsx`, `src/pages/WebAppMarketplace.tsx`)**: Foydalanuvchi so‘roviga ko‘ra `Bozor` | `Mening` | markaziy ko‘tarilgan dumaloq **`+` `E’lon`** | `Balans` | `Garant` tartibiga o‘tkazildi (`aria-label="E’lon berish"`, `wa-brand-pill`, `wa-btn-sheen`, `border-4 border-[var(--wa-nav-bg)]`).
 2. **Scroll xavfsizligi**: Ko‘tarilgan `+` tugma ostidagi kontent bilan to‘qnashmasligi uchun pastki bo‘shliq `pb-[calc(6.25rem+...)]` ga kengaytirildi.
+
+## v2.35.3 — Markaziy `+` (`E’lon`) tugmasi pastki navigatsiya ichiga tekislandi (2027-01-01)
+1. **Real Android skrinshot tuzatishi (`src/components/webapp/MarketplaceCards.tsx`)**: Chiqib turgan `-mt-6` dumaloq doira olib tashlandi; o‘rniga barcha 4 ta qo‘shni tab bilan bir xil balandlik, bir xil `rounded-[16px]` radius va bir xil bazaviy chiziqda turadigan, konteynerdan chiqmaydigan toza `wa-brand-pill` (`+` + `E’lon`) tugmasi qo‘yildi (`items-stretch`).

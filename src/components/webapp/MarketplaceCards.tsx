@@ -564,7 +564,7 @@ export function MarketplaceBottomNavigation({
       aria-label="Asosiy navigatsiya"
       className="fixed bottom-0 inset-x-0 z-30 bg-[var(--wa-nav-bg)] border-t border-[var(--wa-nav-border)] pb-[max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px))]"
     >
-      <div className={`max-w-md mx-auto grid ${gridColsClass} items-end gap-1 px-2.5 py-2`}>
+      <div className={`max-w-md mx-auto grid ${gridColsClass} items-stretch gap-1 px-2.5 py-2`}>
         {items.map(({ key, label, Icon, badgeCount }) => {
           const active = activeTab === key;
           const isCenterAdd = key === 'add';
@@ -578,14 +578,10 @@ export function MarketplaceBottomNavigation({
                 aria-label="E’lon berish"
                 title="E’lon berish"
                 aria-current={active ? 'page' : undefined}
-                className="group relative flex flex-col items-center justify-end gap-1 pt-0 pb-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--wa-accent)] rounded-[16px]"
+                className="wa-brand-pill wa-btn-sheen flex flex-col items-center justify-center gap-0.5 py-2 rounded-[16px] font-semibold transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--wa-accent)]"
               >
-                <span className="wa-brand-pill wa-btn-sheen -mt-6 flex h-12 w-12 items-center justify-center rounded-full border-4 border-[var(--wa-nav-bg)] shadow-[0_8px_20px_-6px_rgba(0,93,66,0.5)] dark:shadow-[0_8px_20px_-6px_rgba(123,216,177,0.4)] transition-transform duration-150 group-hover:scale-105 group-active:scale-95">
-                  <Icon className="h-[24px] w-[24px]" strokeWidth={2.5} aria-hidden="true" />
-                </span>
-                <span className="text-[11px] font-semibold leading-tight text-[var(--wa-accent)]">
-                  {label}
-                </span>
+                <Icon className="h-[20px] w-[20px]" strokeWidth={2.5} aria-hidden="true" />
+                <span className="text-[11px] leading-tight">{label}</span>
               </button>
             );
           }
